@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "analysis": "raw-can-1",
+  "signals": {
+    "hyundai-canfd-byte8": {
+      "platforms": [
+        "GENESIS_GV60_EV_1ST_GEN",
+        "GENESIS_GV70_1ST_GEN",
+        "GENESIS_GV70_ELECTRIFIED_1ST_GEN",
+        "GENESIS_GV80",
+        "HYUNDAI_IONIQ_5",
+        "HYUNDAI_IONIQ_6",
+        "HYUNDAI_KONA_EV_2ND_GEN",
+        "HYUNDAI_SANTA_CRUZ_1ST_GEN",
+        "HYUNDAI_STARIA_4TH_GEN",
+        "HYUNDAI_TUCSON_4TH_GEN",
+        "KIA_CARNIVAL_4TH_GEN",
+        "KIA_EV6",
+        "KIA_NIRO_EV_2ND_GEN",
+        "KIA_NIRO_HEV_2ND_GEN",
+        "KIA_SORENTO_4TH_GEN",
+        "KIA_SORENTO_HEV_4TH_GEN",
+        "KIA_SPORTAGE_5TH_GEN"
+      ],
+      "identity_verified": true,
+      "wheel": "ECAN 0xA0 64,80,96,112|14LE 1/32 km/h",
+      "cluster": "ECAN 0x1AA CLU_SPEED (BYTE8) 64|8 LE, 1 km/h"
+    },
+    "honda-accord": {
+      "platforms": [
+        "HONDA_ACCORD"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
+      "cluster": "PT 777 ROUGH_CAR_SPEED_2, IMPERIAL_UNIT, opendbc 1ed5c23 carstate.py"
+    },
+    "honda-bosch": {
+      "platforms": [
+        "HONDA_CIVIC_BOSCH",
+        "HONDA_CIVIC_2022",
+        "HONDA_CRV_5G",
+        "ACURA_RDX_3G"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
+      "cluster": "PT 777 ROUGH_CAR_SPEED_2 and IMPERIAL_UNIT"
+    },
+    "hyundai-can": {
+      "platforms": [
+        "HYUNDAI_SONATA",
+        "KIA_STINGER"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 902 WHL_SPD11 1/32 km/h",
+      "cluster": "PT 1322 CLU15 with CLU11 unit conversion"
+    },
+    "vw-mqb": {
+      "platforms": [
+        "VOLKSWAGEN_GOLF_MK7",
+        "VOLKSWAGEN_ATLAS_MK1",
+        "VOLKSWAGEN_TIGUAN_MK2"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 178 ESP_19 0.0075 km/h",
+      "cluster": "PT 779 Kombi_01 0.32 km/h"
+    },
+    "rivian": {
+      "platforms": [
+        "RIVIAN_R1"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 520 ESP_Status fused vehicle speed 0.01 km/h",
+      "cluster": "ADAS 1265 Cluster with Cluster_Unit"
+    },
+    "honda-digital": {
+      "platforms": [
+        "HONDA_CIVIC",
+        "HONDA_ODYSSEY",
+        "HONDA_PILOT",
+        "HONDA_RIDGELINE"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
+      "cluster": "PT 777 ROUGH_CAR_SPEED_2 and IMPERIAL_UNIT"
+    }
+  }
+}
