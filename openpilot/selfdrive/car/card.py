@@ -21,7 +21,10 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.common.version import get_build_metadata
+from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
 from openpilot.selfdrive.car.helpers import convert_to_capnp
+from openpilot.selfdrive.car.narupilot_vin_diag import RedactVinLog, startup_summary
 from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (EngagementMdpsSelector, is_hyundai_steering_angle_car,
                                                                        publish_steering_state, read_mdps_angle)
 
@@ -33,6 +36,8 @@ REPLAY = "REPLAY" in os.environ
 EventName = log.OnroadEvent.EventName
 
 # forward
+vin_log = RedactVinLog()
+carlog.addFilter(vin_log)
 carlog.addHandler(ForwardingHandler(cloudlog))
 
 
@@ -74,7 +79,7 @@ class Car:
 
   def __init__(self, CI=None, RI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
-    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'] + ['carControlSP', 'longitudinalPlanSP'])
+    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'] + ['carControlSP', 'longitudinalPlanSP', 'speedStateSP'])
     self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks'] + ['carParamsSP', 'carStateSP'])
 
     self.can_rcv_cum_timeout_counter = 0
@@ -121,6 +126,7 @@ class Car:
 
       # continue onto next fingerprinting step in pandad
       self.params.put_bool("FirmwareQueryDone", True, block=True)
+      cloudlog.info({**startup_summary(self.CP, cached_params), **vin_log.stats})
     else:
       assert RI is not None
       self.CI, self.CP, self.CP_SP = CI, CI.CP, CI.CP_SP
@@ -186,6 +192,8 @@ class Car:
     self.params.put("CarParamsSPPersistent", cp_sp_bytes)
 
     self.v_cruise_helper = VCruiseHelper(self.CP, self.CP_SP)
+    selector = ClusterCruise(self.CP)
+    self.cluster_cruise = selector if selector.software and get_build_metadata().narupilot_channel == "dev" else None
 
     self.is_metric = self.params.get_bool("IsMetric")
     self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
@@ -216,6 +224,11 @@ class Car:
     if can_rcv_valid and REPLAY:
       self.can_log_mono_time = messaging.log_from_bytes(can_strs[0]).logMonoTime
 
+    if self.cluster_cruise is not None:
+      now = self.can_log_mono_time if REPLAY and can_rcv_valid else time.monotonic_ns()
+      selected = self.cluster_cruise.select(self.sm, CS, now)
+      CS_SP.cruiseClusterSpeed = selected if selected is not None else -1.
+      self.v_cruise_helper.cluster_speed = selected
     self.v_cruise_helper.update_speed_limit_assist(self.is_metric, self.sm['longitudinalPlanSP'])
     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
