@@ -1,6 +1,7 @@
 import math
 import numpy as np
 
+from opendbc.car import DT_CTRL
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
@@ -32,6 +33,7 @@ class VCruiseHelper(VCruiseHelperSP):
   def __init__(self, CP, CP_SP):
     VCruiseHelperSP.__init__(self, CP, CP_SP)
     self.CP = CP
+    self.engage_guard = {}
     self.cluster_speed: float | None = None
     self.v_cruise_kph = V_CRUISE_UNSET
     self.v_cruise_cluster_kph = V_CRUISE_UNSET
@@ -45,6 +47,13 @@ class VCruiseHelper(VCruiseHelperSP):
 
   def update_v_cruise(self, CS, enabled, is_metric):
     self.v_cruise_kph_last = self.v_cruise_kph
+    # A repeated release or bouncing contact must not adjust the speed just set.
+    # Leave unrelated buttons, cancel and the raw events visible to other consumers.
+    for button in list(self.engage_guard):
+      if not enabled or self.engage_guard[button] <= 0:
+        del self.engage_guard[button]
+      else:
+        self.engage_guard[button] -= 1
 
     self.get_minimum_set_speed(is_metric)
 
@@ -136,19 +145,25 @@ class VCruiseHelper(VCruiseHelperSP):
       if b.type.raw in self.button_timers:
         # Start/end timer and store current state on change of button pressed
         self.button_timers[b.type.raw] = 1 if b.pressed else 0
-        self.button_change_states[b.type.raw] = {"standstill": CS.cruiseState.standstill, "enabled": enabled}
+        self.button_change_states[b.type.raw] = {"standstill": CS.cruiseState.standstill, "enabled": enabled and b.type.raw not in self.engage_guard}
 
   def _set_speed_kph(self, CS):
     if self.cluster_speed is not None and 30 <= self.cluster_speed * CV.MS_TO_KPH <= 130:
       return self.cluster_speed * CV.MS_TO_KPH
     return CS.vEgo * CV.MS_TO_KPH
 
-  def initialize_v_cruise(self, CS, initial_speed: int) -> None:
+  def initialize_v_cruise(self, CS, initial_speed: int, engage_button=None) -> None:
     # initializing is handled by the PCM
     if self.CP.pcmCruise:
       return
 
-    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
+    if engage_button in (ButtonType.accelCruise, ButtonType.decelCruise):
+      self.engage_guard = {engage_button: round(.1 / DT_CTRL)}
+      self.button_change_states[engage_button]["enabled"] = False
+      minimum = max(V_CRUISE_INITIAL, self.v_cruise_min)
+      floor = initial_speed if engage_button == ButtonType.accelCruise else minimum
+      self.v_cruise_kph = int(round(np.clip(max(self._set_speed_kph(CS), floor), minimum, V_CRUISE_MAX)))
+    elif any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
       self.v_cruise_kph = self.v_cruise_kph_last
     else:
       self.v_cruise_kph = int(round(np.clip(max(self._set_speed_kph(CS), initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))
