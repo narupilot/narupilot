@@ -18,6 +18,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.selfdrive.car.car_events import CarEvents
+from openpilot.selfdrive.car.hyundai_engagement import mapped_cruise, resume_requested
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
@@ -76,6 +77,7 @@ class SelfdriveD:
     else:
       self.CP_SP = CP_SP
 
+    self.hyundai_engagement = mapped_cruise(self.CP, build_metadata.narupilot_channel)
     self.car_events = CarEvents(self.CP)
 
     self.pose_calibrator = PoseCalibrator()
@@ -259,7 +261,7 @@ class SelfdriveD:
       return
 
     # Block resume if cruise never previously enabled
-    resume_pressed = any(be.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for be in CS.buttonEvents)
+    resume_pressed = resume_requested(CS.buttonEvents, self.hyundai_engagement)
     if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed:
       self.events.add(EventName.resumeBlocked)
 
