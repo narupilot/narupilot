@@ -18,11 +18,13 @@
 - `dev`: 승인된 패치와 개발 중인 패치를 적용하는 개발 채널
 - `main`: 승인된 정확한 패치 버전만 적용하는 안정 채널 및 GitHub 기본 브랜치
 
-신규 staging 배포의 원본 master SHA를 확인하고, dev와 stable의 고정 패치 집합을 독립적으로 재생·검증하도록 설계합니다. 자체 변경은 버전, SHA-256, 의존성, 승인 상태가 기록된 `narupilot/patches/catalog.json`과 `dev.series`·`stable.series`에서 선택합니다. 재생 검증 도구는 구현되어 단위 테스트와 초기 기준선 검증을 통과했습니다.
+자체 변경은 버전, SHA-256, 의존성, 승인 상태를 기록한 `narupilot/patches/catalog.json`과 순서 고정된 `dev.series`·`stable.series`에서 선택합니다. staging 매핑 dry-run은 [GitHub Actions #48079985650](https://github.com/narupilot/narupilot/actions/runs/48079985650)에서 성공했습니다. 이 실행은 sunnypilot staging `e762f4d43681a5a7e6b6d3a5b0274a7fbb2056b5`를 원본 master `06cb6648da62c769298699260cc43589b15434cd`에 대응시켰고, read-only 검사라 ref·산출물·기기를 변경하지 않았습니다.
 
-상속된 sunnypilot 워크플로 20개는 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`에 보관하고, 검토 경로와 보관본 SHA-256을 `narupilot/patches/suppressed-upstream-workflows.json`에 기록합니다. GitHub Actions는 아직 저장소 전체에서 비활성화되어 있습니다. narupilot 전용 자동화는 구현·검토 중이며, 원격 자동 실행과 게시를 완료한 상태가 아닙니다. ARM64/AGNOS 빌드, 모델 게시 및 실제 기기 설치·업데이트 경로는 활성화하지 않았고 차량 적격성도 검증되지 않았습니다.
+개발 브랜치 `58f07d81ac546d9982ddae15e18d50036ebd80dd`의 Linux CI는 [실행 #48084572506](https://github.com/narupilot/narupilot/actions/runs/48084572506)에서 전체 성공했습니다. 이 SHA에서 전체 이력 기반 패치 재생, 고정 서브모듈 및 LFS 검사, 정적 검사, Linux 빌드, 단위·통합·안전 회귀 및 narupilot 자동화 회귀가 통과했습니다. 이 결과는 해당 SHA와 CI 범위의 검증입니다. 예약 staging 수용에서 채널 빌드·게시까지 이어지는 전체 자동 실행은 아직 성공 이력으로 확인되지 않았습니다.
 
-동기화, 채널별 검증, LFS 및 자동화 운영 계약은 [`docs/upstream-policy.md`](docs/upstream-policy.md)를 참고하세요.
+상속된 sunnypilot 워크플로 20개는 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`에 보관하고, 검토 경로와 보관본 SHA-256을 `narupilot/patches/suppressed-upstream-workflows.json`에 기록합니다. GitHub Actions는 검토된 narupilot 전용 워크플로에서 실행되고 상속 워크플로는 보관 상태입니다. 실제 장치 적격성 게이트는 차단 상태이며, ARM64/AGNOS 채널 산출물, 차량 적격성, 설치·업데이트 및 실차 배포는 검증되거나 활성화되지 않았습니다.
+
+채널 동기화, 검증, LFS 및 배포 정책은 [`docs/upstream-policy.md`](docs/upstream-policy.md)를 참고하세요.
 
 ## 설치와 개발
 
