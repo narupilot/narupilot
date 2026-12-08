@@ -97,12 +97,12 @@ jobs:
           {
             echo "## Staging source accepted"
             echo
-            echo "- Official staging deployment: `$staging_sha`"
-            echo "- Staging version: `$staging_version`"
-            echo "- Mapped sunnypilot master source: `$source_sha`"
-            echo "- Verified official master tip: `$rechecked_master`"
-            echo "- origin/upstream: `$mirror_after` (source commit only; non-force fast-forward)"
-            echo "- Device distribution eligible: `$(python3 scripts/narupilot/staging_pipeline.py device-gate)`"
+            echo "- Official staging deployment: \`$staging_sha\`"
+            echo "- Staging version: \`$staging_version\`"
+            echo "- Mapped sunnypilot master source: \`$source_sha\`"
+            echo "- Verified official master tip: \`$rechecked_master\`"
+            echo "- origin/upstream: \`$mirror_after\` (source commit only; non-force fast-forward)"
+            echo "- Device distribution eligible: \`$(python3 scripts/narupilot/staging_pipeline.py device-gate)\`"
             echo "- Channel candidates: enabled (dev/stable jobs are independent)"
             echo "- Hugging Face: no access or writes"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -120,6 +120,7 @@ jobs:
       publish: true
     permissions:
       contents: write
+      actions: read
 
   stable-channel:
     name: Independently validate and publish stable channel
@@ -134,3 +135,4 @@ jobs:
       publish: true
     permissions:
       contents: write
+      actions: read
