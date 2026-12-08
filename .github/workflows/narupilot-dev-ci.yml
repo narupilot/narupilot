@@ -83,6 +83,9 @@ jobs:
           RAYLIB_BACKEND: headless
         run: tools/op.sh test
 
+      - name: Install pinned pytest for safety regressions
+        run: uv pip install --python .venv/bin/python pytest==9.2.0
+
       - name: Run safety and vehicle regression tests
         run: python3 -m pytest openpilot/selfdrive/car/tests openpilot/selfdrive/controls/tests
 
