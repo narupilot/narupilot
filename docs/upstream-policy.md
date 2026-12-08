@@ -86,7 +86,7 @@ Actions를 다시 켜기 전 확인할 사항:
 - upstream 기준 SHA: `06cb6648da62c769298699260cc43589b15434cd`
 - LFS: 282개 포인터 확인. `docs/assets/favicon.svg`(OID `9e019ed5af500e8820d05934d47e0380728e1b30e01a179f786dc4edb1eccbd7`)를 Hugging Face에서 읽어 다운로드하고 SHA-256을 확인했습니다. 전체 객체는 다운로드하지 않았습니다.
 - 서브모듈: 7개 고정 커밋 모두 접근 및 gitlink 일치 확인.
-- Actions: 워크플로 구조와 위험 쓰기 경로 조사. 최초 원격 푸시 전에 Actions 비활성화가 필요합니다.
+- Actions: 워크플로 구조와 위험 쓰기 경로를 조사했고, 첫 push 전에 저장소 Actions 전체 비활성화를 저장했습니다. 최초 커밋의 `push` 이벤트 실행 목록은 비어 있었으며, 전체 검토가 끝날 때까지 비활성 상태를 유지합니다.
 - 환경: Python 3.12.16, `uv sync --locked --extra testing --extra tools` 성공.
 - 정적 검사: upstream `scripts/lint/lint.sh ruff` 통과. `ty check openpilot`은 macOS에서 제공되지 않는 Linux 전용 `os.sched_*`, `os.getxattr` API 때문에 15개 진단으로 실패.
 - 단위 테스트: 격리된 `/private/tmp` 홈·Params 경로에서 `openpilot/common/tests/test_markdown.py` 1개 통과.
