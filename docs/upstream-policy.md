@@ -6,10 +6,12 @@
 - 업스트림 기준 브랜치: `master`
 - 초기화 때 확인한 기준 커밋: `06cb6648da62c769298699260cc43589b15434cd` (2026-12-08)
 - 독립 저장소: `https://github.com/narupilot/narupilot.git`
-- 영구 브랜치: `upstream`(원본 미러), `dev`(주 개발 및 GitHub 기본 브랜치 목표), `main`(검증된 안정 버전 및 자동 배포)
+- 영구 브랜치: `upstream`(원본 미러), `dev`(개발 및 패치 통합), `main`(GitHub 기본 브랜치, 검증된 안정 버전 및 자동 배포)
 - `origin`은 narupilot, `upstream`은 sunnypilot으로 설정합니다. 업스트림 원격에는 fetch만 수행하고 push하지 않습니다.
 
-로컬 `upstream` 원격에는 sunnypilot의 공개 브랜치와 태그를 fetch했습니다. origin에는 `main`, `dev` 및 `upstream`을 게시합니다. `upstream`에는 sunnypilot 원본 커밋만 포함되며, `dev`와 `main`은 그 계보를 보존합니다. GitHub 기본 브랜치는 `dev`로 변경해야 합니다. shallow clone, squash, 이력 재작성 및 기존 커밋 작성자 변경은 허용하지 않습니다. 초기 기준 SHA를 변경할 때는 새 기준을 이 문서와 README에 기록합니다.
+로컬 `upstream` 원격에는 sunnypilot의 공개 브랜치와 태그를 fetch했습니다. origin에는 `main`, `dev` 및 `upstream`을 게시합니다. `upstream`에는 sunnypilot 원본 커밋만 포함되며, `dev`와 `main`은 그 계보를 보존합니다. GitHub 기본 브랜치는 `main`으로 유지합니다. shallow clone, squash, 이력 재작성 및 기존 커밋 작성자 변경은 허용하지 않습니다. 초기 기준 SHA를 변경할 때는 새 기준을 이 문서와 README에 기록합니다.
+
+GitHub의 기본 PR 대상은 기본 브랜치인 `main`으로 표시될 수 있습니다. 일반 기능 개발 및 업스트림 통합 PR은 반드시 `dev`를 대상으로 하며 자동 base-branch 검사가 이를 강제합니다. `main`에는 개발 PR을 병합하지 않고, 통과한 정확한 `dev` SHA를 자동 fast-forward 승격하는 경로만 허용합니다.
 
 ## 구조와 주요 구성 요소
 
@@ -48,7 +50,7 @@ git submodule status --recursive
 
 ## Actions·배포·외부 서비스
 
-기준선 `.github/workflows`의 워크플로 파일과 재사용 action은 초기화 과정에서 수정하거나 제거하지 않았습니다. 파일별 트리거와 쓰기 작업을 조사한 결과, 기본 브랜치 지정·pull request·`pull_request_target`·`workflow_dispatch`·schedule 및 태그 이벤트가 섞여 있습니다. 기본 브랜치(`dev`로 변경 예정)의 schedule 작업이 새 저장소에서 시작될 수 있으므로, 첫 푸시 전에는 GitHub 저장소의 Actions 실행을 비활성화하고 전체 검토가 끝날 때까지 유지합니다.
+기준선 `.github/workflows`의 워크플로 파일과 재사용 action은 초기화 과정에서 수정하거나 제거하지 않았습니다. 파일별 트리거와 쓰기 작업을 조사한 결과, 기본 브랜치 지정·pull request·`pull_request_target`·`workflow_dispatch`·schedule 및 태그 이벤트가 섞여 있습니다. 첫 푸시 전 GitHub 저장소의 Actions 실행을 비활성화했고, 상속 워크플로의 외부 쓰기와 배포 경로를 조사한 뒤에도 이 워크플로들은 비활성 상태를 유지합니다. `main` 기본 브랜치의 schedule 동작도 고려하여 narupilot 전용 자동화만 별도 allowlist로 켭니다.
 
 위험이 확인된 작업 예:
 
