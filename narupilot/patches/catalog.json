@@ -133,6 +133,26 @@
           }
         }
       ]
+    },
+    {
+      "id": "operations-status",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/operations-status/1.0.0.patch",
+          "sha256": "8fe3edda31070194e2291f2bda41de67be955604631f534943222af3eb792b64",
+          "source_commit": "d1e1aefe52f57b0a9b539b65d15eed0aa3d02a99",
+          "depends_on": [
+            "staging-independent-channels@1.1.0"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "dltkddnr04",
+            "approved_at": "2026-12-09",
+            "evidence": "사용자의 명시 승인: operations-status@1.0.0 stable 편입 승인. GitHub Actions 실행 #48079985650 및 #48084572506 기록 반영."
+          }
+        }
+      ]
     }
   ],
   "migration": {

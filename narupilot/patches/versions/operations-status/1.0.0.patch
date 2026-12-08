@@ -1,0 +1,90 @@
+From d1e1aefe52f57b0a9b539b65d15eed0aa3d02a99 Mon Sep 17 00:00:00 2001
+From: SangUk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:09:47 +0900
+Subject: [PATCH] docs: record validated automation status
+
+
+diff --git a/README.md b/README.md
+index 7ddb7e025f..b4217f5c99 100644
+--- a/README.md
++++ b/README.md
+@@ -18,11 +18,13 @@
+ - `dev`: 승인된 패치와 개발 중인 패치를 적용하는 개발 채널
+ - `main`: 승인된 정확한 패치 버전만 적용하는 안정 채널 및 GitHub 기본 브랜치
+ 
+-신규 staging 배포의 원본 master SHA를 확인하고, dev와 stable의 고정 패치 집합을 독립적으로 재생·검증하도록 설계합니다. 자체 변경은 버전, SHA-256, 의존성, 승인 상태가 기록된 `narupilot/patches/catalog.json`과 `dev.series`·`stable.series`에서 선택합니다. 재생 검증 도구는 구현되어 단위 테스트와 초기 기준선 검증을 통과했습니다.
++자체 변경은 버전, SHA-256, 의존성, 승인 상태를 기록한 `narupilot/patches/catalog.json`과 순서 고정된 `dev.series`·`stable.series`에서 선택합니다. staging 매핑 dry-run은 [GitHub Actions #48079985650](https://github.com/narupilot/narupilot/actions/runs/48079985650)에서 성공했습니다. 이 실행은 sunnypilot staging `e762f4d43681a5a7e6b6d3a5b0274a7fbb2056b5`를 원본 master `06cb6648da62c769298699260cc43589b15434cd`에 대응시켰고, read-only 검사라 ref·산출물·기기를 변경하지 않았습니다.
+ 
+-상속된 sunnypilot 워크플로 20개는 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`에 보관하고, 검토 경로와 보관본 SHA-256을 `narupilot/patches/suppressed-upstream-workflows.json`에 기록합니다. GitHub Actions는 아직 저장소 전체에서 비활성화되어 있습니다. narupilot 전용 자동화는 구현·검토 중이며, 원격 자동 실행과 게시를 완료한 상태가 아닙니다. ARM64/AGNOS 빌드, 모델 게시 및 실제 기기 설치·업데이트 경로는 활성화하지 않았고 차량 적격성도 검증되지 않았습니다.
++개발 브랜치 `58f07d81ac546d9982ddae15e18d50036ebd80dd`의 Linux CI는 [실행 #48084572506](https://github.com/narupilot/narupilot/actions/runs/48084572506)에서 전체 성공했습니다. 이 SHA에서 전체 이력 기반 패치 재생, 고정 서브모듈 및 LFS 검사, 정적 검사, Linux 빌드, 단위·통합·안전 회귀 및 narupilot 자동화 회귀가 통과했습니다. 이 결과는 해당 SHA와 CI 범위의 검증입니다. 예약 staging 수용에서 채널 빌드·게시까지 이어지는 전체 자동 실행은 아직 성공 이력으로 확인되지 않았습니다.
+ 
+-동기화, 채널별 검증, LFS 및 자동화 운영 계약은 [`docs/upstream-policy.md`](docs/upstream-policy.md)를 참고하세요.
++상속된 sunnypilot 워크플로 20개는 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`에 보관하고, 검토 경로와 보관본 SHA-256을 `narupilot/patches/suppressed-upstream-workflows.json`에 기록합니다. GitHub Actions는 검토된 narupilot 전용 워크플로에서 실행되고 상속 워크플로는 보관 상태입니다. 실제 장치 적격성 게이트는 차단 상태이며, ARM64/AGNOS 채널 산출물, 차량 적격성, 설치·업데이트 및 실차 배포는 검증되거나 활성화되지 않았습니다.
++
++채널 동기화, 검증, LFS 및 배포 정책은 [`docs/upstream-policy.md`](docs/upstream-policy.md)를 참고하세요.
+ 
+ ## 설치와 개발
+ 
+diff --git a/docs/upstream-policy.md b/docs/upstream-policy.md
+index 4e329a1986..c62de5fc0a 100644
+--- a/docs/upstream-policy.md
++++ b/docs/upstream-policy.md
+@@ -48,7 +48,7 @@ git submodule status --recursive
+ 
+ ## Actions·배포·외부 서비스
+ 
+-상속된 sunnypilot top-level workflow 20개는 원본 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`로 이동했습니다. 경로별 검토자·사유와 보관본 SHA-256은 `narupilot/patches/suppressed-upstream-workflows.json`에 고정합니다. verifier는 등록되지 않은 top-level workflow, 운영 glob과 업스트림 경로의 미검토 충돌, 보관본 내용 변경을 차단합니다. 새 upstream workflow는 목록을 검토·갱신하기 전 통합을 중단합니다. GitHub Actions는 저장소 전체에서 아직 비활성화되어 있습니다.
++상속된 sunnypilot top-level workflow 20개는 원본 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`로 이동했습니다. 경로별 검토자·사유와 보관본 SHA-256은 `narupilot/patches/suppressed-upstream-workflows.json`에 고정합니다. verifier는 등록되지 않은 top-level workflow, 운영 glob과 업스트림 경로의 미검토 충돌, 보관본 내용 변경을 차단합니다. 새 upstream workflow는 목록을 검토·갱신하기 전 통합을 중단합니다. GitHub Actions는 검토된 narupilot 전용 workflow에서 실행되며 상속 workflow는 보관 상태로 유지합니다.
+ 
+ 위험이 확인된 작업 예:
+ 
+@@ -59,21 +59,19 @@ git submodule status --recursive
+ - 브랜치 관리·PR 자동화: `sunnypilot-master-dev-prep.yaml`, `repo-maintenance.yaml`, `auto_pr_review.yaml`, `diff_report.yaml` 등은 브랜치·PR·이슈 상태에 영향을 줄 수 있습니다.
+ - Jenkins·Discourse·GitLab 및 GitHub 외부 연동도 포함되어 있습니다.
+ 
+-조사된 비밀 값 이름은 `HF_TOKEN`, `CI_SUNNYPILOT_DOCS_PRIVATE_KEY`, `CI_ARTIFACTS_DEPLOY_KEY`, `OPENPILOT_DOCS_KEY`, `CI_GITHUB_ACTIONS_TOKEN_APP_ID`, `CI_GITHUB_ACTIONS_TOKEN_APP_PRIVATE_KEY`, `ACTIONS_CREATE_PR_PAT`, `DISCOURSE_API_KEY`입니다. `GITHUB_TOKEN`은 Actions가 자동 제공하며, `DISCOURSE_URL`, `DISCOURSE_GENERAL_UPDATE_NOTICE` 등의 repository variable도 참조됩니다. 비밀 값이 narupilot에 존재하는지 여부는 확인하거나 복사하지 않았습니다. 처음에는 비밀 및 변수도 만들지 말고, 각 워크플로를 저장소 이름·권한·목적 기준으로 검토한 후 꼭 필요한 최소 권한만 설정합니다.
++상속 workflow에서 조사된 비밀 이름은 `HF_TOKEN`, `CI_SUNNYPILOT_DOCS_PRIVATE_KEY`, `CI_ARTIFACTS_DEPLOY_KEY`, `OPENPILOT_DOCS_KEY`, `CI_GITHUB_ACTIONS_TOKEN_APP_ID`, `CI_GITHUB_ACTIONS_TOKEN_APP_PRIVATE_KEY`, `ACTIONS_CREATE_PR_PAT`, `DISCOURSE_API_KEY`입니다. 이 값은 narupilot에 복사하지 않았으며, Hugging Face LFS 저장소에는 읽기만 허용합니다. 검토된 narupilot workflow는 필요한 단계에서만 `GITHUB_TOKEN` 최소 권한을 사용합니다. 사용자 비밀이나 외부 저장소 쓰기 권한은 설정하지 않았습니다.
+ 
+-현재 상태: narupilot 전용 채널 workflow는 구현·검토 중이며 원격 Actions 실행, staging 동기화, 채널 게시를 아직 수행하지 않았습니다. 패치 카탈로그·재생 검증기와 상속 workflow 보관은 구현되어 테스트했습니다. 아래 확인을 마치기 전에는 저장소 Actions를 다시 켜지 않습니다.
++### 검증된 GitHub 실행
+ 
+-Actions를 다시 켜기 전 확인할 사항:
++- staging mapping dry-run [#48079985650](https://github.com/narupilot/narupilot/actions/runs/48079985650)은 2026-12-08 `workflow_dispatch`로 성공했습니다. main의 `054133941e0478ac255888d15821612d130c9c36`에서 staging `e762f4d43681a5a7e6b6d3a5b0274a7fbb2056b5`와 원본 master SHA `06cb6648da62c769298699260cc43589b15434cd`의 매핑·원본 계보를 재확인했습니다. read-only 실행이라 어떤 ref나 산출물도 쓰지 않았습니다.
++- dev Linux CI [#48084572506](https://github.com/narupilot/narupilot/actions/runs/48084572506)은 2026-12-08 push 이벤트에서 정확한 dev SHA `58f07d81ac546d9982ddae15e18d50036ebd80dd`로 성공했습니다. 전체 이력 및 패치 트리 재생, 서브모듈/LFS, 정적 검사, Linux 빌드, 단위·통합·안전/차량 회귀와 자동화 회귀 단계가 모두 통과했습니다.
++- 위 두 실행은 staging의 자동 수용에서 독립적인 dev/main 채널 검증과 ARM64/AGNOS 사전 빌드·게시까지 이어지는 성공을 증명하지 않습니다. schedule 기반 staging intake와 채널 게시의 end-to-end 실행은 후속 검증 대상으로 남습니다.
+ 
+-1. `on` 이벤트, 브랜치·태그 필터, `pull_request_target` 사용을 파일 단위로 검토합니다.
+-2. `permissions`를 최소화하고 포크 PR에서 비밀·쓰기 토큰이 노출되지 않는지 확인합니다.
+-3. Hugging Face, `gh-pages`, Discourse, Jenkins, GitLab, 릴리스·태그 push 등 외부 쓰기 대상과 자격 증명을 제거하거나 narupilot용으로 재설계합니다.
+-4. 상속 워크플로는 보관 상태로 유지하고, 검토된 narupilot 전용 워크플로만 명시적으로 활성화합니다.
+-5. 첫 실행의 권한·중복 실행·재시도·후속 workflow 연결을 검증한 뒤 자동화를 단계적으로 활성화합니다.
++narupilot 전용 workflow는 최소 권한을 유지하고, 상속 workflow는 아카이브에서 실행하지 않습니다. staging 출처·패치 선택·검증 게이트가 실패하거나 취소되면 해당 채널 쓰기를 중단합니다. 기기 적격성 manifest가 승인 전 상태인 동안 prebuilt 설치/업데이트·기기 배포 ref는 게시하지 않습니다.
+ 
+ ## staging 추적 및 채널별 독립 자동 배포
+ 
+-이 절은 확정된 운영 계약이다. 현재 상태(2026-12-08): 초기 자체 커밋 5개와 최신 채널 정책 커밋을 버전 패치로 마이그레이션했고, `patch_stack.py`의 해시·의존성·승인 검사와 clean replay 결과 비교를 단위 테스트했습니다. 20개 상속 workflow 보관 경로 및 해시 manifest도 추가했습니다. 채널 동기화·Linux/ARM64 빌드·게시 자동화는 구현·검토 중이며 원격에서 실행하지 않았습니다. 실제 기기 설치·업데이트 및 차량 적격성은 검증하지 않아 계속 비활성화합니다. 기존 master HEAD 추적, dev 기본 브랜치 지정 및 dev 전체의 main 승격 정책은 폐기합니다.
++이 절은 확정된 운영 계약이다. 2026-12-09 현재 GitHub 실행 증거는 Actions 절에 기록한 staging mapping dry-run 성공과 dev Linux CI `58f07d81ac546d9982ddae15e18d50036ebd80dd` 성공이다. 이 CI는 해당 dev SHA의 필수 Linux·정적·회귀 검증을 통과했다. 예약 staging intake에서 양 채널의 독립 후보 검증, ARM64/AGNOS 빌드, 게시까지 자동으로 이어지는 성공은 아직 확인되지 않았다. `device-eligibility.json`은 `blocked`이며 comma four, AGNOS, installer, rollback 검증이 완료되지 않아 설치·업데이트와 실제 기기 배포 경로는 활성화하지 않는다. 기존 master HEAD 추적, dev 기본 브랜치 지정 및 dev 전체의 main 승격 정책은 폐기합니다.
+ 
+ ### 1. 기준선 수용
+ 
+@@ -100,7 +98,7 @@ Actions를 다시 켜기 전 확인할 사항:
+ - Linux 빌드, ARM64/AGNOS 사전 빌드, 정적 검사, 단위·통합·안전 회귀 테스트, 서브모듈 및 필요한 LFS 객체 검증을 채널별 필수 게이트로 둔다. 필요한 기기·벤치·차량 검증도 충족해야 하며 일반 CI만으로 안전성을 보장하지 않는다.
+ - 모든 필수 게이트를 통과한 정확한 후보 SHA/패치 집합/산출물만 해당 채널에 게시한다. 실패·취소·미실행·검증 불능·입력 변경은 해당 배포를 막고 마지막 정상 배포본을 유지한다. dev 실패는 독립적으로 통과한 main을 막지 않고, 반대도 동일하다. 공통 upstream 검증 실패는 양쪽을 차단한다.
+ - 이미 검증한 자체 패치의 정상 업스트림 재적용에는 반복적인 관리자 승인 단계를 두지 않는다. 신규 패치 안정 편입, 실패/충돌 해결 및 필요한 추가 검증에만 관리자가 개입한다.
+-- 배포 ref/산출물은 세 영구 소스 브랜치와 구분하고, 설치·갱신 경로, 버전/소스 SHA/패치 해시/모델·의존성/체크섬 및 롤백 정책을 검증한다. 실제 기기 배포 적격성이 확인되기 전 설치·업데이트 경로를 활성화하지 않는다.
++- 배포 ref/산출물은 세 영구 소스 브랜치와 구분하고, 설치·갱신 경로, 버전/소스 SHA/패치 해시/모델·의존성/체크섬 및 롤백 정책을 검증한다. 실기기 적격성 증거는 채널별로 분리하고 정확한 upstream source SHA와 그 채널의 patchset fingerprint, 모델 및 차량·하드웨어·펌웨어, AGNOS, 설치기와 롤백 검증 tuple에 결합한다. 안전·차량 제어·모델·보정·CAN·펌웨어에 영향을 주는 upstream source 또는 patchset 변경은 이전 승인을 무효화하며, 변경된 정확한 조합에 대해 전체 hardware/bench/실차 및 rollback 근거를 새로 제출·승인해야 한다. 과거 적격성 결과를 다음 source SHA나 patchset으로 넘겨 쓰지 않는다. 실제 기기 배포 적격성이 확인되기 전 설치·업데이트 경로를 활성화하지 않는다.
+ - 채널별 동시 실행 잠금과 게시 직전 입력·ref 재검증, 중복 방지, 부분 실패 복구를 구현한다. 후보 코드는 쓰기 자격 증명 없이 실행하고 신뢰된 게시 경로에만 최소 권한을 준다. 상속 Actions 위험을 차단한 후 narupilot 전용 작업만 활성화한다. GITHUB_TOKEN push로 후속 워크플로가 실행되지 않을 수 있으므로 전체 실행 연결을 검증한다.
+ 
+ 임시 브랜치는 작업 후 정리한다. 장기 소스 브랜치 강제 push 및 이력 재작성은 금지한다. 일반 개발 PR은 dev를 대상으로 하며 main에는 미승인 개발 변경을 직접 넣지 않는다.
+@@ -113,9 +111,9 @@ Actions를 다시 켜기 전 확인할 사항:
+ - upstream 기준 SHA: `06cb6648da62c769298699260cc43589b15434cd`
+ - LFS: 282개 포인터 확인. `docs/assets/favicon.svg`(OID `9e019ed5af500e8820d05934d47e0380728e1b30e01a179f786dc4edb1eccbd7`)를 Hugging Face에서 읽어 다운로드하고 SHA-256을 확인했습니다. 전체 객체는 다운로드하지 않았습니다.
+ - 서브모듈: 7개 고정 커밋 모두 접근 및 gitlink 일치 확인.
+-- Actions: 워크플로 구조와 위험 쓰기 경로를 조사했고, 첫 push 전에 저장소 Actions 전체 비활성화를 저장했습니다. 최초 커밋의 `push` 이벤트 실행 목록은 비어 있었으며, 전체 검토가 끝날 때까지 비활성 상태를 유지합니다.
++- Actions: 20개 sunnypilot top-level workflow를 byte-identical 보관 사본으로 이동하고 정확한 suppression manifest를 검증했습니다. 검토된 narupilot workflow만 활성 상태입니다. staging dry-run #48079985650 및 dev Linux CI #48084572506 성공; scheduled intake/channel publication end-to-end 실행은 아직 확인하지 않았습니다.
+ - 환경: Python 3.12.16, `uv sync --locked --extra testing --extra tools` 성공.
+ - 정적 검사: upstream `scripts/lint/lint.sh ruff` 통과. `ty check openpilot`은 macOS에서 제공되지 않는 Linux 전용 `os.sched_*`, `os.getxattr` API 때문에 15개 진단으로 실패.
+ - 단위 테스트: 격리된 `/private/tmp` 홈·Params 경로에서 `openpilot/common/tests/test_markdown.py` 1개 통과.
+ - 빌드: `scons -Q`가 msgq·cereal·공통 코드를 포함해 빌드를 진행했으나, tinygrad의 Metal 워프 커널 생성 중 `Cannot allocate a new command queue`로 중단. GPU/Metal 실행 환경이 필요한 기준선 빌드는 완료하지 못했습니다.
+-- 검증 한계: 단일 단위 테스트와 정적 분석은 전체 회귀 검증을 대신하지 않습니다. Linux CI, 더 넓은 테스트, 전용 기기·차량·실차 검증은 후속 작업입니다.
++- 검증 한계: dev Linux CI는 SHA `58f07d81ac546d9982ddae15e18d50036ebd80dd`의 검증 결과이며 다른 SHA로 일반화하지 않습니다. scheduled staging intake, ARM64/AGNOS channel publication, comma four/실차 적격성 및 설치/rollback은 아직 성공 검증하지 않았습니다.
