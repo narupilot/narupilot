@@ -320,7 +320,9 @@ jobs:
           fi
           export GIT_LFS_SKIP_PUSH=1
           ./lfs.py pull --exclude=''
-          git lfs fsck
+          # Verify every fetched LFS object without rejecting upstream's five
+          # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
+          git lfs fsck --objects
 
       - name: Install Linux build dependencies
         run: ./tools/op.sh setup
@@ -384,7 +386,9 @@ jobs:
           fi
           export GIT_LFS_SKIP_PUSH=1
           ./lfs.py pull --exclude=''
-          git lfs fsck
+          # Verify every fetched LFS object without rejecting upstream's five
+          # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
+          git lfs fsck --objects
 
       - name: Import the pinned AGNOS system image
         shell: bash
