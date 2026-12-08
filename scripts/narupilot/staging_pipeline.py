@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Trust-boundary and provenance helpers for narupilot's staging pipeline.
 
 This module intentionally does not mutate refs or execute product code. The
@@ -8,6 +7,7 @@ workflow owns authenticated, non-force ref updates after validation succeeds.
 from __future__ import annotations
 
 import argparse
+from datetime import UTC, datetime
 import hashlib
 import json
 import re
@@ -16,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SOURCE_LINE = re.compile(r"^master commit: ([0-9a-f]{40})$", re.MULTILINE)
@@ -118,7 +119,7 @@ def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
                        patchset_sha: str, source_is_ancestor: bool,
                        product_tree_matches: bool, artifact_epoch: int | None = None,
                        now_epoch: int | None = None, max_artifact_age_days: int = 70,
-                       device_ref_matches: bool = True) -> str:
+                       device_ref_matches: bool = True, artifact_exists: bool = True) -> str:
   required = (
     f"Narupilot-Source-SHA: {source_sha}",
     f"Narupilot-Staging-SHA: {staging_sha}",
@@ -131,6 +132,8 @@ def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
   if not product_tree_matches:
     return "integrity-error"
   if not device_ref_matches:
+    return "refresh"
+  if not artifact_exists:
     return "refresh"
   now_epoch = int(time.time()) if now_epoch is None else now_epoch
   if artifact_epoch is None or now_epoch - artifact_epoch >= max_artifact_age_days * 86400:
@@ -147,6 +150,8 @@ def verify_candidate_graph(candidate_sha: str, parent_sha: str, patched_sha: str
   parents = _git("rev-list", "--parents", "-n", "1", candidate_sha, cwd=cwd).split()[1:]
   if parents != [parent_sha, patched_sha]:
     raise PipelineError(f"candidate parents must be channel base then patched upstream; got {parents}")
+  if not _is_ancestor(source_sha, patched_sha, cwd):
+    raise PipelineError("patched second parent does not retain the accepted source ancestry")
   if not _is_ancestor(source_sha, candidate_sha, cwd):
     raise PipelineError("candidate does not retain the accepted source ancestry")
   return {"candidate_sha": candidate_sha, "parent_sha": parent_sha, "patched_sha": patched_sha, "source_sha": source_sha}
@@ -166,10 +171,23 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
   if not metadata_path.is_file() or not archive.is_file() or not checksum_file.is_file():
     raise PipelineError("candidate prebuilt is missing input provenance, archive, or checksum file")
   actual = json.loads(metadata_path.read_text(encoding="utf-8"))
+  for key in ("agnos_system_image_compressed_sha256", "agnos_system_image_raw_sha256"):
+    if not isinstance(actual.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", actual[key]):
+      raise PipelineError(f"candidate prebuilt {key} is missing or malformed")
+  if not isinstance(actual.get("agnos_system_image_url"), str) or not actual["agnos_system_image_url"].startswith("https://"):
+    raise PipelineError("candidate prebuilt AGNOS system image URL is missing or not HTTPS")
+  if actual.get("build_runner_os") != "Linux" or actual.get("build_runner_arch") != "ARM64":
+    raise PipelineError("candidate prebuilt was not built on the expected Linux ARM64 runner")
+  if not isinstance(actual.get("workflow_run_id"), str) or not actual["workflow_run_id"].isdigit():
+    raise PipelineError("candidate prebuilt workflow run ID is missing or malformed")
   for key, value in expected.items():
     if actual.get(key) != value:
       raise PipelineError(f"candidate prebuilt {key} mismatch: expected {value!r}, found {actual.get(key)!r}")
-  expected_checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+  digest = hashlib.sha256()
+  with archive.open("rb") as stream:
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+      digest.update(chunk)
+  expected_checksum = digest.hexdigest()
   checksum_line = checksum_file.read_text(encoding="ascii").strip().split()
   if len(checksum_line) != 2 or checksum_line[0] != expected_checksum or checksum_line[1] != "prebuilt.tar.gz":
     raise PipelineError("candidate prebuilt checksum does not match the archive bytes")
@@ -181,16 +199,61 @@ def channel_publishable(common_source_ok: bool, channel_gates: dict[str, str]) -
   return common_source_ok and bool(channel_gates) and all(status == "success" for status in channel_gates.values())
 
 
-def device_distribution_eligible(evidence: dict[str, Any] | None = None) -> bool:
-  """Fail closed until comma four/AGNOS install and rollback evidence is recorded."""
+def device_distribution_eligible(evidence: dict[str, Any] | None = None,
+                                 channel: str | None = None,
+                                 source_sha: str | None = None,
+                                 patchset_sha: str | None = None) -> bool:
+  """Fail closed unless approval is evidence-backed for the exact source and patch set."""
   if not isinstance(evidence, dict):
     return False
-  if evidence.get("schema_version") != 1 or evidence.get("status") != "approved" or evidence.get("target") != "comma-four":
+  if (evidence.get("schema_version") != 1 or evidence.get("status") not in {"partial", "approved"}
+      or evidence.get("target") != "comma-four" or channel not in {"dev", "stable"}):
+    return False
+  approvals = evidence.get("channel_approvals")
+  approval = approvals.get(channel) if isinstance(approvals, dict) else None
+  if not isinstance(approval, dict) or approval.get("status") != "approved":
     return False
   required = ("comma_four_tested", "agnos_compatibility", "installer_verified", "rollback_verified")
-  return (all(evidence.get(key) is True for key in required) and bool(evidence.get("approved_by"))
-          and bool(evidence.get("approved_at")) and isinstance(evidence.get("evidence"), list)
-          and bool(evidence["evidence"]))
+  if not all(approval.get(key) is True for key in required):
+    return False
+
+  # Bind vehicle eligibility to the exact source baseline and selected patches.
+  # Any upstream or patch-set change expires this evidence automatically.
+  if (not isinstance(source_sha, str) or not SHA_RE.fullmatch(source_sha)
+      or approval.get("source_sha") != source_sha
+      or not isinstance(patchset_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", patchset_sha)
+      or approval.get("patchset_sha") != patchset_sha):
+    return False
+
+  approver = approval.get("approved_by")
+  if not isinstance(approver, str) or not re.fullmatch(r"@[A-Za-z0-9-]+(?:/[A-Za-z0-9-]+)?", approver):
+    return False
+  approved_at = approval.get("approved_at")
+  if not isinstance(approved_at, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", approved_at):
+    return False
+  try:
+    datetime.strptime(approved_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+  except ValueError:
+    return False
+
+  evidence_items = approval.get("evidence")
+  if not isinstance(evidence_items, list) or not evidence_items:
+    return False
+  criteria: set[str] = set()
+  for item in evidence_items:
+    if not isinstance(item, dict):
+      return False
+    criterion = item.get("criterion")
+    uri = item.get("uri")
+    digest = item.get("sha256")
+    parsed_uri = urlsplit(uri) if isinstance(uri, str) else None
+    if (criterion not in required or parsed_uri is None or parsed_uri.scheme != "https"
+        or not parsed_uri.netloc or not parsed_uri.path):
+      return False
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+      return False
+    criteria.add(criterion)
+  return criteria == set(required)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -217,6 +280,9 @@ def main(argv: list[str] | None = None) -> int:
   graph.add_argument("--source-sha", required=True)
   gate = sub.add_parser("device-gate")
   gate.add_argument("--evidence", type=Path)
+  gate.add_argument("--channel", choices=("dev", "stable"))
+  gate.add_argument("--source-sha")
+  gate.add_argument("--patchset-sha")
   channel_gate = sub.add_parser("channel-gate")
   channel_gate.add_argument("--common-source-ok", choices=("true", "false"), required=True)
   channel_gate.add_argument("--gate-status", action="append", default=[], help="independent required gate as name=status")
@@ -230,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
   decision.add_argument("--artifact-epoch", type=int)
   decision.add_argument("--now-epoch", type=int)
   decision.add_argument("--device-ref-matches", choices=("true", "false"), default="true")
+  decision.add_argument("--artifact-exists", choices=("true", "false"), default="true")
   artifact = sub.add_parser("verify-build-provenance")
   artifact.add_argument("--artifact-dir", type=Path, required=True)
   for key in ("channel", "candidate-sha", "source-sha", "staging-sha", "patchset-sha"):
@@ -251,7 +318,8 @@ def main(argv: list[str] | None = None) -> int:
       result = candidate_decision(message, args.source_sha, args.staging_sha, args.patchset_sha,
                                    args.source_is_ancestor == "true", args.product_tree_matches == "true",
                                    artifact_epoch=args.artifact_epoch, now_epoch=args.now_epoch,
-                                   device_ref_matches=args.device_ref_matches == "true")
+                                   device_ref_matches=args.device_ref_matches == "true",
+                                   artifact_exists=args.artifact_exists == "true")
       print(result)
     elif args.command == "verify-candidate-graph":
       print(json.dumps(verify_candidate_graph(args.candidate_sha, args.parent_sha, args.patched_sha, args.source_sha), sort_keys=True))
@@ -267,7 +335,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
       if args.command == "device-gate":
         evidence = json.loads(args.evidence.read_text()) if args.evidence else None
-        print("true" if device_distribution_eligible(evidence) else "false")
+        print("true" if device_distribution_eligible(
+          evidence, args.channel, args.source_sha, args.patchset_sha
+        ) else "false")
       elif args.command == "channel-gate":
         statuses: dict[str, str] = {}
         for item in args.gate_status:

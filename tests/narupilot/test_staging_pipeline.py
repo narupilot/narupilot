@@ -112,6 +112,16 @@ class GitPipelineTests(unittest.TestCase):
     with self.assertRaisesRegex(pipeline.PipelineError, "parents"):
       pipeline.verify_candidate_graph(candidate, patched, channel_parent, source, self.repo)
 
+  def test_candidate_graph_requires_source_ancestry_on_patched_second_parent(self) -> None:
+    self.commit("base", "base\n", "base")
+    source = self.commit("source", "source\n", "accepted source")
+    branch_parent = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-p", source, "-m", "branch tip")
+    unrelated_patch_parent = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-p", self.git("rev-parse", "HEAD~1"), "-m", "unrelated patch parent")
+    candidate = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-p", branch_parent,
+                         "-p", unrelated_patch_parent, "-m", "candidate")
+    with self.assertRaisesRegex(pipeline.PipelineError, "patched second parent"):
+      pipeline.verify_candidate_graph(candidate, branch_parent, unrelated_patch_parent, source, self.repo)
+
 
 class ChannelPolicyTests(unittest.TestCase):
   def test_patchset_fingerprint_binds_order_catalog_and_patch_bytes(self) -> None:
@@ -147,6 +157,8 @@ class ChannelPolicyTests(unittest.TestCase):
                                                  artifact_epoch=1000, now_epoch=2000), "integrity-error")
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
                                                  artifact_epoch=1000, now_epoch=1000 + 70 * 86400), "refresh")
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
+                                                 artifact_epoch=1000, now_epoch=2000, artifact_exists=False), "refresh")
 
   def test_channels_fail_independently_and_common_source_failure_blocks_both(self) -> None:
     dev = pipeline.channel_publishable(True, {"linux": "failure", "agnos": "success"})
@@ -158,18 +170,47 @@ class ChannelPolicyTests(unittest.TestCase):
   def test_device_distribution_is_fail_closed_until_complete_evidence(self) -> None:
     self.assertFalse(pipeline.device_distribution_eligible())
     self.assertFalse(pipeline.device_distribution_eligible({"comma_four_tested": True}))
-    self.assertTrue(pipeline.device_distribution_eligible({
-      "schema_version": 1,
+    source_sha = "a" * 40
+    patchset_sha = "b" * 64
+    approval = {
       "status": "approved",
-      "target": "comma-four",
       "comma_four_tested": True,
       "agnos_compatibility": True,
       "installer_verified": True,
       "rollback_verified": True,
-      "approved_by": "safety-review-board",
-      "approved_at": "2026-12-08",
-      "evidence": ["review/vehicle-test-record.md"],
-    }))
+      "approved_by": "@narupilot/safety-reviewers",
+      "approved_at": "2026-12-08T08:00:00Z",
+      "source_sha": source_sha,
+      "patchset_sha": patchset_sha,
+      "evidence": [
+        {"criterion": criterion, "uri": f"https://example.com/evidence/{criterion}", "sha256": "c" * 64}
+        for criterion in ("comma_four_tested", "agnos_compatibility", "installer_verified", "rollback_verified")
+      ],
+    }
+    blocked = {"status": "blocked", "source_sha": None, "patchset_sha": None}
+    manifest = {
+      "schema_version": 1,
+      "status": "partial",
+      "target": "comma-four",
+      "channel_approvals": {"dev": approval, "stable": blocked},
+    }
+    self.assertTrue(pipeline.device_distribution_eligible(manifest, "dev", source_sha, patchset_sha))
+    self.assertFalse(pipeline.device_distribution_eligible(manifest, "stable", source_sha, patchset_sha))
+    self.assertFalse(pipeline.device_distribution_eligible({**manifest, "status": "blocked"}, "dev", source_sha, patchset_sha))
+    # Eligibility evidence expires automatically when upstream or any selected patch changes.
+    self.assertFalse(pipeline.device_distribution_eligible(manifest, "dev", "d" * 40, patchset_sha))
+    self.assertFalse(pipeline.device_distribution_eligible(manifest, "dev", source_sha, "e" * 64))
+    for key, value in (("status", "blocked"), ("approved_by", "reviewer"),
+                       ("approved_at", "2026-12-08"), ("evidence", [])):
+      changed_approval = {**approval, key: value}
+      changed = {**manifest, "channel_approvals": {"dev": changed_approval, "stable": blocked}}
+      self.assertFalse(pipeline.device_distribution_eligible(changed, "dev", source_sha, patchset_sha), key)
+    missing_criterion = {**approval, "evidence": approval["evidence"][:-1]}
+    changed = {**manifest, "channel_approvals": {"dev": missing_criterion, "stable": blocked}}
+    self.assertFalse(pipeline.device_distribution_eligible(changed, "dev", source_sha, patchset_sha))
+    malformed_evidence = {**approval, "evidence": [{**approval["evidence"][0], "sha256": "bad"}, *approval["evidence"][1:]]}
+    changed = {**manifest, "channel_approvals": {"dev": malformed_evidence, "stable": blocked}}
+    self.assertFalse(pipeline.device_distribution_eligible(changed, "dev", source_sha, patchset_sha))
 
   def test_build_provenance_binds_channel_sha_and_archive_checksum(self) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-test-") as tmp:
@@ -182,6 +223,12 @@ class ChannelPolicyTests(unittest.TestCase):
         "source_sha": "b" * 40,
         "staging_sha": "c" * 40,
         "patchset_sha": "d" * 64,
+        "agnos_system_image_url": "https://example.invalid/system.img.xz",
+        "agnos_system_image_compressed_sha256": "e" * 64,
+        "agnos_system_image_raw_sha256": "f" * 64,
+        "build_runner_os": "Linux",
+        "build_runner_arch": "ARM64",
+        "workflow_run_id": "42",
       }
       (root / "build-input.json").write_text(json.dumps(expected), encoding="utf-8")
       digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -190,6 +237,9 @@ class ChannelPolicyTests(unittest.TestCase):
       self.assertEqual(verified["artifact_sha256"], digest)
       with self.assertRaisesRegex(pipeline.PipelineError, "candidate_sha mismatch"):
         pipeline.verify_build_provenance(root, {**expected, "candidate_sha": "e" * 40})
+      (root / "build-input.json").write_text(json.dumps({**expected, "agnos_system_image_raw_sha256": "bad"}), encoding="utf-8")
+      with self.assertRaisesRegex(pipeline.PipelineError, "raw_sha256 is missing or malformed"):
+        pipeline.verify_build_provenance(root, expected)
 
   def test_prebuilt_tree_rejects_git_metadata_and_gitlinks(self) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-ref-test-") as tmp:
@@ -201,7 +251,8 @@ class ChannelPolicyTests(unittest.TestCase):
       (content / "bin/app").write_text("release\n", encoding="utf-8")
       import tarfile
       with tarfile.open(archive, "w:gz") as tf:
-        tf.add(content / "bin", arcname="bin")
+        # Mirrors the real pipeline's `tar czf prebuilt.tar.gz .` root entry.
+        tf.add(content, arcname=".")
       repo = root / "repo"
       repo.mkdir()
       subprocess.run(["git", "init", "--quiet", str(repo)], check=True)

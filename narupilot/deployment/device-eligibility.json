@@ -2,12 +2,31 @@
   "schema_version": 1,
   "status": "blocked",
   "target": "comma-four",
-  "comma_four_tested": false,
-  "agnos_compatibility": false,
-  "installer_verified": false,
-  "rollback_verified": false,
-  "approved_by": null,
-  "approved_at": null,
-  "evidence": [],
-  "notes": "실차 및 업데이트 롤백 검증 근거가 없어 dev-prebuilt/main-prebuilt 배포 ref를 차단합니다."
+  "channel_approvals": {
+    "dev": {
+      "status": "blocked",
+      "source_sha": null,
+      "patchset_sha": null,
+      "comma_four_tested": false,
+      "agnos_compatibility": false,
+      "installer_verified": false,
+      "rollback_verified": false,
+      "approved_by": null,
+      "approved_at": null,
+      "evidence": []
+    },
+    "stable": {
+      "status": "blocked",
+      "source_sha": null,
+      "patchset_sha": null,
+      "comma_four_tested": false,
+      "agnos_compatibility": false,
+      "installer_verified": false,
+      "rollback_verified": false,
+      "approved_by": null,
+      "approved_at": null,
+      "evidence": []
+    }
+  },
+  "notes": "실차 및 업데이트 롤백 검증 근거가 없어 dev-prebuilt/main-prebuilt 배포 ref를 차단합니다. 각 채널의 출처 SHA나 패치 집합이 바뀌면 해당 채널의 승인 근거를 다시 검증해야 합니다."
 }

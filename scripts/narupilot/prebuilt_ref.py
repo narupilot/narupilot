@@ -15,32 +15,40 @@ def extract_archive(archive: Path, destination: Path) -> None:
   """Extract regular files, directories, and safe relative symlinks only."""
   with tarfile.open(archive, "r:gz") as tf:
     members = tf.getmembers()
+    safe_members = []
     seen: set[str] = set()
     for member in members:
       name = member.name.rstrip("/")
       path = PurePosixPath(name)
-      if not name or path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
+      # `tar czf archive.tar.gz .` emits a harmless root directory entry.
+      if name in {"", "."}:
+        if member.isdir():
+          continue
+        raise ValueError(f"archive root entry is not a directory: {member.name!r}")
+      normalized = "/".join(path.parts)
+      if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
         raise ValueError(f"unsafe archive path: {member.name!r}")
-      if path.parts[0] == ".git" or name == ".gitmodules":
-        raise ValueError(f"archive contains prohibited Git metadata: {name}")
-      if name in seen:
-        raise ValueError(f"duplicate archive path: {name}")
-      seen.add(name)
+      if path.parts[0] == ".git" or normalized == ".gitmodules":
+        raise ValueError(f"archive contains prohibited Git metadata: {normalized}")
+      if normalized in seen:
+        raise ValueError(f"duplicate archive path: {normalized}")
+      seen.add(normalized)
       if not (member.isdir() or member.isfile() or member.issym()):
-        raise ValueError(f"unsupported archive entry type: {name}")
+        raise ValueError(f"unsupported archive entry type: {normalized}")
       if member.issym():
         target = PurePosixPath(member.linkname)
         if target.is_absolute():
-          raise ValueError(f"absolute symlink target: {name} -> {member.linkname}")
+          raise ValueError(f"absolute symlink target: {normalized} -> {member.linkname}")
         stack = list(path.parent.parts)
         for part in target.parts:
           if part == "..":
             if not stack:
-              raise ValueError(f"escaping symlink target: {name} -> {member.linkname}")
+              raise ValueError(f"escaping symlink target: {normalized} -> {member.linkname}")
             stack.pop()
           elif part not in {"", "."}:
             stack.append(part)
-    tf.extractall(destination, members=members, filter="data")
+      safe_members.append(member)
+    tf.extractall(destination, members=safe_members, filter="data")
 
 
 def git(*args: str, cwd: Path, env: dict[str, str] | None = None) -> str:
