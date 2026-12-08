@@ -9,7 +9,7 @@
 - 브랜치 역할: `main`은 검증된 기준선, `dev`는 통합·사전 검증
 - `origin`은 narupilot, `upstream`은 sunnypilot으로 설정합니다. 업스트림 원격에는 fetch만 수행하고 push하지 않습니다.
 
-초기 저장소는 upstream의 전체 Git 커밋 그래프와 태그를 복제합니다. shallow clone, squash, 이력 재작성 및 기존 커밋 작성자 변경은 허용하지 않습니다. 초기 기준 SHA를 변경할 때는 새 기준을 이 문서와 README에 기록합니다.
+로컬 `upstream` 원격에는 sunnypilot의 공개 브랜치와 태그를 fetch했습니다. origin에는 요청한 `main`과 `dev`만 게시했으며, 두 브랜치 모두 기준선 `upstream/master`의 전체 커밋 계보를 그대로 포함합니다. shallow clone, squash, 이력 재작성 및 기존 커밋 작성자 변경은 허용하지 않습니다. 초기 기준 SHA를 변경할 때는 새 기준을 이 문서와 README에 기록합니다.
 
 ## 구조와 주요 구성 요소
 
