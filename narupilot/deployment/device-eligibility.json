@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "status": "blocked",
+  "target": "comma-four",
+  "comma_four_tested": false,
+  "agnos_compatibility": false,
+  "installer_verified": false,
+  "rollback_verified": false,
+  "approved_by": null,
+  "approved_at": null,
+  "evidence": [],
+  "notes": "실차 및 업데이트 롤백 검증 근거가 없어 dev-prebuilt/main-prebuilt 배포 ref를 차단합니다."
+}

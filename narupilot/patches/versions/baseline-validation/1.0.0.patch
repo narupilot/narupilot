@@ -1,0 +1,29 @@
+From 321a1d86633d91280edb2dc4313f04b303fb3bfb Mon Sep 17 00:00:00 2001
+From: SangUk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:46:01 +0900
+Subject: [PATCH] =?UTF-8?q?docs:=20=EC=B4=88=EA=B8=B0=20=EA=B8=B0=EC=A4=80?=
+ =?UTF-8?q?=EC=84=A0=20=EA=B2=80=EC=A6=9D=20=EA=B2=B0=EA=B3=BC=20=EC=B6=94?=
+ =?UTF-8?q?=EA=B0=80?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/docs/upstream-policy.md b/docs/upstream-policy.md
+index da1fd0adf4..57e8aa6aaf 100644
+--- a/docs/upstream-policy.md
++++ b/docs/upstream-policy.md
+@@ -84,7 +84,11 @@ Actions를 다시 켜기 전 확인할 사항:
+ 
+ - 전체 Git 이력: `upstream/master`부터 19,322개 커밋, 저장소는 shallow가 아닙니다.
+ - upstream 기준 SHA: `06cb6648da62c769298699260cc43589b15434cd`
+-- LFS: 282개 포인터 확인, 대표 SVG 객체의 다운로드 및 체크섬 확인. 전체 객체는 다운로드하지 않았습니다.
++- LFS: 282개 포인터 확인. `docs/assets/favicon.svg`(OID `9e019ed5af500e8820d05934d47e0380728e1b30e01a179f786dc4edb1eccbd7`)를 Hugging Face에서 읽어 다운로드하고 SHA-256을 확인했습니다. 전체 객체는 다운로드하지 않았습니다.
+ - 서브모듈: 7개 고정 커밋 모두 접근 및 gitlink 일치 확인.
+ - Actions: 워크플로 구조와 위험 쓰기 경로 조사. 최초 원격 푸시 전에 Actions 비활성화가 필요합니다.
+-- 빌드·테스트: 초기화 시점의 로컬 개발 환경에 따라 수행 결과를 README의 후속 작업 또는 초기화 검토 기록에 남깁니다.
++- 환경: Python 3.12.16, `uv sync --locked --extra testing --extra tools` 성공.
++- 정적 검사: upstream `scripts/lint/lint.sh ruff` 통과. `ty check openpilot`은 macOS에서 제공되지 않는 Linux 전용 `os.sched_*`, `os.getxattr` API 때문에 15개 진단으로 실패.
++- 단위 테스트: 격리된 `/private/tmp` 홈·Params 경로에서 `openpilot/common/tests/test_markdown.py` 1개 통과.
++- 빌드: `scons -Q`가 msgq·cereal·공통 코드를 포함해 빌드를 진행했으나, tinygrad의 Metal 워프 커널 생성 중 `Cannot allocate a new command queue`로 중단. GPU/Metal 실행 환경이 필요한 기준선 빌드는 완료하지 못했습니다.
++- 검증 한계: 단일 단위 테스트와 정적 분석은 전체 회귀 검증을 대신하지 않습니다. Linux CI, 더 넓은 테스트, 전용 기기·차량·실차 검증은 후속 작업입니다.

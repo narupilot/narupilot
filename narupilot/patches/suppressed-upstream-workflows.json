@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "suppressed": [
+    {
+      "path": ".github/workflows/auto_pr_review.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/auto_pr_review.yaml",
+      "sha256": "773589589ca5a3c74c3a885669dbee83eaf9d30d3f028914579a411158d659c4",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/build-all-tinygrad-models.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/build-all-tinygrad-models.yaml",
+      "sha256": "fedeabcaaccaca2ff2cb5f931a1341f9de45e72dc7d6b8a5d859502cd29da3e4",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/build-default-models.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/build-default-models.yaml",
+      "sha256": "764582b4f1de4904805567cda574b3f302d6d08b6b0bb81c18bc88e9c57b9b3e",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/build-single-tinygrad-model.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/build-single-tinygrad-model.yaml",
+      "sha256": "89c939343e1ab42966162671db3bce8e347bdba7f7dc4186343146287d3183ad",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/cereal_validation.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/cereal_validation.yaml",
+      "sha256": "0e87d8b8a80e34658098e3767024de8cfce693f9481813966af663ceddef9467",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/compile-warp-kernels.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/compile-warp-kernels.yaml",
+      "sha256": "4b26b8cffce6a7a14deb5855c0a50cf88b040f058c666fa181b95ee107a249b2",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/diff_report.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/diff_report.yaml",
+      "sha256": "d9a7ceae964ffc898f341efc65a9c1ddae94082a3b2456a306683ea9961bba0e",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/docs.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/docs.yaml",
+      "sha256": "6f7b7b3d851b1fded1407f216598ed1b5c8f65e091a52b16edb4acb788567a61",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/jenkins-pr-trigger.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/jenkins-pr-trigger.yaml",
+      "sha256": "a4187f3c044a71aa910152738f66aa3c1fa28b157cb0120119f755283ee1ac45",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/lfs-maintenance.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/lfs-maintenance.yaml",
+      "sha256": "ed34a923188c08a26fa015c1c7344fb2d2a32b44dbb0ec1b033c921412052535",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/release.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/release.yaml",
+      "sha256": "37db90977f190ce74c5d725658d527a05b882867167492dfdece5329d6ce17f0",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/repo-maintenance.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/repo-maintenance.yaml",
+      "sha256": "5074c136cef19d2ffc7d242e84f543d1db415820583096edbee8329181a267bc",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/stale.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/stale.yaml",
+      "sha256": "49ceb4b709d0732a78148bca21265a5d9d9de690dbe6ced6a201d27f7f471147",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/sunnypilot-build-model.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/sunnypilot-build-model.yaml",
+      "sha256": "f9493c654b1378f44c9722588bd53ee2e1bf0d8dddaa5ef61e47133bf4ba9a1e",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/sunnypilot-build-prebuilt.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/sunnypilot-build-prebuilt.yaml",
+      "sha256": "ad7dabc036815992ae00c61f1df2e54bb5fa33480e193064669da688069f6c1f",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/sunnypilot-master-dev-prep.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/sunnypilot-master-dev-prep.yaml",
+      "sha256": "5df3897c6864eb6d08c409dc5c21ba2c83d458e92ce282099a0a4081d69e953f",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/test-big-warp.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/test-big-warp.yaml",
+      "sha256": "e1c8f9b3d6591e426672a8e41ee986cdbdfca500d9ab92226fce8aecca4347c1",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/test_models.yml",
+      "archive_path": ".github/workflows/inherited-disabled/test_models.yml",
+      "sha256": "806722dff29f77a4b4d0d4554c507a65822311232f84c90d11295b63f6508435",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/tests.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/tests.yaml",
+      "sha256": "302fce907557c39815bdcf9efcf0cefedd84b7c0d0b2e0a8f41845475047cd0b",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    },
+    {
+      "path": ".github/workflows/ui_preview.yaml",
+      "archive_path": ".github/workflows/inherited-disabled/ui_preview.yaml",
+      "sha256": "71acd7ed89ef5101619af231656f6f10eea89a76284f08efeb2b316072af6dcf",
+      "reviewed_by": "narupilot-maintainer",
+      "reviewed_at": "2026-12-08",
+      "reason": "sunnypilot 상속 워크플로의 외부 쓰기·배포 경로를 검토한 뒤 비활성 보관; narupilot 자동화에서 실행하지 않음"
+    }
+  ]
+}

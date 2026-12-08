@@ -1,0 +1,13 @@
+# Paths owned by narupilot automation rather than the generated upstream product tree.
+# These files remain tracked in dev/main and are excluded from product-tree comparison.
+narupilot/patches/**
+narupilot/deployment/device-eligibility.json
+scripts/narupilot/**
+scripts/narupilot/prebuilt_ref.py
+tests/narupilot/**
+.github/workflows/narupilot-*.yml
+.github/workflows/narupilot-*.yaml
+.github/workflows/narupilot-dev-ci.yml
+.github/workflows/narupilot-staging-dry-run.yml
+.github/pull_request_template.md
+.github/workflows/inherited-disabled/**

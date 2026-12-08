@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Trust-boundary and provenance helpers for narupilot's staging pipeline.
+
+This module intentionally does not mutate refs or execute product code. The
+workflow owns authenticated, non-force ref updates after validation succeeds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SOURCE_LINE = re.compile(r"^master commit: ([0-9a-f]{40})$", re.MULTILINE)
+VERSION_LINE = re.compile(r"^version: (sunnypilot v[0-9]+\.[0-9]+\.[0-9]+ \(staging\))$", re.MULTILINE)
+
+
+class PipelineError(RuntimeError):
+  """An input or provenance condition that must block the pipeline."""
+
+
+def _git(*args: str, cwd: Path | None = None, check: bool = True) -> str:
+  result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
+  if check and result.returncode:
+    raise PipelineError(f"git {' '.join(args)} failed: {result.stderr.strip() or result.returncode}")
+  return result.stdout.strip()
+
+
+def _is_ancestor(ancestor: str, descendant: str, cwd: Path | None = None) -> bool:
+  if not SHA_RE.fullmatch(ancestor) or not SHA_RE.fullmatch(descendant):
+    return False
+  if subprocess.run(["git", "cat-file", "-e", f"{ancestor}^{{commit}}"], cwd=cwd, capture_output=True).returncode:
+    return False
+  if subprocess.run(["git", "cat-file", "-e", f"{descendant}^{{commit}}"], cwd=cwd, capture_output=True).returncode:
+    return False
+  return subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant], cwd=cwd, capture_output=True).returncode == 0
+
+
+def parse_staging_metadata(message: str) -> dict[str, str]:
+  sources = SOURCE_LINE.findall(message)
+  versions = VERSION_LINE.findall(message)
+  if len(sources) != 1:
+    raise PipelineError(f"expected exactly one official master commit mapping; found {len(sources)}")
+  if len(versions) != 1:
+    raise PipelineError(f"expected exactly one staging version line; found {len(versions)}")
+  return {"source_sha": sources[0], "staging_version": versions[0]}
+
+
+def inspect_staging(staging_sha: str, master_ref: str, mirror_ref: str, cwd: Path | None = None) -> dict[str, str]:
+  if not SHA_RE.fullmatch(staging_sha):
+    raise PipelineError("staging ref must resolve to a full 40-character commit SHA")
+  message = _git("show", "-s", "--format=%B", staging_sha, cwd=cwd)
+  metadata = parse_staging_metadata(message)
+  source_sha = metadata["source_sha"]
+  master_tip = _git("rev-parse", f"{master_ref}^{{commit}}", cwd=cwd)
+  mirror_tip = _git("rev-parse", f"{mirror_ref}^{{commit}}", cwd=cwd)
+  if not _is_ancestor(source_sha, master_tip, cwd):
+    raise PipelineError(f"staging source {source_sha} is not reachable from official master {master_tip}")
+  if not _is_ancestor(mirror_tip, source_sha, cwd):
+    raise PipelineError(f"staging source {source_sha} rewinds or diverges from origin/upstream {mirror_tip}")
+  return {
+    "staging_sha": staging_sha,
+    "source_sha": source_sha,
+    "staging_version": metadata["staging_version"],
+    "master_tip": master_tip,
+    "mirror_sha": mirror_tip,
+  }
+
+
+def patchset_fingerprint(root: Path, channel: str) -> str:
+  if channel not in {"dev", "stable"}:
+    raise PipelineError(f"unknown channel: {channel}")
+  checker = root / "scripts/narupilot/patch_stack.py"
+  result = subprocess.run([sys.executable, str(checker), "list", "--channel", channel], cwd=root, text=True, capture_output=True)
+  if result.returncode:
+    raise PipelineError(f"{channel} patch catalog is invalid: {result.stderr.strip() or result.stdout.strip()}")
+  patch_root = root / "narupilot/patches"
+  catalog: dict[str, Any] = json.loads((patch_root / "catalog.json").read_text(encoding="utf-8"))
+  versions = {item["id"]: {v["version"]: v for v in item["versions"]} for item in catalog["patches"]}
+  series = (patch_root / f"{channel}.series").read_bytes()
+  digest = hashlib.sha256()
+
+  def add(data: bytes) -> None:
+    digest.update(len(data).to_bytes(8, "big"))
+    digest.update(data)
+
+  add(channel.encode("ascii"))
+  add(series)
+  for raw in series.decode("utf-8").splitlines():
+    ref = raw.strip()
+    if not ref or ref.startswith("#"):
+      continue
+    patch_id, version = ref.split("@", 1)
+    record = versions[patch_id][version]
+    add(ref.encode("ascii"))
+    add(json.dumps({"sha256": record["sha256"], "depends_on": record.get("depends_on", []),
+                    "approval": record.get("approval", {})}, sort_keys=True, separators=(",", ":")).encode())
+    add((patch_root / record["file"]).read_bytes())
+  add((patch_root / "operational-files.txt").read_bytes())
+  return digest.hexdigest()
+
+
+def candidate_is_idempotent(parent_message: str, source_sha: str, staging_sha: str,
+                            patchset_sha: str, source_is_ancestor: bool,
+                            product_tree_matches: bool) -> bool:
+  return candidate_decision(parent_message, source_sha, staging_sha, patchset_sha,
+                            source_is_ancestor, product_tree_matches) == "no-op"
+
+
+def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
+                       patchset_sha: str, source_is_ancestor: bool,
+                       product_tree_matches: bool, artifact_epoch: int | None = None,
+                       now_epoch: int | None = None, max_artifact_age_days: int = 70,
+                       device_ref_matches: bool = True) -> str:
+  required = (
+    f"Narupilot-Source-SHA: {source_sha}",
+    f"Narupilot-Staging-SHA: {staging_sha}",
+    f"Narupilot-Patchset-SHA: {patchset_sha}",
+  )
+  lines = set(parent_message.splitlines())
+  same_input = source_is_ancestor and all(line in lines for line in required)
+  if not same_input:
+    return "rebuild"
+  if not product_tree_matches:
+    return "integrity-error"
+  if not device_ref_matches:
+    return "refresh"
+  now_epoch = int(time.time()) if now_epoch is None else now_epoch
+  if artifact_epoch is None or now_epoch - artifact_epoch >= max_artifact_age_days * 86400:
+    return "refresh"
+  return "no-op"
+
+
+def verify_candidate_graph(candidate_sha: str, parent_sha: str, patched_sha: str,
+                           source_sha: str, cwd: Path | None = None) -> dict[str, str]:
+  for label, value in (("candidate", candidate_sha), ("parent", parent_sha),
+                       ("patched", patched_sha), ("source", source_sha)):
+    if not SHA_RE.fullmatch(value):
+      raise PipelineError(f"{label} must be a full commit SHA")
+  parents = _git("rev-list", "--parents", "-n", "1", candidate_sha, cwd=cwd).split()[1:]
+  if parents != [parent_sha, patched_sha]:
+    raise PipelineError(f"candidate parents must be channel base then patched upstream; got {parents}")
+  if not _is_ancestor(source_sha, candidate_sha, cwd):
+    raise PipelineError("candidate does not retain the accepted source ancestry")
+  return {"candidate_sha": candidate_sha, "parent_sha": parent_sha, "patched_sha": patched_sha, "source_sha": source_sha}
+
+
+def candidate_tree(candidate_sha: str, cwd: Path | None = None) -> str:
+  tree = _git("rev-parse", f"{candidate_sha}^{{tree}}", cwd=cwd)
+  if not re.fullmatch(r"[0-9a-f]{40,64}", tree):
+    raise PipelineError("candidate tree did not resolve to a tree object")
+  return tree
+
+
+def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dict[str, str]:
+  metadata_path = artifact_dir / "build-input.json"
+  archive = artifact_dir / "prebuilt.tar.gz"
+  checksum_file = artifact_dir / "SHA256SUMS"
+  if not metadata_path.is_file() or not archive.is_file() or not checksum_file.is_file():
+    raise PipelineError("candidate prebuilt is missing input provenance, archive, or checksum file")
+  actual = json.loads(metadata_path.read_text(encoding="utf-8"))
+  for key, value in expected.items():
+    if actual.get(key) != value:
+      raise PipelineError(f"candidate prebuilt {key} mismatch: expected {value!r}, found {actual.get(key)!r}")
+  expected_checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+  checksum_line = checksum_file.read_text(encoding="ascii").strip().split()
+  if len(checksum_line) != 2 or checksum_line[0] != expected_checksum or checksum_line[1] != "prebuilt.tar.gz":
+    raise PipelineError("candidate prebuilt checksum does not match the archive bytes")
+  return {**actual, "artifact_sha256": expected_checksum}
+
+
+def channel_publishable(common_source_ok: bool, channel_gates: dict[str, str]) -> bool:
+  """Evaluate only this channel's gates; the sibling channel is not an input."""
+  return common_source_ok and bool(channel_gates) and all(status == "success" for status in channel_gates.values())
+
+
+def device_distribution_eligible(evidence: dict[str, Any] | None = None) -> bool:
+  """Fail closed until comma four/AGNOS install and rollback evidence is recorded."""
+  if not isinstance(evidence, dict):
+    return False
+  if evidence.get("schema_version") != 1 or evidence.get("status") != "approved" or evidence.get("target") != "comma-four":
+    return False
+  required = ("comma_four_tested", "agnos_compatibility", "installer_verified", "rollback_verified")
+  return (all(evidence.get(key) is True for key in required) and bool(evidence.get("approved_by"))
+          and bool(evidence.get("approved_at")) and isinstance(evidence.get("evidence"), list)
+          and bool(evidence["evidence"]))
+
+
+def main(argv: list[str] | None = None) -> int:
+  parser = argparse.ArgumentParser(description=__doc__)
+  sub = parser.add_subparsers(dest="command", required=True)
+  inspect = sub.add_parser("inspect-staging")
+  inspect.add_argument("--staging-sha", required=True)
+  inspect.add_argument("--master-ref", required=True)
+  inspect.add_argument("--mirror-ref", required=True)
+  fingerprint = sub.add_parser("patchset-fingerprint")
+  fingerprint.add_argument("--root", type=Path, required=True)
+  fingerprint.add_argument("--channel", choices=("dev", "stable"), required=True)
+  idempotent = sub.add_parser("candidate-idempotent")
+  idempotent.add_argument("--parent-message-file", type=Path, required=True)
+  idempotent.add_argument("--source-sha", required=True)
+  idempotent.add_argument("--staging-sha", required=True)
+  idempotent.add_argument("--patchset-sha", required=True)
+  idempotent.add_argument("--source-is-ancestor", choices=("true", "false"), required=True)
+  idempotent.add_argument("--product-tree-matches", choices=("true", "false"), required=True)
+  graph = sub.add_parser("verify-candidate-graph")
+  graph.add_argument("--candidate-sha", required=True)
+  graph.add_argument("--parent-sha", required=True)
+  graph.add_argument("--patched-sha", required=True)
+  graph.add_argument("--source-sha", required=True)
+  gate = sub.add_parser("device-gate")
+  gate.add_argument("--evidence", type=Path)
+  channel_gate = sub.add_parser("channel-gate")
+  channel_gate.add_argument("--common-source-ok", choices=("true", "false"), required=True)
+  channel_gate.add_argument("--gate-status", action="append", default=[], help="independent required gate as name=status")
+  decision = sub.add_parser("candidate-decision")
+  decision.add_argument("--parent-message-file", type=Path, required=True)
+  decision.add_argument("--source-sha", required=True)
+  decision.add_argument("--staging-sha", required=True)
+  decision.add_argument("--patchset-sha", required=True)
+  decision.add_argument("--source-is-ancestor", choices=("true", "false"), required=True)
+  decision.add_argument("--product-tree-matches", choices=("true", "false"), required=True)
+  decision.add_argument("--artifact-epoch", type=int)
+  decision.add_argument("--now-epoch", type=int)
+  decision.add_argument("--device-ref-matches", choices=("true", "false"), default="true")
+  artifact = sub.add_parser("verify-build-provenance")
+  artifact.add_argument("--artifact-dir", type=Path, required=True)
+  for key in ("channel", "candidate-sha", "source-sha", "staging-sha", "patchset-sha"):
+    artifact.add_argument(f"--{key}", required=True)
+  args = parser.parse_args(argv)
+  try:
+    if args.command == "inspect-staging":
+      result = inspect_staging(args.staging_sha, args.master_ref, args.mirror_ref)
+      print(json.dumps(result, sort_keys=True))
+    elif args.command == "patchset-fingerprint":
+      print(patchset_fingerprint(args.root, args.channel))
+    elif args.command == "candidate-idempotent":
+      message = args.parent_message_file.read_text(encoding="utf-8")
+      result = candidate_is_idempotent(message, args.source_sha, args.staging_sha, args.patchset_sha,
+                                       args.source_is_ancestor == "true", args.product_tree_matches == "true")
+      print("true" if result else "false")
+    elif args.command == "candidate-decision":
+      message = args.parent_message_file.read_text(encoding="utf-8")
+      result = candidate_decision(message, args.source_sha, args.staging_sha, args.patchset_sha,
+                                   args.source_is_ancestor == "true", args.product_tree_matches == "true",
+                                   artifact_epoch=args.artifact_epoch, now_epoch=args.now_epoch,
+                                   device_ref_matches=args.device_ref_matches == "true")
+      print(result)
+    elif args.command == "verify-candidate-graph":
+      print(json.dumps(verify_candidate_graph(args.candidate_sha, args.parent_sha, args.patched_sha, args.source_sha), sort_keys=True))
+    elif args.command == "verify-build-provenance":
+      expected = {
+        "channel": args.channel,
+        "candidate_sha": args.candidate_sha,
+        "source_sha": args.source_sha,
+        "staging_sha": args.staging_sha,
+        "patchset_sha": args.patchset_sha,
+      }
+      print(json.dumps(verify_build_provenance(args.artifact_dir, expected), sort_keys=True))
+    else:
+      if args.command == "device-gate":
+        evidence = json.loads(args.evidence.read_text()) if args.evidence else None
+        print("true" if device_distribution_eligible(evidence) else "false")
+      elif args.command == "channel-gate":
+        statuses: dict[str, str] = {}
+        for item in args.gate_status:
+          if "=" not in item:
+            raise PipelineError(f"invalid gate status {item!r}; expected name=status")
+          key, value = item.split("=", 1)
+          if not key or key in statuses:
+            raise PipelineError(f"empty or duplicate gate status name: {key!r}")
+          statuses[key] = value
+        print("true" if channel_publishable(args.common_source_ok == "true", statuses) else "false")
+  except (PipelineError, OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
+    print(f"staging-pipeline: failed: {exc}", file=sys.stderr)
+    return 1
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
