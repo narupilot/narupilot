@@ -1,0 +1,7 @@
+# Stable channel: ordered, explicitly approved immutable patch versions.
+repo-initial-policy@1.0.0
+baseline-validation@1.0.0
+actions-safety-audit@1.0.0
+branch-remote-scope@1.0.0
+patch-based-integration@1.0.0
+staging-independent-channels@1.1.0

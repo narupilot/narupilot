@@ -1,0 +1,88 @@
+name: narupilot dev Linux CI
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+
+concurrency:
+  group: narupilot-dev-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux-validation:
+    name: Linux build, patch replay and regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - name: Require dev as the pull request base
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          [[ '${{ github.event.pull_request.base.ref }}' == dev ]] || {
+            echo "::error::Pull requests must target dev. main is the stable channel and never receives dev merges."
+            exit 1
+          }
+
+      - name: Check out exact candidate with full history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Fetch narupilot source mirror and verify patch tree
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          git remote add narupilot https://github.com/narupilot/narupilot.git
+          git fetch --no-tags narupilot +refs/heads/upstream:refs/remotes/narupilot/upstream
+          base=$(git merge-base "$CANDIDATE_SHA" refs/remotes/narupilot/upstream)
+          [[ -n "$base" ]] || { echo "::error::Candidate has no common source ancestor with narupilot/upstream."; exit 1; }
+          python3 scripts/narupilot/patch_stack.py list --channel dev
+          python3 scripts/narupilot/patch_stack.py verify --channel dev --base "$base" --expected "$CANDIDATE_SHA"
+
+      - name: Check out pinned submodules and read-only LFS assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git submodule update --init --recursive
+          if git submodule status --recursive | grep -E '^[+-U]'; then
+            echo "::error::Pinned recursive submodule is missing or mismatched."
+            exit 1
+          fi
+          export GIT_LFS_SKIP_PUSH=1
+          ./lfs.py pull --exclude=''
+          git lfs fsck
+
+      - name: Install Linux build dependencies
+        run: ./tools/op.sh setup
+
+      - name: Static analysis
+        run: scripts/lint/lint.sh
+
+      - name: Build Linux targets
+        run: tools/op.sh build
+
+      - name: Run unit and integration tests
+        env:
+          RAYLIB_BACKEND: headless
+        run: tools/op.sh test
+
+      - name: Run safety and vehicle regression tests
+        run: python3 -m pytest openpilot/selfdrive/car/tests openpilot/selfdrive/controls/tests
+
+      - name: Run narupilot automation regression tests
+        run: python3 -m unittest discover -s tests/narupilot -v

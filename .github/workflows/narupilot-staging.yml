@@ -1,0 +1,136 @@
+name: narupilot staging intake
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+
+# The default branch is main. This schedule runs its trusted definition from
+# main and explicitly calls the two isolated channel pipelines.
+concurrency:
+  group: narupilot-staging-intake
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  accept-staging-source:
+    name: Validate staging metadata and fast-forward upstream mirror
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      staging_sha: ${{ steps.intake.outputs.staging_sha }}
+      source_sha: ${{ steps.intake.outputs.source_sha }}
+      staging_version: ${{ steps.intake.outputs.staging_version }}
+      do_publish: ${{ steps.intake.outputs.do_publish }}
+    steps:
+      - name: Check out trusted default branch and full history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Validate staging deployment mapping and update upstream source mirror
+        id: intake
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "This scheduled intake must run from the trusted main default branch."
+          export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
+          hooks="$RUNNER_TEMP/narupilot-no-git-hooks"
+          mkdir -p "$hooks"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          test "$(git rev-parse --is-shallow-repository)" = false || fail "Shallow checkout is forbidden for staging source validation."
+
+          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream || fail "origin/upstream is missing."
+          git remote add sunnypilot "$UPSTREAM_URL"
+          git -c core.hooksPath="$hooks" fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not fetch official sunnypilot master and staging refs."
+
+          staging_sha=$(git rev-parse refs/remotes/sunnypilot/staging)
+          metadata=$(python3 scripts/narupilot/staging_pipeline.py inspect-staging \
+            --staging-sha "$staging_sha" --master-ref refs/remotes/sunnypilot/master \
+            --mirror-ref refs/remotes/origin/upstream) || fail "Staging metadata/source ancestry validation failed."
+          source_sha=$(jq -r .source_sha <<<"$metadata")
+          staging_version=$(jq -r .staging_version <<<"$metadata")
+          mirror_before=$(git rev-parse refs/remotes/origin/upstream)
+          git merge-base --is-ancestor "$mirror_before" "$source_sha" || fail "Mapped source $source_sha would rewind or diverge from origin/upstream at $mirror_before. Both channels are blocked."
+
+          # Re-read the staging branch immediately before accepting the mapping.
+          # The build may publish a new staging commit while this job is running.
+          git -c core.hooksPath="$hooks" fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not recheck official staging metadata before updating origin/upstream."
+          rechecked_staging=$(git rev-parse refs/remotes/sunnypilot/staging)
+          rechecked_master=$(git rev-parse refs/remotes/sunnypilot/master)
+          [[ "$rechecked_staging" == "$staging_sha" ]] || fail "sunnypilot/staging changed during metadata validation ($staging_sha -> $rechecked_staging); no upstream ref update was attempted. Retry on the next run."
+          rechecked=$(python3 scripts/narupilot/staging_pipeline.py inspect-staging \
+            --staging-sha "$rechecked_staging" --master-ref refs/remotes/sunnypilot/master \
+            --mirror-ref refs/remotes/origin/upstream) || fail "Rechecked staging metadata no longer validates against official master and origin/upstream."
+          [[ "$(jq -r .source_sha <<<"$rechecked")" == "$source_sha" ]] || fail "Staging source mapping changed during revalidation."
+          rechecked_master=$(jq -r .master_tip <<<"$rechecked")
+
+          if [[ "$source_sha" != "$mirror_before" ]]; then
+            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              -c core.hooksPath="$hooks" push --porcelain origin \
+              "$source_sha:refs/heads/upstream" || fail "Could not fast-forward origin/upstream to $source_sha. A concurrent ref change or repository branch rule blocked the update; no force push was attempted."
+          fi
+          mirror_after=$(git ls-remote origin refs/heads/upstream | awk '{print $1}')
+          [[ "$mirror_after" == "$source_sha" ]] || fail "origin/upstream verification failed (expected $source_sha, found ${mirror_after:-missing})."
+
+          echo "staging_sha=$staging_sha" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"
+          echo "do_publish=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Staging source accepted"
+            echo
+            echo "- Official staging deployment: `$staging_sha`"
+            echo "- Staging version: `$staging_version`"
+            echo "- Mapped sunnypilot master source: `$source_sha`"
+            echo "- Verified official master tip: `$rechecked_master`"
+            echo "- origin/upstream: `$mirror_after` (source commit only; non-force fast-forward)"
+            echo "- Device distribution eligible: `$(python3 scripts/narupilot/staging_pipeline.py device-gate)`"
+            echo "- Channel candidates: enabled (dev/stable jobs are independent)"
+            echo "- Hugging Face: no access or writes"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dev-channel:
+    name: Independently validate and publish dev channel
+    needs: [accept-staging-source]
+    if: needs.accept-staging-source.result == 'success' && needs.accept-staging-source.outputs.do_publish == 'true'
+    uses: ./.github/workflows/narupilot-channel.yml
+    with:
+      channel: dev
+      source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
+      staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
+      staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      publish: true
+    permissions:
+      contents: write
+
+  stable-channel:
+    name: Independently validate and publish stable channel
+    needs: [accept-staging-source]
+    if: needs.accept-staging-source.result == 'success' && needs.accept-staging-source.outputs.do_publish == 'true'
+    uses: ./.github/workflows/narupilot-channel.yml
+    with:
+      channel: stable
+      source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
+      staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
+      staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      publish: true
+    permissions:
+      contents: write

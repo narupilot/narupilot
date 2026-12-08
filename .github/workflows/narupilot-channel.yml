@@ -1,0 +1,715 @@
+name: narupilot channel candidate
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: Source channel whose own immutable series is applied
+        required: true
+        type: string
+      source_sha:
+        description: Validated sunnypilot master commit from staging metadata
+        required: true
+        type: string
+      staging_sha:
+        description: Exact sunnypilot staging deployment commit
+        required: true
+        type: string
+      staging_version:
+        description: Version read from the staging commit metadata
+        required: true
+        type: string
+      publish:
+        description: Permit trusted source/artifact publication after all gates (main caller only)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    name: Prepare immutable ${{ inputs.channel }} candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      candidate_sha: ${{ steps.prepare.outputs.candidate_sha }}
+      parent_sha: ${{ steps.prepare.outputs.parent_sha }}
+      candidate_base_sha: ${{ steps.prepare.outputs.candidate_base_sha }}
+      patched_sha: ${{ steps.prepare.outputs.patched_sha }}
+      patchset_sha: ${{ steps.prepare.outputs.patchset_sha }}
+      needs_build: ${{ steps.prepare.outputs.needs_build }}
+      already_current: ${{ steps.prepare.outputs.already_current }}
+      bundle_required: ${{ steps.prepare.outputs.bundle_required }}
+      bundle_artifact: ${{ steps.prepare.outputs.bundle_artifact }}
+      target_branch: ${{ steps.prepare.outputs.target_branch }}
+    steps:
+      - name: Check out trusted workflow source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Generate candidate from channel series
+        id: prepare
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          STAGING_SHA: ${{ inputs.staging_sha }}
+          STAGING_VERSION: ${{ inputs.staging_version }}
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          case "$CHANNEL" in
+            dev) target_branch=dev; distribution_branch=dev-prebuilt ;;
+            stable) target_branch=main; distribution_branch=main-prebuilt ;;
+            *) fail "Unknown channel: $CHANNEL" ;;
+          esac
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid validated source SHA: $SOURCE_SHA"
+          [[ "$STAGING_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid staging SHA: $STAGING_SHA"
+          git fetch --no-tags origin \
+            +refs/heads/upstream:refs/remotes/origin/upstream \
+            +refs/heads/dev:refs/remotes/origin/dev \
+            +refs/heads/main:refs/remotes/origin/main || fail "Could not fetch permanent source branches."
+          [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "origin/upstream moved from accepted source $SOURCE_SHA before channel candidate generation."
+
+          parent_sha=$(git rev-parse "refs/remotes/origin/$target_branch") || fail "origin/$target_branch does not exist."
+          source_tree="$RUNNER_TEMP/narupilot-$CHANNEL-source"
+          candidate_tree="$RUNNER_TEMP/narupilot-$CHANNEL-candidate"
+          hooks="$RUNNER_TEMP/narupilot-empty-hooks"
+          mkdir -p "$hooks"
+          export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -c core.hooksPath="$hooks" worktree add --quiet --detach "$source_tree" "$parent_sha" || fail "Could not create channel source worktree."
+          cleanup() {
+            git -c core.hooksPath="$hooks" worktree remove --force "$candidate_tree" >/dev/null 2>&1 || true
+            git -c core.hooksPath="$hooks" worktree remove --force "$source_tree" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          python3 "$source_tree/scripts/narupilot/patch_stack.py" list --channel "$CHANNEL" || fail "$CHANNEL patch catalog/series is invalid, unapproved, incomplete, or has a hash/dependency error."
+          series_path="$source_tree/narupilot/patches/${CHANNEL}.series"
+          catalog_path="$source_tree/narupilot/patches/catalog.json"
+          operational_path="$source_tree/narupilot/patches/operational-files.txt"
+          [[ -s "$series_path" && -s "$catalog_path" && -s "$operational_path" ]] || fail "$CHANNEL patch inputs are missing."
+          patchset_sha=$(python3 "$source_tree/scripts/narupilot/staging_pipeline.py" \
+            patchset-fingerprint --root "$source_tree" --channel "$CHANNEL") || fail "$CHANNEL patch-set fingerprint validation failed."
+
+          current_message=$(git show -s --format=%B "$parent_sha")
+          message_file="$RUNNER_TEMP/current-channel-message.txt"
+          printf '%s\n' "$current_message" > "$message_file"
+          source_is_ancestor=false
+          git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && source_is_ancestor=true
+          artifact_epoch=$(git show -s --format=%ct "$parent_sha")
+          device_eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate \
+            --evidence narupilot/deployment/device-eligibility.json) || fail "Could not read the trusted device-eligibility manifest."
+          device_ref_matches=true
+          if [[ "$device_eligible" == true ]]; then
+            distribution_sha=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
+            if [[ -z "$distribution_sha" ]]; then
+              device_ref_matches=false
+            else
+              git fetch --no-tags origin "+refs/heads/$distribution_branch:refs/remotes/origin/$distribution_branch"
+              distribution_message=$(git show -s --format=%B "refs/remotes/origin/$distribution_branch")
+              grep -Fxq "Narupilot-Candidate-SHA: $parent_sha" <<<"$distribution_message" || device_ref_matches=false
+              grep -Fxq "Narupilot-Source-SHA: $SOURCE_SHA" <<<"$distribution_message" || device_ref_matches=false
+              grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$distribution_message" || device_ref_matches=false
+            fi
+          fi
+          decision=$(python3 "$source_tree/scripts/narupilot/staging_pipeline.py" candidate-decision \
+            --parent-message-file "$message_file" --source-sha "$SOURCE_SHA" \
+            --staging-sha "$STAGING_SHA" --patchset-sha "$patchset_sha" \
+            --source-is-ancestor "$source_is_ancestor" --product-tree-matches false \
+            --artifact-epoch "$artifact_epoch" --device-ref-matches "$device_ref_matches") || fail "Could not evaluate $CHANNEL candidate idempotency."
+          if [[ "$decision" == "integrity-error" ]]; then
+            python3 "$source_tree/scripts/narupilot/patch_stack.py" verify \
+              --channel "$CHANNEL" --base "$SOURCE_SHA" --expected "$parent_sha" || fail "Recorded $CHANNEL input has a product tree that no longer matches its immutable patch set."
+            decision=$(python3 "$source_tree/scripts/narupilot/staging_pipeline.py" candidate-decision \
+              --parent-message-file "$message_file" --source-sha "$SOURCE_SHA" \
+              --staging-sha "$STAGING_SHA" --patchset-sha "$patchset_sha" \
+              --source-is-ancestor "$source_is_ancestor" --product-tree-matches true \
+              --artifact-epoch "$artifact_epoch" --device-ref-matches "$device_ref_matches")
+          fi
+          if [[ "$decision" == "no-op" ]]; then
+            candidate_sha="$parent_sha"
+            patched_sha="$(git rev-parse "$parent_sha^2" 2>/dev/null || echo "$parent_sha")"
+            candidate_base_sha="$(git rev-parse "$parent_sha^1" 2>/dev/null || echo "$parent_sha")"
+            already_current=true
+            needs_build=false
+            bundle_required=false
+          elif [[ "$decision" == "rebuild" || "$decision" == "refresh" ]]; then
+            candidate_base_sha="$parent_sha"
+            already_current=false
+            needs_build=true
+            bundle_required=true
+          else
+            fail "Unexpected candidate decision: $decision"
+          fi
+
+          if [[ "$needs_build" == true ]]; then
+            git -c core.hooksPath="$hooks" worktree add --quiet --detach "$candidate_tree" "$SOURCE_SHA" || fail "Could not create isolated candidate at accepted source $SOURCE_SHA."
+            mapfile -t patch_files < <(python3 - "$series_path" "$catalog_path" <<'PY'
+          import json, sys
+          series, catalog = sys.argv[1:]
+          entries = {item["id"]: {v["version"]: v for v in item["versions"]} for item in json.load(open(catalog, encoding="utf-8"))["patches"]}
+          for raw in open(series, encoding="utf-8"):
+            ref = raw.strip()
+            if not ref or ref.startswith("#"):
+              continue
+            patch_id, version = ref.split("@", 1)
+            print(entries[patch_id][version]["file"])
+          PY
+          )
+            ((${#patch_files[@]} > 0)) || fail "$CHANNEL patch series contains no patches."
+            patch_count=0
+            for patch in "${patch_files[@]}"; do
+              [[ "$patch" != /* && "$patch" != *".."* && -f "$source_tree/narupilot/patches/$patch" ]] || fail "Unsafe or missing patch file in $CHANNEL series: $patch"
+              patch_count=$((patch_count + 1))
+              git -C "$candidate_tree" -c core.hooksPath="$hooks" am --no-gpg-sign "$source_tree/narupilot/patches/$patch" || {
+                git -C "$candidate_tree" -c core.hooksPath="$hooks" am --abort >/dev/null 2>&1 || true
+                fail "$CHANNEL patch conflict at $patch ($patch_count); channel publication is blocked."
+              }
+            done
+            patched_sha=$(git -C "$candidate_tree" rev-parse HEAD)
+            python3 "$source_tree/scripts/narupilot/patch_stack.py" verify \
+              --channel "$CHANNEL" --base "$SOURCE_SHA" --expected "$patched_sha" || fail "$CHANNEL patch replay did not match its immutable series."
+
+            index_file="$RUNNER_TEMP/narupilot-$CHANNEL.index"
+            rm -f "$index_file"
+            GIT_INDEX_FILE="$index_file" git -c core.hooksPath="$hooks" read-tree "$patched_sha"
+            export NARUPILOT_OLD_BRANCH="$parent_sha" NARUPILOT_PATCHED_SHA="$patched_sha"
+            export NARUPILOT_INDEX="$index_file" NARUPILOT_ROOT="$source_tree" NARUPILOT_TEMP="$RUNNER_TEMP"
+            python3 - <<'PY'
+          import fnmatch, os, subprocess
+          from pathlib import Path
+          root = Path(os.environ["NARUPILOT_ROOT"])
+          old_branch = os.environ["NARUPILOT_OLD_BRANCH"]
+          patched = os.environ["NARUPILOT_PATCHED_SHA"]
+          env = dict(os.environ, GIT_INDEX_FILE=os.environ["NARUPILOT_INDEX"])
+          patterns = [x.strip() for x in (root / "narupilot/patches/operational-files.txt").read_text(encoding="utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")]
+          if not patterns:
+            raise SystemExit("operational-files.txt is empty")
+          def entries(ref):
+            out = subprocess.check_output(["git", "ls-tree", "-r", "-z", ref], cwd=root)
+            rows = []
+            for item in out.split(b"\0"):
+              if not item:
+                continue
+              header, path = item.split(b"\t", 1)
+              mode, kind, oid = header.decode().split()
+              rows.append((mode, kind, oid, os.fsdecode(path)))
+            return rows
+          matches = lambda p: any(fnmatch.fnmatchcase(p, pat) for pat in patterns)
+          for _, _, _, path in entries(patched):
+            if matches(path):
+              subprocess.check_call(["git", "update-index", "--force-remove", "--", path], cwd=root, env=env)
+          for mode, kind, oid, path in entries(old_branch):
+            if matches(path):
+              if kind != "blob":
+                raise SystemExit(f"operational path is not a blob: {path}")
+              subprocess.check_call(["git", "update-index", "--add", "--cacheinfo", f"{mode},{oid},{path}"], cwd=root, env=env)
+          tree = subprocess.check_output(["git", "write-tree"], cwd=root, env=env, text=True).strip()
+          Path(os.environ["NARUPILOT_TEMP"], "narupilot-candidate-tree").write_text(tree + "\n", encoding="ascii")
+          PY
+            tree_sha=$(cat "$RUNNER_TEMP/narupilot-candidate-tree")
+            artifact_epoch=$(date -u +%s)
+            source_date=$(date -u -d "@$artifact_epoch" --iso-8601=seconds)
+            if git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && \
+               [[ "$tree_sha" == "$(git rev-parse "$parent_sha^{tree}")" ]]; then
+              # The source tree and channel patch set are unchanged, but this
+              # is a new staging input; record it in a deterministic commit.
+              :
+            fi
+            message="$RUNNER_TEMP/narupilot-$CHANNEL-merge-message.txt"
+            printf 'chore: accept sunnypilot staging %s for %s\n\nNarupilot-Staging-SHA: %s\nNarupilot-Source-SHA: %s\nNarupilot-Patchset-SHA: %s\nNarupilot-Artifact-Built-At: %s\nStaging-Version: %s\n' \
+              "$STAGING_SHA" "$CHANNEL" "$STAGING_SHA" "$SOURCE_SHA" "$patchset_sha" "$artifact_epoch" "$STAGING_VERSION" > "$message"
+            candidate_sha=$(GIT_AUTHOR_NAME='github-actions[bot]' GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
+              GIT_COMMITTER_NAME='github-actions[bot]' GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
+              GIT_AUTHOR_DATE="$source_date" GIT_COMMITTER_DATE="$source_date" \
+              git -c core.hooksPath="$hooks" commit-tree "$tree_sha" -p "$parent_sha" -p "$patched_sha" -F "$message") || fail "Could not create the independent $CHANNEL integration commit."
+            python3 "$source_tree/scripts/narupilot/staging_pipeline.py" verify-candidate-graph \
+              --candidate-sha "$candidate_sha" --parent-sha "$parent_sha" \
+              --patched-sha "$patched_sha" --source-sha "$SOURCE_SHA" || fail "$CHANNEL candidate graph did not preserve both histories."
+            python3 "$source_tree/scripts/narupilot/patch_stack.py" verify \
+              --channel "$CHANNEL" --base "$SOURCE_SHA" --expected "$candidate_sha" || fail "$CHANNEL candidate tree differs from the channel's exact patch replay."
+            candidate_ref="refs/narupilot/candidates/$CHANNEL"
+            git update-ref "$candidate_ref" "$candidate_sha"
+            bundle_artifact="narupilot-candidate-$CHANNEL-$GITHUB_RUN_ID"
+            git -c core.hooksPath="$hooks" bundle create "$RUNNER_TEMP/candidate.bundle" \
+              "$candidate_ref" "^$parent_sha" "^$SOURCE_SHA" || fail "Could not export candidate commit bundle."
+            git bundle verify "$RUNNER_TEMP/candidate.bundle" || fail "Candidate bundle is incomplete."
+            needs_build=true
+            bundle_required=true
+          fi
+
+          echo "candidate_sha=$candidate_sha" >> "$GITHUB_OUTPUT"
+          echo "parent_sha=$parent_sha" >> "$GITHUB_OUTPUT"
+          echo "candidate_base_sha=$candidate_base_sha" >> "$GITHUB_OUTPUT"
+          echo "patched_sha=$patched_sha" >> "$GITHUB_OUTPUT"
+          echo "patchset_sha=$patchset_sha" >> "$GITHUB_OUTPUT"
+          echo "needs_build=$needs_build" >> "$GITHUB_OUTPUT"
+          echo "already_current=$already_current" >> "$GITHUB_OUTPUT"
+          echo "bundle_required=$bundle_required" >> "$GITHUB_OUTPUT"
+          echo "bundle_artifact=${bundle_artifact:-}" >> "$GITHUB_OUTPUT"
+          echo "target_branch=$target_branch" >> "$GITHUB_OUTPUT"
+          {
+            echo "## $CHANNEL candidate"
+            echo
+            echo "- staging SHA: `$STAGING_SHA` ($STAGING_VERSION)"
+            echo "- source SHA: `$SOURCE_SHA`"
+            echo "- previous $target_branch SHA: `$parent_sha`"
+            echo "- candidate SHA: `$candidate_sha`"
+            echo "- patch set SHA: `$patchset_sha`"
+            echo "- build required: `$needs_build`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Transfer candidate bundle to isolated build jobs
+        if: steps.prepare.outputs.bundle_required == 'true'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: ${{ steps.prepare.outputs.bundle_artifact }}
+          path: ${{ runner.temp }}/candidate.bundle
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-validation:
+    name: Linux checks for ${{ inputs.channel }}
+    needs: [candidate]
+    if: needs.candidate.outputs.needs_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Check out trusted workflow source with full origin history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Fetch exact candidate commit
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ needs.candidate.outputs.bundle_artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Check out candidate, pinned submodules and read-only LFS
+        env:
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          BUNDLE_REQUIRED: ${{ needs.candidate.outputs.bundle_required }}
+          BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
+        run: |
+          set -euo pipefail
+          if [[ "$BUNDLE_REQUIRED" == true ]]; then
+            git bundle verify "$BUNDLE"
+            git fetch --no-tags "$BUNDLE" "refs/narupilot/candidates/${{ inputs.channel }}:refs/narupilot/candidates/${{ inputs.channel }}"
+          fi
+          git checkout --detach "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git submodule update --init --recursive
+          if git submodule status --recursive | grep -E '^[+-U]'; then
+            echo "::error::Pinned recursive submodule is missing or mismatched."
+            exit 1
+          fi
+          export GIT_LFS_SKIP_PUSH=1
+          ./lfs.py pull --exclude=''
+          git lfs fsck
+
+      - name: Install Linux build dependencies
+        run: ./tools/op.sh setup
+
+      - name: Static analysis
+        run: scripts/lint/lint.sh
+
+      - name: Linux build
+        run: tools/op.sh build
+
+      - name: Unit and integration tests
+        env:
+          RAYLIB_BACKEND: headless
+        run: tools/op.sh test
+
+      - name: Safety and vehicle regression tests
+        run: python3 -m pytest openpilot/selfdrive/car/tests openpilot/selfdrive/controls/tests
+
+      - name: narupilot patch and automation regression tests
+        run: python3 -m unittest discover -s tests/narupilot -v
+
+  arm64-agnos-build:
+    name: ARM64 AGNOS prebuild for ${{ inputs.channel }}
+    needs: [candidate]
+    if: needs.candidate.outputs.needs_build == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - name: Check out trusted workflow source with full origin history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Fetch exact candidate commit
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ needs.candidate.outputs.bundle_artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Check out candidate, pinned submodules and read-only LFS
+        env:
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          BUNDLE_REQUIRED: ${{ needs.candidate.outputs.bundle_required }}
+          BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
+        run: |
+          set -euo pipefail
+          if [[ "$BUNDLE_REQUIRED" == true ]]; then
+            git bundle verify "$BUNDLE"
+            git fetch --no-tags "$BUNDLE" "refs/narupilot/candidates/${{ inputs.channel }}:refs/narupilot/candidates/${{ inputs.channel }}"
+          fi
+          git checkout --detach "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git submodule update --init --recursive
+          if git submodule status --recursive | grep -E '^[+-U]'; then
+            echo "::error::Pinned recursive submodule is missing or mismatched."
+            exit 1
+          fi
+          export GIT_LFS_SKIP_PUSH=1
+          ./lfs.py pull --exclude=''
+          git lfs fsck
+
+      - name: Import the pinned AGNOS system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r url hash hash_raw < <(python3 -c "import json; p = next(p for p in json.load(open('openpilot/common/hardware/comma/agnos.json')) if p['name'] == 'system'); print(p['url'], p['hash'], p['hash_raw'])")
+          curl -fsSL --retry 3 "$url" | xz -dc -T0 > "$RUNNER_TEMP/system.sparse.img"
+          echo "$hash  $RUNNER_TEMP/system.sparse.img" | sha256sum -c
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends android-sdk-libsparse-utils
+          simg2img "$RUNNER_TEMP/system.sparse.img" "$RUNNER_TEMP/system.img"
+          echo "$hash_raw  $RUNNER_TEMP/system.img" | sha256sum -c
+          sudo mkdir -p /mnt/agnos
+          sudo mount -o loop,ro "$RUNNER_TEMP/system.img" /mnt/agnos
+          sudo tar -C /mnt/agnos --exclude=./etc/resolv.conf -c . | docker import - agnos
+          sudo umount /mnt/agnos
+          rm -f "$RUNNER_TEMP/system.sparse.img" "$RUNNER_TEMP/system.img"
+
+      - name: Build ARM64 AGNOS prebuilt in an isolated container
+        env:
+          BUILD_DIR: /data/openpilot
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/build-agnos.sh" <<'EOF'
+          set -euo pipefail
+          source /etc/profile
+          export UV_PROJECT_ENVIRONMENT=${HOME}/venv
+          export UV_PYTHON_PREFERENCE=managed
+          export UV_PYTHON_INSTALL_DIR=${HOME}/uv/python
+          export VIRTUAL_ENV=$UV_PROJECT_ENVIRONMENT
+          mkdir -p "$HOME"
+          git config --global --add safe.directory '*'
+          cd /src
+          uv sync
+          export PYTHONPATH="$BUILD_DIR:$BUILD_DIR/msgq_repo:$BUILD_DIR/opendbc_repo:$BUILD_DIR/rednose_repo:$BUILD_DIR/teleoprtc_repo:$BUILD_DIR/tinygrad_repo"
+          ./tools/release/release_files.py | xargs -0 cp -pR --parents -t "$BUILD_DIR" --
+          pip install -q tinymesa==25.2.7.2
+          sed -i "s/'DEV=QCOM /'DEV=MOCK+QCOM HCQ_RUNTIME_DEV=CPU:LLVM:arm64,cortex-a75,fp-armv8,sha2,lse,neon,crc,aes /" "$BUILD_DIR/openpilot/selfdrive/modeld/SConscript"
+          grep -q "'DEV=MOCK+QCOM " "$BUILD_DIR/openpilot/selfdrive/modeld/SConscript"
+          touch /dev/ion
+          mkdir -p /data/scons_cache "$BUILD_DIR/tmp"
+          export TMPDIR="$BUILD_DIR/tmp"
+          cd "$BUILD_DIR"
+          SKIP_TINYGRAD_COMPILE=1 scons -j"$(nproc)" cache_dir=/data/scons_cache --minimal
+          touch prebuilt
+          EOF
+          sudo mkdir -p "$BUILD_DIR"
+          sudo chown -R "$(id -u):$(id -g)" /data
+          docker run --rm --privileged -e CI=true -e HOME=/data/media/0/github -e BUILD_DIR \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,size=150m,nr_inodes=1m,mode=1777 \
+            --tmpfs /var:rw,exec,nosuid,nodev,size=128m,mode=755 \
+            --tmpfs /home:rw,exec,nosuid,nodev,size=100m,mode=755 \
+            --tmpfs /root:rw,exec,nosuid,nodev,size=1g,mode=700 \
+            -v "$GITHUB_WORKSPACE:/src" -v /data:/data -v "$RUNNER_TEMP/build-agnos.sh:/build-agnos.sh:ro" \
+            agnos bash /build-agnos.sh
+          sudo chown -R "$(id -u):$(id -g)" "$BUILD_DIR"
+
+      - name: Prepare short-lived candidate prebuilt
+        env:
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          STAGING_SHA: ${{ inputs.staging_sha }}
+          PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/prebuilt"
+          cd /data/openpilot
+          find . -name '*.a' -delete
+          find . -name '*.o' -delete
+          find . -name '*.os' -delete
+          find . -name '*.pyc' -delete
+          find . -name '__pycache__' -type d -exec rm -rf {} +
+          rm -rf .sconsign.dblite tools/release/
+          tar czf "$RUNNER_TEMP/prebuilt/prebuilt.tar.gz" .
+          printf '{"channel":"%s","candidate_sha":"%s","source_sha":"%s","staging_sha":"%s","patchset_sha":"%s"}\n' \
+            "$CHANNEL" "$CANDIDATE_SHA" "$SOURCE_SHA" "$STAGING_SHA" "$PATCHSET_SHA" > "$RUNNER_TEMP/prebuilt/build-input.json"
+          (cd "$RUNNER_TEMP/prebuilt" && sha256sum prebuilt.tar.gz > SHA256SUMS)
+
+      - name: Store isolated candidate build (not a device distribution)
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: narupilot-candidate-prebuilt-${{ inputs.channel }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/prebuilt/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-channel:
+    name: Publish validated ${{ inputs.channel }} source and artifact
+    needs: [candidate, linux-validation, arm64-agnos-build]
+    if: >-
+      needs.candidate.outputs.needs_build == 'true' &&
+      inputs.publish == true && github.ref == 'refs/heads/main' &&
+      needs.candidate.result == 'success' &&
+      needs.linux-validation.result == 'success' &&
+      needs.arm64-agnos-build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: narupilot-publish-${{ inputs.channel }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Check out trusted default-branch publisher code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Fetch candidate bundle and prebuilt artifact
+        if: needs.candidate.outputs.bundle_required == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ needs.candidate.outputs.bundle_artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Fetch ARM64 candidate artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: narupilot-candidate-prebuilt-${{ inputs.channel }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/prebuilt
+
+      - name: Revalidate exact candidate and patch input without running it
+        id: verify
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          PARENT_SHA: ${{ needs.candidate.outputs.parent_sha }}
+          CANDIDATE_BASE_SHA: ${{ needs.candidate.outputs.candidate_base_sha }}
+          PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
+          TARGET_BRANCH: ${{ needs.candidate.outputs.target_branch }}
+          BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in dev) branch=dev ;; stable) branch=main ;; *) exit 1 ;; esac
+          git fetch --no-tags origin \
+            +refs/heads/upstream:refs/remotes/origin/upstream \
+            +refs/heads/dev:refs/remotes/origin/dev \
+            +refs/heads/main:refs/remotes/origin/main
+          [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || { echo "::error::Accepted upstream changed after candidate validation."; exit 1; }
+          [[ "$(git rev-parse "refs/remotes/origin/$branch")" == "$PARENT_SHA" ]] || { echo "::error::$branch moved after candidate validation; publication blocked."; exit 1; }
+          if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
+            git bundle verify "$BUNDLE"
+            git fetch --no-tags "$BUNDLE" "refs/narupilot/candidates/$CHANNEL:refs/narupilot/candidates/$CHANNEL"
+          fi
+          [[ "$(git rev-parse "$CANDIDATE_SHA^1")" == "$CANDIDATE_BASE_SHA" ]] || { echo "::error::Candidate first parent does not preserve $branch history."; exit 1; }
+          git merge-base --is-ancestor "$SOURCE_SHA" "$CANDIDATE_SHA" || { echo "::error::Candidate does not preserve the accepted sunnypilot source ancestry."; exit 1; }
+          patched_sha=$(git rev-parse "$CANDIDATE_SHA^2")
+          python3 scripts/narupilot/staging_pipeline.py verify-candidate-graph \
+            --candidate-sha "$CANDIDATE_SHA" --parent-sha "$CANDIDATE_BASE_SHA" \
+            --patched-sha "$patched_sha" --source-sha "$SOURCE_SHA"
+          candidate_worktree="$RUNNER_TEMP/trusted-check-$CHANNEL"
+          hooks="$RUNNER_TEMP/publisher-no-hooks"
+          mkdir -p "$hooks"
+          GIT_LFS_SKIP_SMUDGE=1 git -c core.hooksPath="$hooks" worktree add --quiet --detach "$candidate_worktree" "$CANDIDATE_SHA"
+          # The trusted script comes from this workflow's main revision; it
+          # validates the candidate's catalog/series but candidate code never
+          # runs in this write-capable job.
+          cp scripts/narupilot/patch_stack.py "$candidate_worktree/scripts/narupilot/patch_stack.py"
+          python3 "$candidate_worktree/scripts/narupilot/patch_stack.py" list --channel "$CHANNEL"
+          python3 "$candidate_worktree/scripts/narupilot/patch_stack.py" verify \
+            --channel "$CHANNEL" --base "$SOURCE_SHA" --expected "$CANDIDATE_SHA"
+          recorded_patchset=$(git show -s --format=%B "$CANDIDATE_SHA" | sed -n 's/^Narupilot-Patchset-SHA: //p' | head -1)
+          [[ "$recorded_patchset" == "$PATCHSET_SHA" ]] || { echo "::error::Candidate patch-set SHA differs from the validated input."; exit 1; }
+          printf 'candidate_sha=%s\n' "$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Create immutable build provenance and final channel artifact
+        env:
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          STAGING_SHA: ${{ inputs.staging_sha }}
+          STAGING_VERSION: ${{ inputs.staging_version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          gate=$(python3 scripts/narupilot/staging_pipeline.py channel-gate \
+            --common-source-ok true --gate-status patch-replay=success \
+            --gate-status linux=success --gate-status arm64-agnos=success)
+          [[ "$gate" == true ]] || { echo "::error::At least one required $CHANNEL publication gate did not pass."; exit 1; }
+          device_eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate)
+          mkdir -p "$RUNNER_TEMP/final-channel-artifact"
+          python3 scripts/narupilot/staging_pipeline.py verify-build-provenance \
+            --artifact-dir "$RUNNER_TEMP/prebuilt" --channel "$CHANNEL" \
+            --candidate-sha "$CANDIDATE_SHA" --source-sha "$SOURCE_SHA" \
+            --staging-sha "$STAGING_SHA" --patchset-sha "$PATCHSET_SHA" > "$RUNNER_TEMP/prebuilt/verified-provenance.json"
+          cp "$RUNNER_TEMP/prebuilt/prebuilt.tar.gz" "$RUNNER_TEMP/final-channel-artifact/"
+          cat > "$RUNNER_TEMP/final-channel-artifact/provenance.json" <<EOF
+          {
+            "channel": "$CHANNEL",
+            "candidate_sha": "$CANDIDATE_SHA",
+            "source_sha": "$SOURCE_SHA",
+            "staging_sha": "$STAGING_SHA",
+            "staging_version": "$STAGING_VERSION",
+            "patchset_sha": "$PATCHSET_SHA",
+            "linux_ci": "passed",
+            "arm64_agnos_build": "passed",
+            "device_installation": "disabled_pending_eligibility",
+            "device_distribution_eligible": "$device_eligible"
+          }
+          EOF
+          (cd "$RUNNER_TEMP/final-channel-artifact" && sha256sum prebuilt.tar.gz > SHA256SUMS)
+
+      - name: Publish run-scoped prebuilt artifact after all channel gates
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: narupilot-candidate-${{ inputs.channel }}-${{ needs.candidate.outputs.candidate_sha }}
+          path: ${{ runner.temp }}/final-channel-artifact/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Fast-forward only this channel after artifact publication
+        id: update-ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          PARENT_SHA: ${{ needs.candidate.outputs.parent_sha }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in dev) branch=dev ;; stable) branch=main ;; *) exit 1 ;; esac
+          git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+          current=$(git rev-parse "refs/remotes/origin/$branch")
+          [[ "$current" == "$PARENT_SHA" ]] || { echo "::error::$branch raced after candidate artifact upload (expected $PARENT_SHA, found $current). The run-scoped candidate artifact is unpromoted; the next scheduled run will re-evaluate current refs. No force update was attempted."; exit 1; }
+          if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
+            hooks="$RUNNER_TEMP/publisher-no-hooks"
+            mkdir -p "$hooks"
+            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              -c core.hooksPath="$hooks" push --porcelain origin "$CANDIDATE_SHA:refs/heads/$branch" || {
+                echo "::error::Could not fast-forward $branch. The candidate artifact remains run-scoped and unpromoted; the next scheduled run safely retries from current refs."
+                exit 1
+              }
+          fi
+          published=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/$branch" --jq '.object.sha')
+          [[ "$published" == "$CANDIDATE_SHA" ]] || { echo "::error::$branch does not point at the tested candidate after publication."; exit 1; }
+          {
+            echo "## $CHANNEL channel publication"
+            echo
+            echo "- Source: `${{ inputs.source_sha }}`"
+            echo "- Staging deployment: `${{ inputs.staging_sha }}` (${{ inputs.staging_version }})"
+            echo "- Candidate: `$published`"
+            echo "- Patch set: `${{ needs.candidate.outputs.patchset_sha }}`"
+            echo "- Source ref: `$branch` (fast-forward only)"
+            echo "- Prebuilt: run-scoped candidate Actions artifact (90-day retention); no installer/update/device path"
+            echo "- Device distribution refs `dev-prebuilt`/`main-prebuilt`: blocked pending comma four/AGNOS eligibility evidence"
+            echo "- Matching input is a no-op until 70 days; it then rebuilds to refresh the 90-day artifact before expiry"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish gated comma four prebuilt distribution ref
+        id: device-distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          STAGING_SHA: ${{ inputs.staging_sha }}
+          STAGING_VERSION: ${{ inputs.staging_version }}
+          PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
+          ARCHIVE: ${{ runner.temp }}/prebuilt/prebuilt.tar.gz
+          VERIFIED: ${{ runner.temp }}/prebuilt/verified-provenance.json
+        run: |
+          set -euo pipefail
+          eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate \
+            --evidence narupilot/deployment/device-eligibility.json)
+          if [[ "$eligible" != true ]]; then
+            echo "Device distribution remains blocked: trusted main eligibility evidence is incomplete."
+            echo "- Distribution ref: not published; comma four, AGNOS, installer, and rollback evidence must be approved first." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$CHANNEL" == dev || "$CHANNEL" == stable ]] || { echo "::error::Unknown channel."; exit 1; }
+          [[ -s "$ARCHIVE" && -s "$VERIFIED" ]] || { echo "::error::Validated prebuilt archive/provenance is missing."; exit 1; }
+          [[ "$(jq -r .channel "$VERIFIED")" == "$CHANNEL" && \
+             "$(jq -r .candidate_sha "$VERIFIED")" == "$CANDIDATE_SHA" && \
+             "$(jq -r .source_sha "$VERIFIED")" == "$SOURCE_SHA" && \
+             "$(jq -r .staging_sha "$VERIFIED")" == "$STAGING_SHA" && \
+             "$(jq -r .patchset_sha "$VERIFIED")" == "$PATCHSET_SHA" ]] || {
+               echo "::error::Prebuilt provenance does not match the exact validated channel candidate."; exit 1;
+             }
+          distribution_branch=dev-prebuilt
+          [[ "$CHANNEL" == stable ]] && distribution_branch=main-prebuilt
+          archive_sha=$(sha256sum "$ARCHIVE" | awk '{print $1}')
+          git fetch --no-tags origin "refs/heads/$distribution_branch:refs/remotes/origin/$distribution_branch" 2>/dev/null || true
+          previous=$(git rev-parse "refs/remotes/origin/$distribution_branch" 2>/dev/null || true)
+          if [[ -n "$previous" ]]; then
+            previous_message=$(git show -s --format=%B "$previous")
+            if grep -Fxq "Narupilot-Candidate-SHA: $CANDIDATE_SHA" <<<"$previous_message" && \
+               grep -Fxq "Narupilot-Archive-SHA256: $archive_sha" <<<"$previous_message"; then
+              echo "Distribution ref $distribution_branch already contains this exact candidate/archive."
+              exit 0
+            fi
+          fi
+          provenance="$RUNNER_TEMP/device-release-provenance.json"
+          jq -n --arg channel "$CHANNEL" --arg candidate_sha "$CANDIDATE_SHA" \
+            --arg source_sha "$SOURCE_SHA" --arg staging_sha "$STAGING_SHA" \
+            --arg staging_version "$STAGING_VERSION" --arg patchset_sha "$PATCHSET_SHA" \
+            --arg archive_sha256 "$archive_sha" \
+            '{channel:$channel,candidate_sha:$candidate_sha,source_sha:$source_sha,staging_sha:$staging_sha,staging_version:$staging_version,patchset_sha:$patchset_sha,archive_sha256:$archive_sha256,eligibility_manifest:"narupilot/deployment/device-eligibility.json"}' > "$provenance"
+          tree_file="$RUNNER_TEMP/prebuilt-tree"
+          python3 scripts/narupilot/prebuilt_ref.py --repo "$GITHUB_WORKSPACE" \
+            --archive "$ARCHIVE" --provenance "$provenance" --output "$tree_file"
+          tree=$(cat "$tree_file")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          message="$RUNNER_TEMP/prebuilt-commit-message"
+          hooks="$RUNNER_TEMP/publisher-no-hooks"
+          mkdir -p "$hooks"
+          printf 'chore: publish gated %s prebuilt %s\n\nNarupilot-Candidate-SHA: %s\nNarupilot-Source-SHA: %s\nNarupilot-Staging-SHA: %s\nNarupilot-Patchset-SHA: %s\nNarupilot-Archive-SHA256: %s\n' \
+            "$CHANNEL" "$CANDIDATE_SHA" "$CANDIDATE_SHA" "$SOURCE_SHA" "$STAGING_SHA" "$PATCHSET_SHA" "$archive_sha" > "$message"
+          if [[ -n "$previous" ]]; then
+            release_commit=$(git -c core.hooksPath="$RUNNER_TEMP/publisher-no-hooks" commit-tree "$tree" -p "$previous" -F "$message")
+          else
+            release_commit=$(git -c core.hooksPath="$RUNNER_TEMP/publisher-no-hooks" commit-tree "$tree" -F "$message")
+          fi
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            -c core.hooksPath="$hooks" push --porcelain origin \
+            "$release_commit:refs/heads/$distribution_branch" || {
+              echo "::error::Could not update $distribution_branch with a non-force fast-forward; inspect the branch race and rerun."; exit 1;
+            }
+          published=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
+          [[ "$published" == "$release_commit" ]] || { echo "::error::$distribution_branch did not resolve to the validated release commit."; exit 1; }
+          echo "- Device distribution ref: `$distribution_branch` updated after approved eligibility gate; source refs remain separate." >> "$GITHUB_STEP_SUMMARY"

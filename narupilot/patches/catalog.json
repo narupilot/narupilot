@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "patches": [
+    {
+      "id": "repo-initial-policy",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/repo-initial-policy/1.0.0.patch",
+          "sha256": "ad5ede506926d3cd48b498616d5be50038a1e2e4b9da4a424c8a3db1bfc60320",
+          "source_commit": "4f5ff6a9958b83cf7608041f835eef3fc69da875",
+          "depends_on": [],
+          "approval": {
+            "status": "approved",
+            "approved_by": "repository-maintainer",
+            "approved_at": "2026-12-08",
+            "evidence": "사용자 승인 범위 내 기존 공개 자체 이력 및 최신 origin/dev 운영 계약"
+          }
+        }
+      ]
+    },
+    {
+      "id": "baseline-validation",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/baseline-validation/1.0.0.patch",
+          "sha256": "f10bde693ac4f4489c86e3227be92bc8576d384e0be568693d98fdb3178fa1a0",
+          "source_commit": "321a1d86633d91280edb2dc4313f04b303fb3bfb",
+          "depends_on": [
+            "repo-initial-policy@1.0.0"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "repository-maintainer",
+            "approved_at": "2026-12-08",
+            "evidence": "사용자 승인 범위 내 기존 공개 자체 이력 및 최신 origin/dev 운영 계약"
+          }
+        }
+      ]
+    },
+    {
+      "id": "actions-safety-audit",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/actions-safety-audit/1.0.0.patch",
+          "sha256": "d7b54bc3c6f841181f12c02be814831f2f75e4437d53fdfff3dca7e3581aa684",
+          "source_commit": "d4f88f13eb346f3dccbf368c2b324ac2e987c094",
+          "depends_on": [
+            "baseline-validation@1.0.0"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "repository-maintainer",
+            "approved_at": "2026-12-08",
+            "evidence": "사용자 승인 범위 내 기존 공개 자체 이력 및 최신 origin/dev 운영 계약"
+          }
+        }
+      ]
+    },
+    {
+      "id": "branch-remote-scope",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/branch-remote-scope/1.0.0.patch",
+          "sha256": "6dffc6f87c0870c29ea4b7336613863b420b582bede60e1bb76916852cff697e",
+          "source_commit": "8e6c401b310ec6ffad9435412c97f1c04deb6104",
+          "depends_on": [
+            "actions-safety-audit@1.0.0"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "repository-maintainer",
+            "approved_at": "2026-12-08",
+            "evidence": "사용자 승인 범위 내 기존 공개 자체 이력 및 최신 origin/dev 운영 계약"
+          }
+        }
+      ]
+    },
+    {
+      "id": "patch-based-integration",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/patch-based-integration/1.0.0.patch",
+          "sha256": "7964a79ce3aba5e238b00224655a7b232393d485df1750a29c287a75cb955d92",
+          "source_commit": "d022fd4a25f459c80ac9d118766aa13e4272f522",
+          "depends_on": [
+            "branch-remote-scope@1.0.0"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "repository-maintainer",
+            "approved_at": "2026-12-08",
+            "evidence": "사용자 승인 범위 내 기존 공개 자체 이력 및 최신 origin/dev 운영 계약"
+          }
+        }
+      ]
+    },
+    {
+      "id": "staging-independent-channels",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/staging-independent-channels/1.0.0.patch",
+          "sha256": "570a88aece3dcddf0013332d5467102781cc97ec1a52d69153baa69797bcfffe",
+          "source_commit": "1a9966bdd3cf0ccf4fe383a4c0d1e6fac99caed0",
+          "depends_on": [
+            "patch-based-integration@1.0.0"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "repository-maintainer",
+            "approved_at": "2026-12-08",
+            "evidence": "사용자 승인 범위 내 기존 공개 자체 이력 및 최신 origin/dev 운영 계약"
+          }
+        },
+        {
+          "version": "1.1.0",
+          "file": "versions/staging-independent-channels/1.1.0.patch",
+          "sha256": "eb87c0ba356569086f325cea6ade0cc40843b871154290b5ca909e62cdcdab0a",
+          "source_commit": "408297f517",
+          "depends_on": [
+            "patch-based-integration@1.0.0"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "repository-maintainer",
+            "approved_at": "2026-12-08",
+            "evidence": "사용자가 최종 staging 기반 운영 정책의 main 반영을 명시적으로 지시함; 문서 패치만 포함하며 제품 안전·차량 제어 변경은 없음."
+          }
+        }
+      ]
+    }
+  ],
+  "migration": {
+    "upstream_base": "06cb6648da62c769298699260cc43589b15434cd",
+    "source_ref": "origin/dev",
+    "source_head": "1a9966bdd3cf0ccf4fe383a4c0d1e6fac99caed0",
+    "source_commit_count": 6,
+    "notes": "기존 자체 커밋 5개와 2026-12-08 staging 채널 정책 커밋 1개를 원본 순서·작성자·메시지 메타데이터를 보존해 git-format-patch로 마이그레이션했다."
+  }
+}

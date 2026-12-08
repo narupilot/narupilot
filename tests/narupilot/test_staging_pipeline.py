@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import json
+import hashlib
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.narupilot import staging_pipeline as pipeline
+from scripts.narupilot import prebuilt_ref
+
+
+class StagingMetadataTests(unittest.TestCase):
+  def test_parses_one_official_mapping_and_version(self) -> None:
+    metadata = pipeline.parse_staging_metadata(
+      "sunnypilot v2026.003.000\n\nversion: sunnypilot v2026.003.000 (staging)\n"
+      "master commit: 0123456789abcdef0123456789abcdef01234567\n"
+    )
+    self.assertEqual(metadata["source_sha"], "0123456789abcdef0123456789abcdef01234567")
+    self.assertEqual(metadata["staging_version"], "sunnypilot v2026.003.000 (staging)")
+
+  def test_rejects_missing_duplicate_or_malformed_mapping(self) -> None:
+    valid = "version: sunnypilot v2026.003.000 (staging)\nmaster commit: 0123456789abcdef0123456789abcdef01234567"
+    for message in (
+      "version: sunnypilot v2026.003.000 (staging)",
+      valid + "\nmaster commit: 1123456789abcdef0123456789abcdef01234567",
+      valid.replace("0123456789abcdef0123456789abcdef01234567", "deadbeef"),
+      valid.replace("v2026.003.000", "v2026.003.000\"\nmalicious"),
+    ):
+      with self.subTest(message=message), self.assertRaises(pipeline.PipelineError):
+        pipeline.parse_staging_metadata(message)
+
+
+class GitPipelineTests(unittest.TestCase):
+  def setUp(self) -> None:
+    self.temp = tempfile.TemporaryDirectory(prefix="narupilot-pipeline-test-")
+    self.root = Path(self.temp.name)
+    self.repo = self.root / "repo"
+    self.repo.mkdir()
+    self.git("init", "--quiet", "--initial-branch=main")
+    self.git("config", "user.name", "Test User")
+    self.git("config", "user.email", "test@example.invalid")
+
+  def tearDown(self) -> None:
+    self.temp.cleanup()
+
+  def git(self, *args: str, input: str | None = None) -> str:
+    result = subprocess.run(["git", *args], cwd=self.repo, text=True, input=input, capture_output=True)
+    if result.returncode:
+      raise AssertionError(result.stderr)
+    return result.stdout.strip()
+
+  def commit(self, filename: str, content: str, message: str) -> str:
+    (self.repo / filename).write_text(content, encoding="utf-8")
+    self.git("add", filename)
+    self.git("commit", "--quiet", "-m", message)
+    return self.git("rev-parse", "HEAD")
+
+  def commit_tree(self, tree: str, message: str, *parents: str) -> str:
+    args = ["commit-tree", tree]
+    for parent in parents:
+      args.extend(["-p", parent])
+    return self.git(*args, "-m", message)
+
+  def test_inspect_staging_checks_source_is_in_master_and_fast_forward_of_mirror(self) -> None:
+    mirror = self.commit("base", "base\n", "mirror base")
+    source = self.commit("source", "source\n", "source on master")
+    master_tip = source
+    message = (
+      "sunnypilot v2026.003.000\n\n"
+      "version: sunnypilot v2026.003.000 (staging)\n"
+      f"master commit: {source}\n"
+    )
+    staging = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-m", message)
+    self.git("update-ref", "refs/heads/master", master_tip)
+    self.git("update-ref", "refs/heads/upstream", mirror)
+    result = pipeline.inspect_staging(staging, "refs/heads/master", "refs/heads/upstream", self.repo)
+    self.assertEqual(result["source_sha"], source)
+    self.assertEqual(result["staging_sha"], staging)
+
+  def test_inspect_staging_rejects_source_not_in_master_and_source_rewind(self) -> None:
+    base = self.commit("base", "base\n", "base")
+    master = self.commit("master", "master\n", "master source")
+    other = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-m", "other source")
+    staging = self.git(
+      "commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-m",
+      f"version: sunnypilot v2026.003.000 (staging)\nmaster commit: {other}\n",
+    )
+    self.git("update-ref", "refs/heads/master", master)
+    self.git("update-ref", "refs/heads/upstream", base)
+    with self.assertRaisesRegex(pipeline.PipelineError, "not reachable"):
+      pipeline.inspect_staging(staging, "refs/heads/master", "refs/heads/upstream", self.repo)
+
+    staging_master = self.git(
+      "commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-m",
+      f"version: sunnypilot v2026.003.000 (staging)\nmaster commit: {base}\n",
+    )
+    self.git("update-ref", "refs/heads/upstream", master)
+    with self.assertRaisesRegex(pipeline.PipelineError, "rewinds or diverges"):
+      pipeline.inspect_staging(staging_master, "refs/heads/master", "refs/heads/upstream", self.repo)
+
+  def test_candidate_graph_requires_both_ordered_parents_and_source_ancestry(self) -> None:
+    base = self.commit("base", "base\n", "base")
+    source = self.commit("source", "source\n", "source")
+    channel_parent = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-p", base, "-m", "channel branch")
+    patched = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-p", source, "-m", "patched source")
+    tree = self.git("rev-parse", "HEAD^{tree}")
+    candidate = self.commit_tree(tree, "integration", channel_parent, patched)
+    result = pipeline.verify_candidate_graph(candidate, channel_parent, patched, source, self.repo)
+    self.assertEqual(result["candidate_sha"], candidate)
+    with self.assertRaisesRegex(pipeline.PipelineError, "parents"):
+      pipeline.verify_candidate_graph(candidate, patched, channel_parent, source, self.repo)
+
+
+class ChannelPolicyTests(unittest.TestCase):
+  def test_patchset_fingerprint_binds_order_catalog_and_patch_bytes(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-patchset-test-") as tmp:
+      root = Path(tmp)
+      patch = root / "narupilot/patches/versions/sample/1.0.0.patch"
+      patch.parent.mkdir(parents=True)
+      patch.write_bytes(b"immutable patch bytes")
+      (root / "narupilot/patches/catalog.json").write_text(json.dumps({"schema_version": 1, "patches": [{
+        "id": "sample", "versions": [{"version": "1.0.0", "file": "versions/sample/1.0.0.patch",
+        "sha256": __import__("hashlib").sha256(patch.read_bytes()).hexdigest(), "depends_on": [],
+        "approval": {"status": "approved"}}]}]}), encoding="utf-8")
+      (root / "narupilot/patches/dev.series").write_text("sample@1.0.0\n", encoding="utf-8")
+      (root / "narupilot/patches/operational-files.txt").write_text("narupilot/patches/**\n", encoding="utf-8")
+      (root / "scripts/narupilot").mkdir(parents=True)
+      (root / "scripts/narupilot/patch_stack.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+      first = pipeline.patchset_fingerprint(root, "dev")
+      patch.write_bytes(b"changed bytes")
+      second = pipeline.patchset_fingerprint(root, "dev")
+      self.assertNotEqual(first, second)
+
+  def test_idempotency_requires_exact_input_ancestry_and_tree(self) -> None:
+    message = "\n".join((
+      "Narupilot-Source-SHA: source",
+      "Narupilot-Staging-SHA: staging",
+      "Narupilot-Patchset-SHA: patchset",
+    ))
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
+                                                 artifact_epoch=1000, now_epoch=2000), "no-op")
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "new", True, False), "rebuild")
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", False, True), "rebuild")
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, False,
+                                                 artifact_epoch=1000, now_epoch=2000), "integrity-error")
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
+                                                 artifact_epoch=1000, now_epoch=1000 + 70 * 86400), "refresh")
+
+  def test_channels_fail_independently_and_common_source_failure_blocks_both(self) -> None:
+    dev = pipeline.channel_publishable(True, {"linux": "failure", "agnos": "success"})
+    stable = pipeline.channel_publishable(True, {"linux": "success", "agnos": "success", "patches": "success"})
+    self.assertFalse(dev)
+    self.assertTrue(stable)
+    self.assertFalse(pipeline.channel_publishable(False, {"linux": "success", "agnos": "success"}))
+
+  def test_device_distribution_is_fail_closed_until_complete_evidence(self) -> None:
+    self.assertFalse(pipeline.device_distribution_eligible())
+    self.assertFalse(pipeline.device_distribution_eligible({"comma_four_tested": True}))
+    self.assertTrue(pipeline.device_distribution_eligible({
+      "schema_version": 1,
+      "status": "approved",
+      "target": "comma-four",
+      "comma_four_tested": True,
+      "agnos_compatibility": True,
+      "installer_verified": True,
+      "rollback_verified": True,
+      "approved_by": "safety-review-board",
+      "approved_at": "2026-12-08",
+      "evidence": ["review/vehicle-test-record.md"],
+    }))
+
+  def test_build_provenance_binds_channel_sha_and_archive_checksum(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-test-") as tmp:
+      root = Path(tmp)
+      archive = root / "prebuilt.tar.gz"
+      archive.write_bytes(b"sample AGNOS prebuilt")
+      expected = {
+        "channel": "stable",
+        "candidate_sha": "a" * 40,
+        "source_sha": "b" * 40,
+        "staging_sha": "c" * 40,
+        "patchset_sha": "d" * 64,
+      }
+      (root / "build-input.json").write_text(json.dumps(expected), encoding="utf-8")
+      digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+      (root / "SHA256SUMS").write_text(f"{digest}  prebuilt.tar.gz\n", encoding="ascii")
+      verified = pipeline.verify_build_provenance(root, expected)
+      self.assertEqual(verified["artifact_sha256"], digest)
+      with self.assertRaisesRegex(pipeline.PipelineError, "candidate_sha mismatch"):
+        pipeline.verify_build_provenance(root, {**expected, "candidate_sha": "e" * 40})
+
+  def test_prebuilt_tree_rejects_git_metadata_and_gitlinks(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-ref-test-") as tmp:
+      root = Path(tmp)
+      archive = root / "release.tar.gz"
+      content = root / "content"
+      content.mkdir()
+      (content / "bin").mkdir()
+      (content / "bin/app").write_text("release\n", encoding="utf-8")
+      import tarfile
+      with tarfile.open(archive, "w:gz") as tf:
+        tf.add(content / "bin", arcname="bin")
+      repo = root / "repo"
+      repo.mkdir()
+      subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+      temp = root / "tmp"
+      temp.mkdir()
+      tree = prebuilt_ref.prepare_tree(repo, archive, {"candidate_sha": "a" * 40}, temp)
+      self.assertEqual(subprocess.check_output(["git", "rev-parse", tree], cwd=repo, text=True).strip(), tree)
+      (content / ".gitmodules").write_text("bad", encoding="utf-8")
+      with tarfile.open(archive, "w:gz") as tf:
+        tf.add(content / ".gitmodules", arcname=".gitmodules")
+      with self.assertRaisesRegex(ValueError, "prohibited Git metadata"):
+        prebuilt_ref.extract_archive(archive, root / "unsafe")
+
+
+if __name__ == "__main__":
+  unittest.main()
