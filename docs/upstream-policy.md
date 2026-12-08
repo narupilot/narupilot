@@ -48,7 +48,7 @@ git submodule status --recursive
 
 ## Actions·배포·외부 서비스
 
-기준선 `.github/workflows`의 워크플로 파일과 재사용 action은 초기화 과정에서 수정하거나 제거하지 않았습니다. 파일별 트리거와 쓰기 작업을 조사한 결과, 기본 브랜치 지정·pull request·`pull_request_target`·`workflow_dispatch`·schedule 및 태그 이벤트가 섞여 있습니다. 기본 브랜치(`main`)의 schedule 작업이 새 저장소에서 시작될 수 있으므로, 첫 푸시 전에는 GitHub 저장소의 Actions 실행을 비활성화하고 전체 검토가 끝날 때까지 유지합니다.
+상속된 sunnypilot top-level workflow 20개는 원본 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`로 이동했습니다. 경로별 검토자·사유와 보관본 SHA-256은 `narupilot/patches/suppressed-upstream-workflows.json`에 고정합니다. verifier는 등록되지 않은 top-level workflow, 운영 glob과 업스트림 경로의 미검토 충돌, 보관본 내용 변경을 차단합니다. 새 upstream workflow는 목록을 검토·갱신하기 전 통합을 중단합니다. GitHub Actions는 저장소 전체에서 아직 비활성화되어 있습니다.
 
 위험이 확인된 작업 예:
 
@@ -61,17 +61,19 @@ git submodule status --recursive
 
 조사된 비밀 값 이름은 `HF_TOKEN`, `CI_SUNNYPILOT_DOCS_PRIVATE_KEY`, `CI_ARTIFACTS_DEPLOY_KEY`, `OPENPILOT_DOCS_KEY`, `CI_GITHUB_ACTIONS_TOKEN_APP_ID`, `CI_GITHUB_ACTIONS_TOKEN_APP_PRIVATE_KEY`, `ACTIONS_CREATE_PR_PAT`, `DISCOURSE_API_KEY`입니다. `GITHUB_TOKEN`은 Actions가 자동 제공하며, `DISCOURSE_URL`, `DISCOURSE_GENERAL_UPDATE_NOTICE` 등의 repository variable도 참조됩니다. 비밀 값이 narupilot에 존재하는지 여부는 확인하거나 복사하지 않았습니다. 처음에는 비밀 및 변수도 만들지 말고, 각 워크플로를 저장소 이름·권한·목적 기준으로 검토한 후 꼭 필요한 최소 권한만 설정합니다.
 
+현재 상태: narupilot 전용 채널 workflow는 구현·검토 중이며 원격 Actions 실행, staging 동기화, 채널 게시를 아직 수행하지 않았습니다. 패치 카탈로그·재생 검증기와 상속 workflow 보관은 구현되어 테스트했습니다. 아래 확인을 마치기 전에는 저장소 Actions를 다시 켜지 않습니다.
+
 Actions를 다시 켜기 전 확인할 사항:
 
 1. `on` 이벤트, 브랜치·태그 필터, `pull_request_target` 사용을 파일 단위로 검토합니다.
 2. `permissions`를 최소화하고 포크 PR에서 비밀·쓰기 토큰이 노출되지 않는지 확인합니다.
 3. Hugging Face, `gh-pages`, Discourse, Jenkins, GitLab, 릴리스·태그 push 등 외부 쓰기 대상과 자격 증명을 제거하거나 narupilot용으로 재설계합니다.
-4. 게시·배포가 없는 테스트 워크플로부터 별도 allowlist로 활성화합니다.
-5. 첫 실행과 권한을 확인하고, 이후에만 나머지 자동화를 한 건씩 검증합니다.
+4. 상속 워크플로는 보관 상태로 유지하고, 검토된 narupilot 전용 워크플로만 명시적으로 활성화합니다.
+5. 첫 실행의 권한·중복 실행·재시도·후속 workflow 연결을 검증한 뒤 자동화를 단계적으로 활성화합니다.
 
 ## staging 추적 및 채널별 독립 자동 배포
 
-이 절은 확정된 목표 운영 계약이다. 구현·검증·활성화가 완료되었다는 의미는 아니다. 기존 master HEAD 추적, dev 기본 브랜치 지정 및 dev 전체의 main 승격 정책은 폐기한다.
+이 절은 확정된 운영 계약이다. 현재 상태(2026-12-08): 초기 자체 커밋 5개와 최신 채널 정책 커밋을 버전 패치로 마이그레이션했고, `patch_stack.py`의 해시·의존성·승인 검사와 clean replay 결과 비교를 단위 테스트했습니다. 20개 상속 workflow 보관 경로 및 해시 manifest도 추가했습니다. 채널 동기화·Linux/ARM64 빌드·게시 자동화는 구현·검토 중이며 원격에서 실행하지 않았습니다. 실제 기기 설치·업데이트 및 차량 적격성은 검증하지 않아 계속 비활성화합니다. 기존 master HEAD 추적, dev 기본 브랜치 지정 및 dev 전체의 main 승격 정책은 폐기합니다.
 
 ### 1. 기준선 수용
 
@@ -81,9 +83,9 @@ Actions를 다시 켜기 전 확인할 사항:
 
 ### 2. 패치 카탈로그와 승인
 
-- 목표 구조는 `narupilot/patches/` 아래 단일 패치 카탈로그 및 `dev.series`, `stable.series`의 순서 있는 목록이다. 경로와 스키마는 최초 구현에서 검증한다. 패치 ID, 정확한 버전/내용 해시, 의존성 및 승인 기록을 함께 보존한다. 승인된 버전은 불변이다.
+- `narupilot/patches/catalog.json`은 단일 패치 카탈로그이며 `dev.series`, `stable.series`가 채널별 순서를 고정한다. 패치 ID, 버전, 파일 SHA-256, 원본 커밋, 의존성, 승인 메타데이터를 기록하고 `scripts/narupilot/patch_stack.py`가 이를 검증한다. 승인된 버전은 불변이며 변경은 새 버전으로 추가한다.
 - dev 목록에는 안정 버전 및 미승인 개발 버전을 선택할 수 있다. stable 목록은 관리자에게 명시적으로 승인된 버전만 선택한다. 두 목록은 각각 완전한 적용 순서를 정의하고 패치 ID당 한 버전만 선택한다.
-- 기존 자체 변경 및 운영 파일은 누락 없이 재현한다. 운영 파일도 명시적 목록으로 관리한다. 생성된 제품 코드만 수정하지 않는다. 미승인 의존성, 해시 불일치, 중복 적용, 경로 충돌은 차단한다.
+- 초기 자체 변경 5개와 최신 채널 정책 커밋 1개를 원래 순서와 원본 커밋 메타데이터로 재현하도록 마이그레이션했다. 운영 파일은 명시적 목록으로 관리한다. 생성된 제품 코드만 수정하지 않는다. 미승인 의존성, 해시 불일치, 중복 적용, 경로 충돌은 차단한다.
 - 관리자는 새 자체 패치의 정확한 버전을 검증하고 승인한다. 이미 승인된 버전은 신규 staging마다 자동 적용한다. 패치 내용 변경(충돌 해소 포함)은 새 버전으로 취급하고, stable은 이전 승인본을 유지한다. 신규 upstream에서 기존 승인본이 적용 불가능하면 안정 배포는 차단하며 임의 수정하지 않는다.
 
 ### 3. 두 채널의 자동 후보 생성과 배포

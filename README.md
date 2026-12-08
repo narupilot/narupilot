@@ -18,9 +18,11 @@
 - `dev`: 승인된 패치와 개발 중인 패치를 적용하는 개발 채널
 - `main`: 승인된 정확한 패치 버전만 적용하는 안정 채널 및 GitHub 기본 브랜치
 
-신규 staging 배포의 원본 master SHA를 확인하고, 두 채널의 패치 집합을 독립적으로 재적용·빌드·검증합니다. 각 채널의 필수 검증이 성공하면 해당 사전 빌드 배포본을 자동 게시하고, 실패하면 기존 정상 배포본을 유지합니다. 신규 자체 패치 버전의 안정 채널 편입은 관리자 승인이 필요하지만 기존 승인본의 정상 업스트림 재적용은 자동입니다. dev 전체를 main으로 승격하지 않습니다. 현재 자동화는 구축 예정이며 활성화된 상태가 아닙니다.
+신규 staging 배포의 원본 master SHA를 확인하고, dev와 stable의 고정 패치 집합을 독립적으로 재생·검증하도록 설계합니다. 자체 변경은 버전, SHA-256, 의존성, 승인 상태가 기록된 `narupilot/patches/catalog.json`과 `dev.series`·`stable.series`에서 선택합니다. 재생 검증 도구는 구현되어 단위 테스트와 초기 기준선 검증을 통과했습니다.
 
-동기화, 채널별 배포, LFS 및 자동화 정책은 [`docs/upstream-policy.md`](docs/upstream-policy.md)를 참고하세요. 업스트림 워크플로를 검토하는 동안 narupilot GitHub Actions는 비활성화한 뒤, 필요한 작업만 별도 검토하여 다시 켜는 것을 초기 운영 정책으로 합니다.
+상속된 sunnypilot 워크플로 20개는 내용을 그대로 보존해 `.github/workflows/inherited-disabled/`에 보관하고, 검토 경로와 보관본 SHA-256을 `narupilot/patches/suppressed-upstream-workflows.json`에 기록합니다. GitHub Actions는 아직 저장소 전체에서 비활성화되어 있습니다. narupilot 전용 자동화는 구현·검토 중이며, 원격 자동 실행과 게시를 완료한 상태가 아닙니다. ARM64/AGNOS 빌드, 모델 게시 및 실제 기기 설치·업데이트 경로는 활성화하지 않았고 차량 적격성도 검증되지 않았습니다.
+
+동기화, 채널별 검증, LFS 및 자동화 운영 계약은 [`docs/upstream-policy.md`](docs/upstream-policy.md)를 참고하세요.
 
 ## 설치와 개발
 
