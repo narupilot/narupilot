@@ -6,10 +6,10 @@
 - 업스트림 기준 브랜치: `master`
 - 초기화 때 확인한 기준 커밋: `06cb6648da62c769298699260cc43589b15434cd` (2026-12-08)
 - 독립 저장소: `https://github.com/narupilot/narupilot.git`
-- 브랜치 역할: `main`은 검증된 기준선, `dev`는 통합·사전 검증
+- 영구 브랜치: `upstream`(원본 미러), `dev`(주 개발 및 GitHub 기본 브랜치 목표), `main`(검증된 안정 버전 및 자동 배포)
 - `origin`은 narupilot, `upstream`은 sunnypilot으로 설정합니다. 업스트림 원격에는 fetch만 수행하고 push하지 않습니다.
 
-로컬 `upstream` 원격에는 sunnypilot의 공개 브랜치와 태그를 fetch했습니다. origin에는 요청한 `main`과 `dev`만 게시했으며, 두 브랜치 모두 기준선 `upstream/master`의 전체 커밋 계보를 그대로 포함합니다. shallow clone, squash, 이력 재작성 및 기존 커밋 작성자 변경은 허용하지 않습니다. 초기 기준 SHA를 변경할 때는 새 기준을 이 문서와 README에 기록합니다.
+로컬 `upstream` 원격에는 sunnypilot의 공개 브랜치와 태그를 fetch했습니다. origin에는 `main`, `dev` 및 `upstream`을 게시합니다. `upstream`에는 sunnypilot 원본 커밋만 포함되며, `dev`와 `main`은 그 계보를 보존합니다. GitHub 기본 브랜치는 `dev`로 변경해야 합니다. shallow clone, squash, 이력 재작성 및 기존 커밋 작성자 변경은 허용하지 않습니다. 초기 기준 SHA를 변경할 때는 새 기준을 이 문서와 README에 기록합니다.
 
 ## 구조와 주요 구성 요소
 
@@ -48,7 +48,7 @@ git submodule status --recursive
 
 ## Actions·배포·외부 서비스
 
-기준선 `.github/workflows`의 워크플로 파일과 재사용 action은 초기화 과정에서 수정하거나 제거하지 않았습니다. 파일별 트리거와 쓰기 작업을 조사한 결과, 기본 브랜치 지정·pull request·`pull_request_target`·`workflow_dispatch`·schedule 및 태그 이벤트가 섞여 있습니다. `main`이 기본 브랜치가 되면 schedule 작업이 새 저장소에서 시작될 수 있으므로, 첫 푸시 전에는 GitHub 저장소의 Actions 실행을 비활성화하고 전체 검토가 끝날 때까지 유지합니다.
+기준선 `.github/workflows`의 워크플로 파일과 재사용 action은 초기화 과정에서 수정하거나 제거하지 않았습니다. 파일별 트리거와 쓰기 작업을 조사한 결과, 기본 브랜치 지정·pull request·`pull_request_target`·`workflow_dispatch`·schedule 및 태그 이벤트가 섞여 있습니다. 기본 브랜치(`dev`로 변경 예정)의 schedule 작업이 새 저장소에서 시작될 수 있으므로, 첫 푸시 전에는 GitHub 저장소의 Actions 실행을 비활성화하고 전체 검토가 끝날 때까지 유지합니다.
 
 위험이 확인된 작업 예:
 
@@ -69,14 +69,19 @@ Actions를 다시 켜기 전 확인할 사항:
 4. 게시·배포가 없는 테스트 워크플로부터 별도 allowlist로 활성화합니다.
 5. 첫 실행과 권한을 확인하고, 이후에만 나머지 자동화를 한 건씩 검증합니다.
 
-## 업스트림 통합 및 승격
+## 업스트림 통합 및 자동 승격
 
-1. 정기적으로 `git fetch upstream --prune --tags`를 실행하고 새 `upstream/master` SHA를 기록합니다. 원격 fetch만으로 자동 병합하거나 배포하지 않습니다.
-2. `dev`에서 업스트림 변경 범위, 커밋 그래프, 라이선스, 워크플로, 의존성, `.lfsconfig`, `.gitmodules` 및 차량별 변경을 검토합니다.
-3. 통합은 fast-forward 가능한 경우 그대로 진행하고, 자체 변경과 병합이 필요하면 일반 merge commit을 사용합니다. squash·rebase·작성자 변경은 하지 않습니다.
-4. 빌드 환경을 준비하고 정적 검사·단위 테스트·관련 통합 테스트를 실행합니다. 하드웨어와 차량을 사용하지 않은 테스트는 실차 검증으로 표현하지 않습니다.
-5. `dev`에서 로그와 알려진 제한을 검토하고 필요한 차량·기기·모델 조합을 bench에서 검증합니다. 차량 제어를 바꾸는 경우에는 적절한 감독·안전 절차 아래 별도 시험 계획을 완료하기 전 `main`으로 승격하지 않습니다.
-6. 검증 결과와 기준 SHA를 PR에 기록해 `dev`에서 `main`으로 승격합니다. 배포는 별도 검증된 워크플로와 승인된 대상만 사용합니다.
+이 절은 목표 운영 계약이다. 자동화의 구현·검증·활성화 완료를 의미하지 않는다.
+
+1. 예약 실행 또는 수동 실행으로 sunnypilot master를 fetch하고 SHA를 고정한다. origin의 `upstream`은 원본 커밋과 동일하게 fast-forward한다. non-fast-forward 또는 원본 이력 변경은 자동 차단한다.
+2. 자체 변경은 목적별 패치로 관리한다. `narupilot/patches/series`의 순서 있는 패치 목록과 명시적 운영 파일 목록을 단일 진실 공급원으로 설계한다. 경로와 기존 자체 변경의 마이그레이션은 최초 구현에서 검증한다. dev의 제품 소스는 업스트림에 패치를 재생한 결과이며 패치 갱신과 생성 결과를 함께 검증한다.
+3. 새로운 업스트림 커밋에 패치를 격리된 후보 트리에서 순서대로 적용한다. 충돌, 누락, 경로 충돌, 생성 결과 불일치, 의존성 또는 라이선스 변경의 미해결 문제는 차단하고 원인을 보고한다. 기존 dev 이력과 새 upstream 이력을 모두 보존하는 병합 커밋으로 통합하며 dev/main을 강제 갱신하지 않는다.
+4. 모든 dev 변경에 Linux 빌드, 정적 검사, 단위·통합·안전 회귀 테스트, 서브모듈 및 필요한 LFS 검증을 수행한다. 차량·기기·모델 관련 변경에 요구되는 bench/실차 검증은 별도로 충족한다. 검증되지 않은 차량 제어 변경은 승격하지 않는다.
+5. 검증을 통과한 정확한 dev SHA만 main으로 자동 fast-forward한다. SHA가 이동하거나 테스트가 실패·취소·미실행이면 승격하지 않는다. 동시 실행과 중복 실행을 제어한다. 검증과 승격 사이의 경쟁 변경도 차단한다.
+6. main 승격 후 narupilot 전용 자동 배포를 수행한다. 배포 가능한 산출물, 서명, 대상, 버전, 소스 SHA 및 롤백 정책을 먼저 확정·검증한다. 실제 차량 설치·업데이트 배포 경로는 적격성이 확인되기 전 활성화하지 않는다.
+7. GitHub Actions는 기존 상속 워크플로의 외부 쓰기 및 권한 위험을 제거한 뒤 narupilot 전용 검증·동기화·배포 작업만 활성화한다. 후보 코드 실행에는 쓰기 자격 증명을 제공하지 않으며, ref 변경과 게시 작업은 최소 권한의 별도 신뢰 경로에서 수행한다. 기본 GITHUB_TOKEN으로 생성한 push가 후속 workflow를 자동 유발하지 않을 수 있으므로 전체 실행 연결을 명시적으로 검증한다.
+
+임시 브랜치는 작업 종료 후 정리한다. 장기 브랜치 간 squash/rebase 및 강제 push는 금지한다. 개발자는 dev를 기준으로 작업하고 main에는 직접 변경하지 않는다.
 
 커밋 기여도는 작성자 이메일이 GitHub 계정에 확인된 주소와 정확히 일치할 때 집계됩니다. 초기 확인에서 로컬 Git 작성자 이름은 `SangUk Lee`였고, 설정 이메일은 연결된 GitHub 프로필 이메일과 일치했습니다. 공개 저장소 신규 커밋은 개인 메일 대신 이 계정의 GitHub noreply 주소(`37734227+dltkddnr04@users.noreply.github.com`)를 사용합니다. 기존 upstream 커밋의 작성자는 바꾸지 않습니다.
 
