@@ -1,42 +1,40 @@
-![](https://user-images.githubusercontent.com/47793918/233812617-beab2e71-57b9-479e-8bff-c3931347ca40.png)
+# narupilot
 
-## 🌞 What is sunnypilot?
-[sunnypilot](https://github.com/sunnyhaibin/sunnypilot) is a fork of comma.ai's openpilot, an open source driver assistance system. sunnypilot offers the user a unique driving experience for over 300+ supported car makes and models with modified behaviors of driving assist engagements. sunnypilot complies with comma.ai's safety rules as accurately as possible.
+`narupilot`은 [sunnypilot](https://github.com/sunnypilot/sunnypilot)을 직접 업스트림으로 삼아 한국 시장과 현대·기아차에 초점을 두고 개발하는 독립 프로젝트입니다. 기반 코드는 [comma.ai openpilot](https://github.com/commaai/openpilot)에서 이어집니다.
 
-## 💭 Join our Community Forum
-Join the official sunnypilot community forum to stay up to date with all the latest features and be a part of shaping the future of sunnypilot!
-* https://community.sunnypilot.ai/
+초기 기준선은 sunnypilot `master`의 `06cb6648da62c769298699260cc43589b15434cd`입니다(2026-12-08 확인). 이 저장소는 GitHub 공식 Fork가 아니라 별도 공개 저장소이며, 해당 커밋의 전체 Git 계보와 기존 파일·라이선스 고지를 유지합니다. 프로젝트 초기화에서는 제품 기능, 안전 정책, 주행 모델 및 차량 제어를 변경하지 않았습니다.
 
-## Documentation
-https://docs.sunnypilot.ai/ is your one stop shop for everything from features to installation to FAQ about the sunnypilot
+## 프로젝트 방향
 
-## 🚘 Running on a dedicated device in a car
-First, check out this list of items you'll need to [get started](https://community.sunnypilot.ai/t/getting-started-using-sunnypilot-in-your-supported-car/251).
+- 순정 openpilot의 사용자 경험을 최대한 유지합니다.
+- 한국의 도로·사용 환경과 현대·기아차 지원을 우선 검토합니다.
+- 업스트림 변경을 작은 단위로 통합하고 회귀 여부를 검증합니다.
+- 기존 안전 정책과 차량 제어는 근거와 검증 없이 바꾸지 않습니다.
+- 자체 작성 README와 기술 문서는 한국어를 기본으로 합니다.
 
-## Installation
-Next, refer to the sunnypilot community forum for [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
+## 브랜치
 
-## 🎆 Pull Requests
-We welcome both pull requests and issues on GitHub. Bug fixes are encouraged.
+- `main`: 검증을 마친 기준 브랜치
+- `dev`: 통합과 사전 검증을 위한 개발 브랜치
+- `upstream/master`: sunnypilot 기준 이력을 읽기 위한 추적 원격
 
-Pull requests should be against the most current `master` branch.
+동기화, 승격, LFS 및 자동화 정책은 [`docs/upstream-policy.md`](docs/upstream-policy.md)를 참고하세요. 업스트림 워크플로를 검토하는 동안 narupilot GitHub Actions는 비활성화한 뒤, 필요한 작업만 별도 검토하여 다시 켜는 것을 초기 운영 정책으로 합니다.
 
-## 📊 User Data
+## 설치와 개발
 
-By default, sunnypilot uploads the driving data to comma servers. You can also access your data through [comma connect](https://connect.comma.ai/).
+차량 장착, 지원 차량, 설치 방법은 sunnypilot의 [사용자 문서](https://docs.sunnypilot.ai/)와 [커뮤니티 포럼](https://community.sunnypilot.ai/)을 확인하세요. 이 저장소는 안전이 검증된 제품이나 독립적인 차량 설치 지침을 제공하지 않습니다.
 
-sunnypilot is open source software. The user is free to disable data collection if they wish to do so.
+개발 기준선은 sunnypilot의 Python 3.12 및 `uv` 환경을 따릅니다. 이력 복제에는 LFS 자동 다운로드를 사용하지 않았습니다. LFS 포인터는 현재 Hugging Face `sunnypilot/sunnypilot-lfs`를 참조하며, 저장소를 빌드하거나 관련 자산을 사용할 때 해당 서비스에 읽기 접근이 필요할 수 있습니다. LFS 업로드는 수행하지 마세요.
 
-sunnypilot logs the road-facing camera, CAN, GPS, IMU, magnetometer, thermal sensors, crashes, and operating system logs.
-The driver-facing camera and microphone are only logged if you explicitly opt-in in settings.
+## 사용자 데이터
 
-By using this software, you understand that use of this software or its related services will generate certain types of user data, which may be logged and stored at the sole discretion of comma. By accepting this agreement, you grant an irrevocable, perpetual, worldwide right to comma for the use of this data.
+기반 소프트웨어는 기본 설정에서 주행 데이터를 comma 서버로 업로드할 수 있습니다. 도로 방향 카메라, CAN, GPS, IMU, 자력계, 온도 센서, 충돌 정보와 운영체제 로그가 기록될 수 있습니다. 운전자 방향 카메라와 마이크는 설정에서 명시적으로 동의한 경우에만 기록됩니다. 데이터 수집은 설정에서 끌 수 있습니다. 사용자는 관련 서비스와 데이터 처리 조건을 직접 확인해야 합니다. narupilot 초기화는 이 동작을 변경하지 않았습니다.
 
-## Licensing
+## 라이선스와 고지
 
-sunnypilot is released under the [MIT License](LICENSE). This repository includes original work as well as significant portions of code derived from [openpilot by comma.ai](https://github.com/commaai/openpilot), which is also released under the MIT license with additional disclaimers.
+원본 `LICENSE` 파일 및 모든 커밋의 저작권·라이선스 고지를 그대로 보존합니다. sunnypilot은 MIT License로 배포되며, 이 저장소에는 comma.ai의 openpilot에서 파생된 코드도 포함되어 있습니다. 자세한 조건은 [`LICENSE`](LICENSE)와 각 파일의 고지를 확인하세요.
 
-The original openpilot license notice, including comma.ai’s indemnification and alpha software disclaimer, is reproduced below as required:
+원본 openpilot 고지와 면책 문구를 보존하기 위해 아래에 원문을 함께 둡니다.
 
 > openpilot is released under the MIT license. Some parts of the software are released under other licenses as specified.
 >
@@ -46,29 +44,11 @@ The original openpilot license notice, including comma.ai’s indemnification an
 > YOU ARE RESPONSIBLE FOR COMPLYING WITH LOCAL LAWS AND REGULATIONS.
 > NO WARRANTY EXPRESSED OR IMPLIED.**
 
-For full license terms, please see the [`LICENSE`](LICENSE) file.
+이는 연구용 알파 소프트웨어이며 제품이 아닙니다. 현지 법규 준수 책임은 사용자에게 있고, 명시적·묵시적 보증은 제공되지 않습니다. 주행 보조 기능에 의존하지 말고 항상 운전자가 주행을 감독해야 합니다.
 
-## 💰 Support sunnypilot
-If you find any of the features useful, consider becoming a [sponsor on GitHub](https://github.com/sponsors/sunnyhaibin) to support future feature development and improvements.
+## upstream 커뮤니티
 
-
-By becoming a sponsor, you will gain access to exclusive content, early access to new features, and the opportunity to directly influence the project's development.
-
-
-<h3>GitHub Sponsor</h3>
-
-<a href="https://github.com/sponsors/sunnyhaibin">
-  <img src="https://user-images.githubusercontent.com/47793918/244135584-9800acbd-69fd-4b2b-bec9-e5fa2d85c817.png" alt="Become a Sponsor" width="300" style="max-width: 100%; height: auto;">
-</a>
-<br>
-
-<h3>PayPal</h3>
-
-<a href="https://paypal.me/sunnyhaibin0850" target="_blank">
-<img src="https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif" alt="PayPal this" title="PayPal - The safer, easier way to pay online!" border="0" />
-</a>
-<br></br>
-
-Your continuous love and support are greatly appreciated! Enjoy 🥰
-
-<span>-</span> Jason, Founder of sunnypilot
+- sunnypilot [문서](https://docs.sunnypilot.ai/)
+- sunnypilot [커뮤니티](https://community.sunnypilot.ai/)
+- sunnypilot [후원](https://github.com/sponsors/sunnyhaibin)
+- comma.ai [connect](https://connect.comma.ai/)
