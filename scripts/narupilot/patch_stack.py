@@ -375,6 +375,12 @@ def _isolated_candidate(path: Path, base_sha: str) -> None:
   alternates.write_text(str(object_dir) + "\n", encoding="utf-8")
   git("update-ref", "refs/heads/seed", base_sha, cwd=path)
   git("checkout", "--quiet", "--detach", base_sha, cwd=path)
+  # git am preserves each patch's author metadata but still needs a local
+  # committer identity to replay it in this isolated verification repository.
+  # This synthetic identity is confined to temporary replay commits and never
+  # changes the source patch or its recorded author.
+  git("config", "user.name", "narupilot patch verifier", cwd=path)
+  git("config", "user.email", "narupilot-patch-verifier@users.noreply.github.com", cwd=path)
 
 
 def verify(channel: str, base: str, expected: str) -> None:
