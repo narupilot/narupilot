@@ -247,7 +247,7 @@ jobs:
       actions: read
 
   publish-dev-source:
-    name: Fast-forward validated dev source and publish provenance artifact
+    name: Merge validated dev candidate through protected PR
     needs: [load-baseline, dev-channel]
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -256,7 +256,7 @@ jobs:
       needs.dev-channel.result == 'success' &&
       needs.dev-channel.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 360
     environment:
       name: narupilot-automation
     concurrency:
@@ -294,7 +294,8 @@ jobs:
           name: ${{ needs.dev-channel.outputs.patch_snapshot_artifact }}
           path: ${{ runner.temp }}/patch-snapshot
 
-      - name: Revalidate exact channel candidate and fast-forward dev
+      - name: Revalidate exact channel candidate and merge protected dev PR
+        id: publish
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
@@ -377,27 +378,20 @@ jobs:
               --source-sha "$SOURCE_SHA" --patchset-sha "$PATCHSET_SHA" \
               --snapshot "$PATCH_SNAPSHOT" || fail "Exact dev patch snapshot, current dev ref, candidate graph, or canonical replay verification failed."
           fi
-          if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
-            hooks="$RUNNER_TEMP/narupilot-publisher-no-hooks"
-            mkdir -p "$hooks"
-            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-              -c core.hooksPath="$hooks" push --porcelain origin "$CANDIDATE_SHA:refs/heads/$TARGET_BRANCH" || \
-              fail "Could not fast-forward $TARGET_BRANCH. The run-scoped artifact is retained and the next intake can safely retry."
-          fi
-          published=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/$TARGET_BRANCH" --jq '.object.sha')
-          [[ "$published" == "$CANDIDATE_SHA" ]] || fail "$TARGET_BRANCH does not point at the exact tested candidate."
-          archive_sha=$(jq -r .artifact_sha256 "$FINAL_ARTIFACT/provenance.json")
-          [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]] || fail "Published prebuilt checksum is malformed."
-          { echo "## $CHANNEL source publication"; echo; \
-             echo "- Candidate SHA: \`$published\` (fast-forward only)"; \
-             echo "- Accepted upstream: \`$SOURCE_SHA\`"; \
-             echo "- Patch set: \`$PATCHSET_SHA\`"; \
-             echo "- Run-scoped prebuilt SHA-256: \`$archive_sha\`"; \
-             echo "- Device installation/distribution: blocked pending eligibility evidence"; } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/narupilot/publish_source_pr.py \
+            --channel "$CHANNEL" --target "$TARGET_BRANCH" \
+            --candidate-sha "$CANDIDATE_SHA" --parent-sha "$PARENT_SHA" \
+            --candidate-base-sha "$CANDIDATE_BASE_SHA" --patchset-sha "$PATCHSET_SHA" \
+            --source-sha "$SOURCE_SHA" --staging-sha "$STAGING_SHA" \
+            --staging-version "$STAGING_VERSION" \
+            --observed-staging-sha "$OBSERVED_STAGING_SHA" \
+            --observed-source-sha "$OBSERVED_SOURCE_SHA" \
+            --observed-staging-version "$OBSERVED_STAGING_VERSION" \
+            --upstream-url "$UPSTREAM_URL" --artifact-dir "$FINAL_ARTIFACT" \
+            --dev-patch-sha "${DEV_PATCH_SHA:-}" --patch-snapshot "${PATCH_SNAPSHOT:-}"
 
   publish-stable-source:
-    name: Fast-forward validated stable source and publish provenance artifact
+    name: Merge validated stable candidate through protected PR
     needs: [load-baseline, stable-channel]
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -406,7 +400,7 @@ jobs:
       needs.stable-channel.result == 'success' &&
       needs.stable-channel.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 360
     environment:
       name: narupilot-automation
     concurrency:
@@ -437,7 +431,8 @@ jobs:
           name: narupilot-candidate-stable-${{ needs.stable-channel.outputs.candidate_sha }}
           path: ${{ runner.temp }}/final-channel-artifact
 
-      - name: Revalidate exact channel candidate and fast-forward main
+      - name: Revalidate exact channel candidate and merge protected main PR
+        id: publish
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
@@ -501,21 +496,14 @@ jobs:
             --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || fail "Official staging changed after validation; no source ref will be published."
           current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
           [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
-          if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
-            hooks="$RUNNER_TEMP/narupilot-publisher-no-hooks"
-            mkdir -p "$hooks"
-            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-              -c core.hooksPath="$hooks" push --porcelain origin "$CANDIDATE_SHA:refs/heads/$TARGET_BRANCH" || \
-              fail "Could not fast-forward $TARGET_BRANCH. The run-scoped artifact is retained and the next intake can safely retry."
-          fi
-          published=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/$TARGET_BRANCH" --jq '.object.sha')
-          [[ "$published" == "$CANDIDATE_SHA" ]] || fail "$TARGET_BRANCH does not point at the exact tested candidate."
-          archive_sha=$(jq -r .artifact_sha256 "$FINAL_ARTIFACT/provenance.json")
-          [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]] || fail "Published prebuilt checksum is malformed."
-          { echo "## $CHANNEL source publication"; echo; \
-             echo "- Candidate SHA: \`$published\` (fast-forward only)"; \
-             echo "- Accepted upstream: \`$SOURCE_SHA\`"; \
-             echo "- Patch set: \`$PATCHSET_SHA\`"; \
-             echo "- Run-scoped prebuilt SHA-256: \`$archive_sha\`"; \
-             echo "- Device installation/distribution: blocked pending eligibility evidence"; } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/narupilot/publish_source_pr.py \
+            --channel "$CHANNEL" --target "$TARGET_BRANCH" \
+            --candidate-sha "$CANDIDATE_SHA" --parent-sha "$PARENT_SHA" \
+            --candidate-base-sha "$CANDIDATE_BASE_SHA" --patchset-sha "$PATCHSET_SHA" \
+            --source-sha "$SOURCE_SHA" --staging-sha "$STAGING_SHA" \
+            --staging-version "$STAGING_VERSION" \
+            --observed-staging-sha "$OBSERVED_STAGING_SHA" \
+            --observed-source-sha "$OBSERVED_SOURCE_SHA" \
+            --observed-staging-version "$OBSERVED_STAGING_VERSION" \
+            --upstream-url "$UPSTREAM_URL" --artifact-dir "$FINAL_ARTIFACT" \
+            --dev-patch-sha "${DEV_PATCH_SHA:-}" --patch-snapshot "${PATCH_SNAPSHOT:-}"
