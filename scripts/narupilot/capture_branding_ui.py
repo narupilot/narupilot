@@ -63,7 +63,12 @@ REPLAY_BOOTSTRAP = textwrap.dedent("""
     mouse_events = None
     send_fn = None
 
-  def build_script(_pm, _main_layout, _variant):
+  def build_script(_pm, main_layout, _variant):
+    # Suppress only the home widget's boot greeting animation so the capture
+    # shows the actual rendered wordmark at full opacity on frame one.
+    home = main_layout._home_layout
+    home._wake_pending = False
+    home._wake_start = None
     return [(0, Event()), (90, Event())]
 
   replay_script.build_script = build_script
