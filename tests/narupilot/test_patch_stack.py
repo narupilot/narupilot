@@ -196,6 +196,22 @@ class PatchStackTests(unittest.TestCase):
   def test_exact_suppression_allows_archived_copy(self) -> None:
     patch_stack.verify("stable", self.base, "stable-expected")
 
+  def test_sanitize_removes_reintroduced_reviewed_workflow_idempotently(self) -> None:
+    self.git("checkout", "-q", self.base)
+    source = self.repo / ".github/workflows/inherited.yml"
+    self.assertTrue(source.is_file())
+    suppressed = patch_stack._read_suppressed_workflows()
+    patch_stack.sanitize_worktree(self.repo, suppressed)
+    self.assertFalse(source.exists())
+    patch_stack.sanitize_worktree(self.repo, suppressed)
+    tracked = subprocess.run(
+      ["git", "ls-files", "--error-unmatch", ".github/workflows/inherited.yml"],
+      cwd=self.repo,
+      stdout=subprocess.PIPE,
+      stderr=subprocess.PIPE,
+    )
+    self.assertNotEqual(tracked.returncode, 0)
+
   def test_unlisted_top_level_upstream_workflow_fails_closed(self) -> None:
     manifest = self.patch_root / "suppressed-upstream-workflows.json"
     manifest.write_text(json.dumps({"schema_version": 1, "suppressed": []}))
