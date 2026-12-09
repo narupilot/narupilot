@@ -2,7 +2,7 @@ name: narupilot staging intake
 
 on:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "55 * * * *"
   workflow_dispatch:
     inputs:
       expected_staging_sha:
