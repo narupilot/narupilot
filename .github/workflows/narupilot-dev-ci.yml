@@ -54,6 +54,32 @@ jobs:
           python3 scripts/narupilot/patch_stack.py list --channel dev
           python3 scripts/narupilot/patch_stack.py verify --channel dev --base "$base" --expected "$CANDIDATE_SHA"
 
+      - name: Decide whether branded UI rendering is needed
+        id: ui-scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          render=false
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            render=true
+          elif ! git diff --quiet "$BASE_SHA" "$CANDIDATE_SHA" -- \\
+            narupilot/patches/versions/0001-branding/ \\
+            narupilot/patches/dev.series \\
+            scripts/narupilot/capture_branding_ui.py \\
+            tests/narupilot/render_screensaver.py \\
+            openpilot/selfdrive/ui/mici/ \\
+            openpilot/selfdrive/ui/sunnypilot/mici/ \\
+            openpilot/system/ui/ \\
+            openpilot/selfdrive/ui/tests/diff/replay.py \\
+            .github/workflows/narupilot-dev-ci.yml; then
+            render=true
+          fi
+          echo "render=$render" >> "$GITHUB_OUTPUT"
+          echo "Branded UI capture required: $render"
+
       - name: Check out pinned submodules and read-only LFS assets
         shell: bash
         run: |
@@ -79,9 +105,11 @@ jobs:
         run: tools/op.sh build
 
       - name: Install headless raylib and screenshot dependencies
+        if: steps.ui-scope.outputs.render == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgles2 libegl1 ffmpeg
 
       - name: Render Mici branding screens with upstream replay
+        if: steps.ui-scope.outputs.render == 'true'
         env:
           CI: 1
           PYTHONPATH: ${{ github.workspace }}
@@ -90,7 +118,7 @@ jobs:
         run: python3 scripts/narupilot/capture_branding_ui.py
 
       - name: Upload Linux UI screenshots
-        if: always()
+        if: always() && steps.ui-scope.outputs.render == 'true'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: narupilot-branding-ui-${{ github.sha }}
