@@ -342,6 +342,9 @@ jobs:
       source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
       staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
       staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      observed_staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
+      observed_source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
+      observed_staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
       publish: true
     permissions:
       contents: read
@@ -363,6 +366,9 @@ jobs:
       source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
       staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
       staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      observed_staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
+      observed_source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
+      observed_staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
       publish: true
     permissions:
       contents: read
@@ -423,6 +429,10 @@ jobs:
           SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
           STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
           STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          OBSERVED_STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
+          OBSERVED_SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
+          OBSERVED_STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
           TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
@@ -460,6 +470,14 @@ jobs:
             +refs/heads/upstream:refs/remotes/origin/upstream \
             "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH" || fail "Could not fetch permanent source refs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "Accepted upstream changed after channel validation."
+          git remote add sunnypilot "$UPSTREAM_URL"
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not recheck official staging immediately before source publication."
+          python3 scripts/narupilot/staging_pipeline.py verify-current-staging \
+            --expected-staging-sha "$OBSERVED_STAGING_SHA" --expected-source-sha "$OBSERVED_SOURCE_SHA" \
+            --expected-version "$OBSERVED_STAGING_VERSION" \
+            --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || fail "Official staging changed after validation; no source ref will be published."
           current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
           [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
           if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
@@ -536,6 +554,10 @@ jobs:
           SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
           STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
           STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          OBSERVED_STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
+          OBSERVED_SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
+          OBSERVED_STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
           TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
@@ -573,6 +595,14 @@ jobs:
             +refs/heads/upstream:refs/remotes/origin/upstream \
             "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH" || fail "Could not fetch permanent source refs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "Accepted upstream changed after channel validation."
+          git remote add sunnypilot "$UPSTREAM_URL"
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not recheck official staging immediately before source publication."
+          python3 scripts/narupilot/staging_pipeline.py verify-current-staging \
+            --expected-staging-sha "$OBSERVED_STAGING_SHA" --expected-source-sha "$OBSERVED_SOURCE_SHA" \
+            --expected-version "$OBSERVED_STAGING_VERSION" \
+            --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || fail "Official staging changed after validation; no source ref will be published."
           current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
           [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
           if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
