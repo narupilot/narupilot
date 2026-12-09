@@ -1,12 +1,15 @@
 name: narupilot trusted PR auto-merge
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
-    branches: [dev, main]
+  workflow_run:
+    workflows:
+      - narupilot dev Linux CI
+      - narupilot main operations PR validation
+      - narupilot stable patch approval CI
+    types: [completed]
 
 concurrency:
-  group: narupilot-pr-automerge-${{ github.event.pull_request.number }}
+  group: narupilot-pr-automerge-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 permissions:
@@ -17,59 +20,118 @@ jobs:
   queue-eligible-pr:
     name: Queue eligible PR for native auto-merge
     if: >-
-      github.event.pull_request.base.ref == 'dev' ||
-      github.event.pull_request.base.ref == 'main'
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      - name: Enroll only trusted same-repository PRs
+      - name: Queue only the exact current, trusted PR head
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_BASE: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
-          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          RUN_WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name || '' }}
           TRUSTED_MAIN_PR_AUTHORS: dltkddnr04
         shell: bash
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
 
-          [[ "$PR_BASE" == dev || "$PR_BASE" == main ]] || fail "Unsupported PR target: $PR_BASE."
-          [[ "$PR_HEAD_REPO" == "$GITHUB_REPOSITORY" ]] || {
-            echo "External-fork PR is not enrolled in auto-merge."
+          [[ "$GITHUB_REPOSITORY" == narupilot/narupilot ]] || fail "Unexpected repository context."
+          [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Privileged auto-merge workflow must run from the default main branch."
+          [[ "$RUN_EVENT" == pull_request && "$RUN_CONCLUSION" == success ]] || {
+            echo "Only successful PR validation runs can request native auto-merge."
             exit 0
           }
-          [[ "$PR_DRAFT" == false ]] || {
-            echo "Draft PR is not enrolled until it is marked ready for review."
-            exit 0
-          }
-
-          if [[ "$PR_BASE" == main ]]; then
-            case " $TRUSTED_MAIN_PR_AUTHORS " in
-              *" $PR_AUTHOR "*) ;;
-              *) echo "Main PR auto-merge is limited to the trusted maintainer allowlist."
-                 exit 0 ;;
-            esac
-          fi
-
-          pr=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-            --json state,baseRefName,isDraft,autoMergeRequest)
-          state=$(jq -r '.state' <<<"$pr")
-          base=$(jq -r '.baseRefName' <<<"$pr")
-          draft=$(jq -r '.isDraft' <<<"$pr")
-          [[ "$state" == OPEN && "$base" == "$PR_BASE" && "$draft" == false ]] || {
-            echo "PR state changed while eligibility was checked; refusing to queue."
+          [[ "$RUN_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Validation run head is not a full commit SHA."
+          [[ "$RUN_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]] || {
+            echo "Fork PR validation runs are not enrolled in auto-merge."
             exit 0
           }
 
-          method=$(jq -r '.autoMergeRequest.mergeMethod // empty' <<<"$pr")
+          case "$RUN_WORKFLOW_ID:$RUN_WORKFLOW_NAME" in
+            445609327:"narupilot dev Linux CI") ;;
+            446774260:"narupilot main operations PR validation") ;;
+            446609422:"narupilot stable patch approval CI") ;;
+            *) fail "Unrecognized workflow identity: $RUN_WORKFLOW_ID ($RUN_WORKFLOW_NAME)." ;;
+          esac
+
+          prs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$RUN_HEAD_SHA/pulls")
+          pr=$(python3 -c '
+          import json, os, sys
+          repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["RUN_HEAD_SHA"]
+          items = json.load(sys.stdin)
+          matches = [
+              p for p in items
+              if p.get("state") == "open"
+              and p.get("head", {}).get("sha") == sha
+              and p.get("head", {}).get("repo", {}).get("full_name") == repo
+              and p.get("base", {}).get("repo", {}).get("full_name") == repo
+              and p.get("base", {}).get("ref") in ("dev", "main")
+          ]
+          if len(matches) > 1:
+              raise SystemExit("Validation SHA maps to multiple eligible open PRs; refusing to queue.")
+          if not matches:
+              print("No current open same-repository dev/main PR matches this validation SHA.")
+              raise SystemExit(3)
+          print(json.dumps(matches[0]))
+          ' <<<"$prs") || {
+            status=$?
+            [[ "$status" == 3 ]] && exit 0
+            fail "Could not uniquely map the validation SHA to an eligible PR."
+          }
+
+          number=$(jq -r '.number' <<<"$pr")
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")
+          state=$(jq -r '.state' <<<"$current")
+          base=$(jq -r '.base.ref' <<<"$current")
+          head_sha=$(jq -r '.head.sha' <<<"$current")
+          head_repo=$(jq -r '.head.repo.full_name // empty' <<<"$current")
+          author=$(jq -r '.user.login' <<<"$current")
+          draft=$(jq -r '.draft' <<<"$current")
+          [[ "$state" == open && "$draft" == false && "$head_sha" == "$RUN_HEAD_SHA" ]] || {
+            echo "PR changed after validation; refusing to queue an outdated or draft head."
+            exit 0
+          }
+          [[ "$head_repo" == "$GITHUB_REPOSITORY" ]] || {
+            echo "PR head is no longer in the trusted repository."
+            exit 0
+          }
+
+          case "$RUN_WORKFLOW_ID" in
+            445609327)
+              [[ "$base" == dev ]] || fail "Dev CI may enroll only PRs targeting dev."
+              ;;
+            446774260|446609422)
+              [[ "$base" == main ]] || fail "Main validation may enroll only PRs targeting main."
+              case " $TRUSTED_MAIN_PR_AUTHORS " in
+                *" $author "*) ;;
+                *) echo "Main PR auto-merge is limited to the trusted maintainer allowlist."
+                   exit 0 ;;
+              esac
+              ;;
+          esac
+
+          method=$(jq -r '.auto_merge.merge_method // empty' <<<"$current")
           if [[ -n "$method" ]]; then
-            [[ "$method" == MERGE ]] || fail "Auto-merge is already queued with non-merge method $method."
-            echo "PR is already queued for the required merge-commit method."
+            [[ "$method" == merge ]] || fail "Auto-merge is already queued with non-merge method $method."
+            echo "PR is already queued for native merge-commit auto-merge."
             exit 0
           fi
 
-          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --merge
-          echo "Native auto-merge queued with merge commits; GitHub will wait for all required rules and checks."
+          if ! gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --auto --merge; then
+            current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")
+            method=$(jq -r '.auto_merge.merge_method // empty' <<<"$current")
+            [[ "$(jq -r '.state' <<<"$current")" == open && "$method" == merge ]] || {
+              fail "Native auto-merge could not be queued; no direct ref update was attempted."
+            }
+            echo "A concurrent validation run already queued native auto-merge."
+          fi
+          echo "Native auto-merge queued. GitHub still requires every protected-branch check and rule."
