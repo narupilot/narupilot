@@ -530,11 +530,14 @@ jobs:
       needs.arm64-agnos-build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment:
+      name: narupilot-automation
     concurrency:
       group: narupilot-publish-${{ inputs.channel }}
       cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
+      actions: read
     steps:
       - name: Check out trusted default-branch publisher code
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -646,7 +649,7 @@ jobs:
       - name: Fast-forward only this channel after artifact publication
         id: update-ref
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           CHANNEL: ${{ inputs.channel }}
           CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
           PARENT_SHA: ${{ needs.candidate.outputs.parent_sha }}
@@ -658,6 +661,9 @@ jobs:
           [[ "$GITHUB_REF" == "refs/heads/main" ]] || { echo "::error::Ref publication is restricted to main-triggered workflow runs."; exit 1; }
           [[ "$GITHUB_WORKFLOW_REF" == "$TRUSTED_CALLER_WORKFLOW_REF" ]] || { echo "::error::Caller is not the trusted main staging intake workflow."; exit 1; }
           [[ "$JOB_WORKFLOW_REF" == "$TRUSTED_JOB_WORKFLOW_REF" ]] || { echo "::error::Publisher definition is not the trusted main reusable workflow."; exit 1; }
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."; exit 1; }
+          can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || { echo "::error::Token cannot read target repository permissions."; exit 1; }
+          [[ "$can_push" == true ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."; exit 1; }
           case "$CHANNEL" in dev) branch=dev ;; stable) branch=main ;; *) exit 1 ;; esac
           git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
           current=$(git rev-parse "refs/remotes/origin/$branch")
@@ -687,10 +693,27 @@ jobs:
             echo "- Matching input is a no-op until 70 days; it then rebuilds to refresh the 90-day artifact before expiry"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish gated comma four prebuilt distribution ref
+      - name: Check comma four distribution eligibility
         id: device-distribution
         env:
-          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
+        run: |
+          set -euo pipefail
+          eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate \
+            --evidence narupilot/deployment/device-eligibility.json \
+            --channel "$CHANNEL" --source-sha "$SOURCE_SHA" --patchset-sha "$PATCHSET_SHA")
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+          if [[ "$eligible" != true ]]; then
+            echo "Device distribution remains blocked: trusted main eligibility evidence is incomplete."
+            echo "- Distribution ref: not published; comma four, AGNOS, installer, and rollback evidence must be approved first." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish eligible comma four prebuilt distribution ref
+        if: steps.device-distribution.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           CHANNEL: ${{ inputs.channel }}
           CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -701,14 +724,10 @@ jobs:
           VERIFIED: ${{ runner.temp }}/prebuilt/verified-provenance.json
         run: |
           set -euo pipefail
-          eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate \
-            --evidence narupilot/deployment/device-eligibility.json \
-            --channel "$CHANNEL" --source-sha "$SOURCE_SHA" --patchset-sha "$PATCHSET_SHA")
-          if [[ "$eligible" != true ]]; then
-            echo "Device distribution remains blocked: trusted main eligibility evidence is incomplete."
-            echo "- Distribution ref: not published; comma four, AGNOS, installer, and rollback evidence must be approved first." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || { echo "::error::Device distribution is restricted to the trusted main branch."; exit 1; }
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."; exit 1; }
+          can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || { echo "::error::Token cannot read target repository permissions."; exit 1; }
+          [[ "$can_push" == true ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."; exit 1; }
           [[ "$CHANNEL" == dev || "$CHANNEL" == stable ]] || { echo "::error::Unknown channel."; exit 1; }
           [[ -s "$ARCHIVE" && -s "$VERIFIED" ]] || { echo "::error::Validated prebuilt archive/provenance is missing."; exit 1; }
           [[ "$(jq -r .channel "$VERIFIED")" == "$CHANNEL" && \

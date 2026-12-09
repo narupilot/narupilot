@@ -28,12 +28,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
     outputs:
       staging_sha: ${{ steps.intake.outputs.staging_sha }}
       source_sha: ${{ steps.intake.outputs.source_sha }}
       staging_version: ${{ steps.intake.outputs.staging_version }}
       do_publish: ${{ steps.intake.outputs.do_publish }}
+      needs_push: ${{ steps.intake.outputs.needs_push }}
     steps:
       - name: Check out trusted default branch and full history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -44,11 +45,10 @@ jobs:
           lfs: false
           persist-credentials: false
 
-      - name: Validate staging deployment mapping and update upstream source mirror
+      - name: Validate staging deployment mapping
         id: intake
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           EVENT_NAME: ${{ github.event_name }}
           EXPECTED_STAGING_SHA: ${{ inputs.expected_staging_sha || '' }}
@@ -101,19 +101,11 @@ jobs:
           [[ "$(jq -r .source_sha <<<"$rechecked")" == "$source_sha" ]] || fail "Staging source mapping changed during revalidation."
           rechecked_master=$(jq -r .master_tip <<<"$rechecked")
 
-          if [[ "$source_sha" != "$mirror_before" ]]; then
-            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-              -c core.hooksPath="$hooks" push --porcelain origin \
-              "$source_sha:refs/heads/upstream" || fail "Could not fast-forward origin/upstream to $source_sha. A concurrent ref change or repository branch rule blocked the update; no force push was attempted."
-          fi
-          mirror_after=$(git ls-remote origin refs/heads/upstream | awk '{print $1}')
-          [[ "$mirror_after" == "$source_sha" ]] || fail "origin/upstream verification failed (expected $source_sha, found ${mirror_after:-missing})."
-
           echo "staging_sha=$staging_sha" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"
           echo "do_publish=true" >> "$GITHUB_OUTPUT"
+          echo "needs_push=$([[ "$source_sha" != "$mirror_before" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           {
             echo "## Staging source accepted"
             echo
@@ -121,19 +113,100 @@ jobs:
             echo "- Staging version: \`$staging_version\`"
             echo "- Mapped sunnypilot master source: \`$source_sha\`"
             echo "- Verified official master tip: \`$rechecked_master\`"
-            echo "- origin/upstream: \`$mirror_after\` (source commit only; non-force fast-forward)"
+            echo "- origin/upstream before intake: \`$mirror_before\`"
+            echo "- Upstream mirror update required: \`$([[ "$source_sha" != "$mirror_before" ]] && echo true || echo false)\`"
             echo "- Device distribution eligible: \`$(python3 scripts/narupilot/staging_pipeline.py device-gate)\`"
             echo "- Channel candidates: enabled (dev/stable jobs are independent)"
             echo "- Hugging Face: no access or writes"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  dev-channel:
-    name: Independently validate and publish dev channel
+  update-upstream-source:
+    name: Update the source-only upstream mirror
     needs: [accept-staging-source]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
+      needs.accept-staging-source.outputs.do_publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: narupilot-automation
+    permissions:
+      contents: read
+    steps:
+      - name: Check out trusted main workflow source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Revalidate token and fast-forward upstream source ref
+        if: needs.accept-staging-source.outputs.needs_push == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
+          SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
+          STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
+          EXPECTED_STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "Privileged source update is restricted to refs/heads/main."
+          [[ "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Workflow definition is not the trusted main copy."
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$STAGING_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid validated source/staging SHA."
+          [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
+
+          # Authenticate and verify repository push access without printing token
+          # contents or response headers. Actual path-specific workflow write
+          # permission is checked by the following non-force push.
+          can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || fail "Token cannot read the target repository permissions."
+          [[ "$can_push" == true ]] || fail "NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."
+
+          hooks="$RUNNER_TEMP/narupilot-writer-no-hooks"
+          mkdir -p "$hooks"
+          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream || fail "origin/upstream is missing."
+          before=$(git rev-parse refs/remotes/origin/upstream)
+          git remote add sunnypilot "$UPSTREAM_URL"
+          git -c core.hooksPath="$hooks" fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not recheck official staging/source refs."
+          [[ "$(git rev-parse refs/remotes/sunnypilot/staging)" == "$STAGING_SHA" ]] || fail "Official staging moved after intake validation; no upstream ref write was attempted."
+          mapping=$(python3 scripts/narupilot/staging_pipeline.py inspect-staging \
+            --staging-sha "$STAGING_SHA" --master-ref refs/remotes/sunnypilot/master \
+            --mirror-ref refs/remotes/origin/upstream) || fail "Staging/source mapping no longer validates."
+          [[ "$(jq -r .source_sha <<<"$mapping")" == "$SOURCE_SHA" ]] || fail "Validated source SHA changed before the write."
+          [[ "$(jq -r .staging_version <<<"$mapping")" == "$EXPECTED_STAGING_VERSION" ]] || fail "Staging version changed before the write."
+          git merge-base --is-ancestor "$before" "$SOURCE_SHA" || fail "origin/upstream moved or would rewind; non-force update blocked."
+
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            -c core.hooksPath="$hooks" push --porcelain origin \
+            "$SOURCE_SHA:refs/heads/upstream" || fail "Token-authenticated fast-forward of origin/upstream failed (check contents/workflows permission and branch rules)."
+          published=$(git ls-remote origin refs/heads/upstream | awk '{print $1}')
+          [[ "$published" == "$SOURCE_SHA" ]] || fail "origin/upstream verification failed after token-authenticated push."
+          {
+            echo "## Upstream mirror updated"
+            echo
+            echo "- Token authentication and repository push access: passed (token value redacted)"
+            echo "- Previous upstream: \`$before\`"
+            echo "- Accepted source: \`$published\`"
+            echo "- Update mode: non-force fast-forward"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dev-channel:
+    name: Independently validate and publish dev channel
+    needs: [accept-staging-source, update-upstream-source]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.result == 'success' &&
+      needs.update-upstream-source.result == 'success' &&
       needs.accept-staging-source.outputs.do_publish == 'true'
     uses: ./.github/workflows/narupilot-channel.yml
     with:
@@ -143,16 +216,17 @@ jobs:
       staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
       publish: true
     permissions:
-      contents: write
+      contents: read
       actions: read
 
   stable-channel:
     name: Independently validate and publish stable channel
-    needs: [accept-staging-source]
+    needs: [accept-staging-source, update-upstream-source]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
+      needs.update-upstream-source.result == 'success' &&
       needs.accept-staging-source.outputs.do_publish == 'true'
     uses: ./.github/workflows/narupilot-channel.yml
     with:
@@ -162,5 +236,5 @@ jobs:
       staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
       publish: true
     permissions:
-      contents: write
+      contents: read
       actions: read
