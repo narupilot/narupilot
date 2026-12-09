@@ -36,6 +36,7 @@ jobs:
           RUN_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
           RUN_WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
           RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name || '' }}
           TRUSTED_MAIN_PR_AUTHORS: dltkddnr04
         shell: bash
@@ -54,6 +55,9 @@ jobs:
             echo "Fork PR validation runs are not enrolled in auto-merge."
             exit 0
           }
+          case "$RUN_HEAD_BRANCH" in
+            narupilot-publish-*) echo "Trusted channel publisher will merge this candidate only after its final staging and provenance rechecks."; exit 0 ;;
+          esac
 
           case "$RUN_WORKFLOW_ID:$RUN_WORKFLOW_NAME" in
             445609327:"narupilot dev Linux CI") ;;
