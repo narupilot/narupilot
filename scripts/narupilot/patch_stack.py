@@ -383,6 +383,28 @@ def _isolated_candidate(path: Path, base_sha: str) -> None:
   git("config", "user.email", "narupilot-patch-verifier@users.noreply.github.com", cwd=path)
 
 
+def sanitize_worktree(path: Path, suppressed: Sequence[dict[str, str]] | None = None) -> None:
+  """Remove reviewed upstream workflows from a generated product worktree.
+
+  The source baseline can reintroduce a previously reviewed workflow at the
+  same path. The exact archived copy remains in narupilot's operational files;
+  this deterministic step keeps that source workflow out of candidate trees.
+  New, unreviewed workflow paths still fail closed during manifest validation.
+  """
+  entries = suppressed if suppressed is not None else _read_suppressed_workflows()
+  for item in entries:
+    result = git("-C", str(path), "ls-files", "--error-unmatch", "--", item["path"], check=False)
+    if result.returncode == 0:
+      git("-C", str(path), "rm", "--quiet", "--force", "--", item["path"])
+  staged = git("-C", str(path), "diff", "--cached", "--quiet", check=False)
+  if staged.returncode == 1:
+    git(
+      "-C", str(path), "-c", "user.name=narupilot workflow sanitizer",
+      "-c", "user.email=narupilot-patch-verifier@users.noreply.github.com",
+      "commit", "--quiet", "--no-gpg-sign", "-m", "narupilot: suppress reviewed upstream workflows",
+    )
+
+
 def verify(channel: str, base: str, expected: str) -> None:
   patterns = _read_patterns()
   suppressed = _read_suppressed_workflows()
@@ -405,6 +427,7 @@ def verify(channel: str, base: str, expected: str) -> None:
         detail = result.stderr.decode("utf-8", "replace").strip()
         git("-C", str(candidate), "am", "--abort", check=False)
         raise PatchStackError(f"패치 적용 충돌/실패: {ref}: {detail}")
+    sanitize_worktree(candidate, suppressed)
     actual_tree = _filtered_tree("HEAD", patterns, suppressed_paths, cwd=candidate)
     if actual_tree != expected_tree:
       missing = sorted(expected_tree.keys() - actual_tree.keys())
@@ -436,6 +459,8 @@ def main(argv: Sequence[str] | None = None) -> int:
   sub = parser.add_subparsers(dest="command", required=True)
   listing = sub.add_parser("list", help="채널별 패치 버전 선택 및 승인 정책 검증")
   listing.add_argument("--channel", choices=sorted(CHANNEL_SERIES), required=True)
+  sanitize = sub.add_parser("sanitize", help="검토된 상속 workflow를 생성 후보 worktree에서 제거")
+  sanitize.add_argument("--root", type=Path, required=True, help="패치가 재생된 임시 worktree")
   check = sub.add_parser("verify", help="clean repo에서 패치를 재생하고 예상 제품 트리와 비교")
   check.add_argument("--channel", choices=sorted(CHANNEL_SERIES), required=True)
   check.add_argument("--base", required=True, help="패치를 적용할 upstream 커밋 SHA 또는 ref")
@@ -445,6 +470,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "list":
       refs = validate(args.channel)
       print(f"{args.channel}: " + " -> ".join(refs))
+    elif args.command == "sanitize":
+      validate("stable")
+      suppressed = _read_suppressed_workflows()
+      sanitize_worktree(args.root, suppressed)
+      print("patch-stack: reviewed inherited workflows removed from candidate worktree")
     else:
       verify(args.channel, args.base, args.expected)
       print(f"patch-stack: 통과: {args.channel} {args.expected} 제품 트리가 고정 패치 재생 결과와 일치합니다")
