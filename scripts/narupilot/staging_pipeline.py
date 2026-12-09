@@ -242,6 +242,22 @@ def validate_dev_ci_event(event: dict[str, Any], repository: str, current_dev_sh
   return head_sha
 
 
+def operational_source_branch(channel: str) -> str:
+  """Return the matching permanent source branch for operational-file restoration."""
+  if channel not in {"dev", "stable"}:
+    raise PipelineError(f"unknown channel: {channel}")
+  return "dev" if channel == "dev" else "main"
+
+
+def validate_channel_patch_source(channel: str, dev_patch_sha: str | None) -> None:
+  if channel not in {"dev", "stable"}:
+    raise PipelineError(f"unknown channel: {channel}")
+  if dev_patch_sha and channel != "dev":
+    raise PipelineError("dev-only patch snapshots are forbidden in stable")
+  if dev_patch_sha and not SHA_RE.fullmatch(dev_patch_sha):
+    raise PipelineError("dev patch source SHA is malformed")
+
+
 def channel_publishable(common_source_ok: bool, channel_gates: dict[str, str]) -> bool:
   """Evaluate only this channel's gates; the sibling channel is not an input."""
   return common_source_ok and bool(channel_gates) and all(status == "success" for status in channel_gates.values())
@@ -349,6 +365,11 @@ def main(argv: list[str] | None = None) -> int:
   verify_dev.add_argument("--event-file", type=Path, required=True)
   verify_dev.add_argument("--repository", required=True)
   verify_dev.add_argument("--current-dev-sha", required=True)
+  ops_branch = sub.add_parser("operational-source-branch")
+  ops_branch.add_argument("--channel", choices=("dev", "stable"), required=True)
+  patch_source = sub.add_parser("validate-channel-patch-source")
+  patch_source.add_argument("--channel", choices=("dev", "stable"), required=True)
+  patch_source.add_argument("--dev-patch-sha", default="")
   recheck = sub.add_parser("verify-current-staging")
   recheck.add_argument("--expected-staging-sha", required=True)
   recheck.add_argument("--expected-source-sha", required=True)
@@ -361,7 +382,12 @@ def main(argv: list[str] | None = None) -> int:
     artifact.add_argument(f"--{key}", required=True)
   args = parser.parse_args(argv)
   try:
-    if args.command == "verify-current-staging":
+    if args.command == "operational-source-branch":
+      print(operational_source_branch(args.channel))
+    elif args.command == "validate-channel-patch-source":
+      validate_channel_patch_source(args.channel, args.dev_patch_sha or None)
+      print("ok")
+    elif args.command == "verify-current-staging":
       print(json.dumps(verify_current_staging(args.expected_staging_sha, args.expected_source_sha,
                                               args.expected_version, args.staging_ref, args.master_ref), sort_keys=True))
     elif args.command == "verify-dev-ci-event":
