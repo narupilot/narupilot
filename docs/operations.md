@@ -15,11 +15,14 @@
 
 | Workflow | 목적과 트리거 | 쓰기·검증 경계 |
 | --- | --- | --- |
+| [narupilot stable patch approval (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-stable-approval.yml) | stable 변경 파일을 포함한 `main` 대상 PR | 권한 없는 읽기 전용 job이 현재 dev의 exact version, patch hash, 의존성, 승인 불변성 및 stable 전체 replay를 검사합니다. 승인 PR 병합은 채널 산출물 게시를 뜻하지 않습니다. |
 | [narupilot staging intake (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging.yml) | 매시 예약 실행 또는 `main` 전용 수동 실행으로 현재 sunnypilot staging을 확인하고 기준선을 수용 | staging 원본 매핑, master 도달 가능성, upstream 역행, ledger/hold와 경쟁 상태를 확인합니다. trusted main job만 source ref/ledger 태그를 기록합니다. |
 | [narupilot accepted-baseline rebuild (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-rebuild.yml) | 패치 카탈로그·series 변경, `main` 수동 실행, 성공한 동일 저장소 `dev` push Linux CI 이후 실행 | 새 staging을 수용하지 않고 마지막 승인 baseline을 다시 검증합니다. intake와 같은 ledger hold 정책을 적용합니다. |
 | [narupilot staging mapping dry run (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging-dry-run.yml) | 수동 read-only 출처/계보 확인 | ref, ledger, artifact 및 기기를 변경하지 않습니다. |
 | [narupilot channel candidate (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-channel.yml) | trusted caller가 dev·stable을 각각 호출 | 패치 재생, Linux/ARM64·AGNOS 검증, provenance 생성 및 채널별 artifact 업로드를 권한 없는 job에서 수행합니다. publisher가 게시 전 SHA/ref를 다시 확인합니다. |
 | [narupilot dev Linux CI (`dev`)](https://github.com/narupilot/narupilot/blob/dev/.github/workflows/narupilot-dev-ci.yml) | dev push 및 PR | `contents: read` 권한만 사용하고 PR base가 `dev`인지 확인합니다. 제품 코드와 패치 결과를 검사하며 배포 권한이 없습니다. |
+
+패치 편입·버전 갱신·복원·제거 절차와 승인 PR 자료는 [패치 개발 안내](patch-development.md)를 따릅니다. 승인 PR이 병합된 뒤에도 stable 후보 replay와 전체 검증·게시가 성공하기 전에는 승인 버전을 실제 stable source 또는 배포 산출물로 간주하지 않습니다.
 
 staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecycle 잠금을 공유합니다. `workflow_run` 경로는 고정된 workflow ID/event/branch/repository를 확인하고 정확히 현재 `origin/dev`인 성공 push만 처리합니다.
 

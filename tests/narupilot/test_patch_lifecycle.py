@@ -3,13 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.narupilot.stable_approval import validate_transition
 
 PATCH_STACK_SOURCE = Path(__file__).resolve().parents[2] / "scripts" / "narupilot" / "patch_stack.py"
 
@@ -97,8 +97,7 @@ class PatchLifecycleTests(unittest.TestCase):
   def git(self, *args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
     env = os.environ.copy()
     env["GIT_LFS_SKIP_SMUDGE"] = "1"
-    result = subprocess.run(["git", *args], cwd=cwd or self.root, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    result = subprocess.run(["git", *args], cwd=cwd or self.root, env=env, capture_output=True)
     if check and result.returncode:
       self.fail(f"git {' '.join(args)} failed: {result.stderr.decode(errors='replace')}")
     return result
@@ -151,10 +150,55 @@ class PatchLifecycleTests(unittest.TestCase):
 
   def cli(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run([sys.executable, str(self.patch_stack), *args], cwd=self.root,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=check)
+                          capture_output=True, check=check)
 
   def add_expected_candidate_ref(self, branch: str, base: str, patch: bytes) -> str:
     return self.make_candidate(branch, base, patch)
+
+  def make_series_candidate(self, branch: str, base: str, refs: list[str]) -> str:
+    original_branch = self.git("symbolic-ref", "--short", "HEAD").stdout.decode().strip()
+    catalog = json.loads((self.patches / "catalog.json").read_text(encoding="utf-8"))
+    versions = {
+      (item["id"], version["version"]): version["file"]
+      for item in catalog["patches"] for version in item["versions"]
+    }
+    patch_inputs = {
+      ref: (self.patches / relpath).read_bytes()
+      for ref, relpath in ((ref, versions[tuple(ref.split("@", 1))]) for ref in refs)
+    }
+    self.git("checkout", "-q", "-b", branch, base)
+    for index, ref in enumerate(refs):
+      patch_path = Path(self.temp.name) / f"{branch}-{index}.patch"
+      patch_path.write_bytes(patch_inputs[ref])
+      self.git("am", "--no-gpg-sign", str(patch_path))
+    candidate = self.rev("HEAD")
+    self.git("checkout", "-q", original_branch)
+    return candidate
+
+  def artifact_snapshot(self, catalog_bytes: bytes, patch_bytes: dict[str, bytes]) -> dict[str, bytes]:
+    catalog = json.loads(catalog_bytes)
+    result: dict[str, bytes] = {}
+    for item in catalog["patches"]:
+      for version in item["versions"]:
+        path = f"narupilot/patches/{version['file']}"
+        result[path] = patch_bytes[path]
+    return result
+
+  def validate_fixture_stable_transition(self, old_catalog: bytes, new_catalog: bytes,
+                                         old_series: bytes, new_series: bytes,
+                                         dev_catalog: bytes, dev_series: bytes,
+                                         patch_bytes: dict[str, bytes], changed: set[str],
+                                         dev_sha: str) -> list[str]:
+    return validate_transition(
+      old_catalog=old_catalog, new_catalog=new_catalog,
+      old_series=old_series, new_series=new_series,
+      old_artifacts=self.artifact_snapshot(old_catalog, patch_bytes),
+      new_artifacts=self.artifact_snapshot(new_catalog, patch_bytes),
+      dev_catalog=dev_catalog, dev_series=dev_series,
+      dev_artifacts=self.artifact_snapshot(dev_catalog, patch_bytes),
+      changed_files=changed, approver="fixture-maintainer", dev_ci_succeeded=True,
+      dev_ci_sha=dev_sha, dev_ci_run_id="12345",
+    )
 
   def test_patch_version_and_upstream_lifecycle_is_isolated_and_recoverable(self) -> None:
     old_patch_path = self.patches / "versions/example-feature/1.0.0.patch"
@@ -246,10 +290,9 @@ class PatchLifecycleTests(unittest.TestCase):
     conflict_patch = Path(self.temp.name) / "v11-conflict-replay.patch"
     conflict_patch.write_bytes(self.v11_patch)
     replay = subprocess.run(["git", "-C", str(scratch), "am", "--no-gpg-sign", str(conflict_patch)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            capture_output=True)
     self.assertNotEqual(replay.returncode, 0)
-    aborted = subprocess.run(["git", "-C", str(scratch), "am", "--abort"],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    aborted = subprocess.run(["git", "-C", str(scratch), "am", "--abort"], capture_output=True)
     self.assertEqual(aborted.returncode, 0, aborted.stderr.decode(errors="replace"))
     self.assertEqual(subprocess.check_output(["git", "-C", str(scratch), "rev-parse", "HEAD"]).decode().strip(),
                      conflict_source)
@@ -260,6 +303,183 @@ class PatchLifecycleTests(unittest.TestCase):
     # Retry the same stable input after the failed isolated check: it succeeds.
     self.assertEqual(self.cli("verify", "--channel", "stable", "--base", self.upstream_v2,
                               "--expected", stable_v2).returncode, 0)
+
+  def test_nonbranding_patch_full_dev_stable_lifecycle_on_moving_upstream(self) -> None:
+    """Exercise a second product patch ID without touching the real catalog."""
+    lane_v1, lane_source_v1 = self.make_patch(
+      "source-lane-monitoring-v1", {"lane-monitoring.txt": "monitor=enabled-v1\n"},
+      "lane-monitoring v1.0.0",
+    )
+    self.git("checkout", "-q", "fixture-catalog")
+    lane_v1_rel = "versions/lane-monitoring/1.0.0.patch"
+    lane_v1_path = f"narupilot/patches/{lane_v1_rel}"
+    self.write(lane_v1_path, lane_v1.decode())
+    core_ref = "example-feature@1.0.0"
+    lane_v1_ref = "lane-monitoring@1.0.0"
+    original_catalog_bytes = (self.patches / "catalog.json").read_bytes()
+    original_catalog = json.loads(original_catalog_bytes)
+    core_entry = original_catalog["patches"][0]
+    lane_v1_record = self.version("1.0.0", lane_v1_rel, lane_v1, lane_source_v1, "experimental")
+    lane_v1_record["depends_on"] = [core_ref]
+    dev_catalog = {"schema_version": 1, "patches": [core_entry, {"id": "lane-monitoring", "versions": [lane_v1_record]}]}
+    self.write_json("narupilot/patches/catalog.json", dev_catalog)
+    dev_series_v1 = f"{core_ref}\n{lane_v1_ref}\n"
+    stable_series_core = f"{core_ref}\n"
+    self.write("narupilot/patches/dev.series", dev_series_v1)
+    self.git("add", "narupilot/patches")
+    self.git("commit", "-qm", "register non-branding lane-monitoring@1.0.0 in dev")
+
+    # The exact dev head passes the real patch-stack list/replay verifier.
+    dev_candidate_v1 = self.make_series_candidate("lane-dev-v1", self.base, [core_ref, lane_v1_ref])
+    verified_dev_v1 = self.cli("verify", "--channel", "dev", "--base", self.base,
+                               "--expected", dev_candidate_v1, check=False)
+    self.assertEqual(verified_dev_v1.returncode, 0, verified_dev_v1.stderr.decode())
+    dev_sha_v1 = self.rev("fixture-catalog")
+    self.assertEqual(self.cli("list", "--channel", "dev").returncode, 0)
+
+    patch_bytes = {
+      "narupilot/patches/versions/example-feature/1.0.0.patch": self.v1_patch,
+      lane_v1_path: lane_v1,
+    }
+    approved_lane_v1 = dict(lane_v1_record)
+    approved_lane_v1["approval"] = {
+      "status": "approved", "approved_by": "fixture-maintainer", "approved_at": "2026-12-09",
+      "evidence": "isolated second-patch lifecycle approval", "dev_ci_sha": dev_sha_v1,
+      "dev_ci_run_id": "12345",
+    }
+    approved_catalog_v1 = {"schema_version": 1, "patches": [
+      core_entry, {"id": "lane-monitoring", "versions": [approved_lane_v1]},
+    ]}
+    approved_catalog_v1_bytes = json.dumps(approved_catalog_v1, indent=2, sort_keys=True).encode() + b"\n"
+    stable_series_v1 = f"{core_ref}\n{lane_v1_ref}\n".encode()
+    approved_refs = self.validate_fixture_stable_transition(
+      original_catalog_bytes, approved_catalog_v1_bytes, stable_series_core.encode(), stable_series_v1,
+      json.dumps(dev_catalog, sort_keys=True).encode(), dev_series_v1.encode(), patch_bytes,
+      {"narupilot/patches/catalog.json", "narupilot/patches/stable.series", lane_v1_path}, dev_sha_v1,
+    )
+    self.assertEqual(approved_refs, [core_ref, lane_v1_ref])
+    self.write_json("narupilot/patches/catalog.json", approved_catalog_v1)
+    self.write("narupilot/patches/stable.series", stable_series_v1.decode())
+    self.git("add", "narupilot/patches")
+    self.git("commit", "-qm", "fixture approves lane-monitoring@1.0.0")
+    stable_candidate_v1 = self.make_series_candidate("lane-stable-v1", self.base, [core_ref, lane_v1_ref])
+    stable_v1_check = self.cli("verify", "--channel", "stable", "--base", self.base,
+                               "--expected", stable_candidate_v1, check=False)
+    self.assertEqual(stable_v1_check.returncode, 0, stable_v1_check.stderr.decode())
+
+    # New bytes are registered under a new immutable version; v1.0.0 stays intact.
+    lane_v11, lane_source_v11 = self.make_patch(
+      "source-lane-monitoring-v1-1", {"lane-monitoring.txt": "monitor=enabled-v1.1\n"},
+      "lane-monitoring v1.1.0",
+    )
+    self.git("checkout", "-q", "fixture-catalog")
+    lane_v11_rel = "versions/lane-monitoring/1.1.0.patch"
+    lane_v11_path = f"narupilot/patches/{lane_v11_rel}"
+    self.write(lane_v11_path, lane_v11.decode())
+    current_dev_catalog = json.loads((self.patches / "catalog.json").read_text(encoding="utf-8"))
+    lane_v11_record = self.version("1.1.0", lane_v11_rel, lane_v11, lane_source_v11, "experimental")
+    lane_v11_record["depends_on"] = [core_ref]
+    current_dev_catalog["patches"][1]["versions"].append(lane_v11_record)
+    self.write_json("narupilot/patches/catalog.json", current_dev_catalog)
+    dev_series_v11 = f"{core_ref}\nlane-monitoring@1.1.0\n"
+    self.write("narupilot/patches/dev.series", dev_series_v11)
+    self.git("add", "narupilot/patches")
+    self.git("commit", "-qm", "register lane-monitoring@1.1.0 in dev")
+    dev_candidate_v11 = self.make_series_candidate("lane-dev-v11", self.upstream_v2, [core_ref, "lane-monitoring@1.1.0"])
+    dev_v11_check = self.cli("verify", "--channel", "dev", "--base", self.upstream_v2,
+                             "--expected", dev_candidate_v11, check=False)
+    self.assertEqual(dev_v11_check.returncode, 0, dev_v11_check.stderr.decode())
+    dev_sha_v11 = self.rev("fixture-catalog")
+
+    # Stable imports only that dev-tested version, preserving v1 bytes and deps.
+    stable_before_v11 = json.dumps(approved_catalog_v1, indent=2, sort_keys=True).encode() + b"\n"
+    stable_v11_record = dict(lane_v11_record)
+    stable_v11_record["approval"] = {
+      "status": "approved", "approved_by": "fixture-maintainer", "approved_at": "2026-12-09",
+      "evidence": "isolated second-patch v1.1 approval", "dev_ci_sha": dev_sha_v11,
+      "dev_ci_run_id": "12345",
+    }
+    stable_after_v11 = {"schema_version": 1, "patches": [core_entry,
+      {"id": "lane-monitoring", "versions": [approved_lane_v1, stable_v11_record]}]}
+    stable_after_v11_bytes = json.dumps(stable_after_v11, indent=2, sort_keys=True).encode() + b"\n"
+    stable_series_v11 = f"{core_ref}\nlane-monitoring@1.1.0\n".encode()
+    patch_bytes[lane_v11_path] = lane_v11
+    update_refs = self.validate_fixture_stable_transition(
+      stable_before_v11, stable_after_v11_bytes, stable_series_v1, stable_series_v11,
+      json.dumps(current_dev_catalog, sort_keys=True).encode(), dev_series_v11.encode(), patch_bytes,
+      {"narupilot/patches/catalog.json", "narupilot/patches/stable.series", lane_v11_path}, dev_sha_v11,
+    )
+    self.assertEqual(update_refs, [core_ref, "lane-monitoring@1.1.0"])
+    self.write_json("narupilot/patches/catalog.json", stable_after_v11)
+    self.write("narupilot/patches/stable.series", stable_series_v11.decode())
+    self.git("add", "narupilot/patches")
+    self.git("commit", "-qm", "fixture approves lane-monitoring@1.1.0")
+    stable_candidate_v11 = self.make_series_candidate("lane-stable-v11", self.upstream_v2,
+                                                       [core_ref, "lane-monitoring@1.1.0"])
+    stable_v11_check = self.cli("verify", "--channel", "stable", "--base", self.upstream_v2,
+                                "--expected", stable_candidate_v11, check=False)
+    self.assertEqual(stable_v11_check.returncode, 0, stable_v11_check.stderr.decode())
+
+    # A later forward-only upstream source commit does not remove or downgrade dev patches.
+    self.git("checkout", "-q", "upstream")
+    self.write("upstream-v3-note.txt", "upstream v3\n")
+    self.git("add", "upstream-v3-note.txt")
+    self.git("commit", "-qm", "upstream advances to v3")
+    upstream_v3 = self.rev("HEAD")
+    self.git("checkout", "-q", "fixture-catalog")
+    dev_after_upstream = self.make_series_candidate("lane-dev-after-upstream", upstream_v3,
+                                                     [core_ref, "lane-monitoring@1.1.0"])
+    dev_after_upstream_check = self.cli("verify", "--channel", "dev", "--base", upstream_v3,
+                                        "--expected", dev_after_upstream, check=False)
+    self.assertEqual(dev_after_upstream_check.returncode, 0, dev_after_upstream_check.stderr.decode())
+    stable_after_upstream = self.make_series_candidate("lane-stable-after-upstream", upstream_v3,
+                                                        [core_ref, "lane-monitoring@1.1.0"])
+    stable_after_upstream_check = self.cli("verify", "--channel", "stable", "--base", upstream_v3,
+                                           "--expected", stable_after_upstream, check=False)
+    self.assertEqual(stable_after_upstream_check.returncode, 0, stable_after_upstream_check.stderr.decode())
+    self.assertEqual((self.patches / "dev.series").read_text(), dev_series_v11)
+
+    # Restoring v1 requires dev to select and verify that exact prior version first.
+    dev_restore_series = f"{core_ref}\n{lane_v1_ref}\n"
+    self.write("narupilot/patches/dev.series", dev_restore_series)
+    self.git("add", "narupilot/patches/dev.series")
+    self.git("commit", "-qm", "fixture selects prior lane-monitoring version for dev")
+    dev_restore_candidate = self.make_series_candidate("lane-dev-restore", upstream_v3, [core_ref, lane_v1_ref])
+    dev_restore_check = self.cli("verify", "--channel", "dev", "--base", upstream_v3,
+                                 "--expected", dev_restore_candidate, check=False)
+    self.assertEqual(dev_restore_check.returncode, 0, dev_restore_check.stderr.decode())
+    dev_sha_restore = self.rev("fixture-catalog")
+    restore_series = f"{core_ref}\n{lane_v1_ref}\n".encode()
+    restore_refs = self.validate_fixture_stable_transition(
+      stable_after_v11_bytes, stable_after_v11_bytes, stable_series_v11, restore_series,
+      json.dumps(current_dev_catalog, sort_keys=True).encode(), dev_restore_series.encode(), patch_bytes,
+      {"narupilot/patches/stable.series"}, dev_sha_restore,
+    )
+    self.assertEqual(restore_refs, [core_ref, lane_v1_ref])
+    self.write("narupilot/patches/stable.series", restore_series.decode())
+    self.git("add", "narupilot/patches/stable.series")
+    self.git("commit", "-qm", "fixture restores approved lane-monitoring@1.0.0")
+    stable_restore = self.make_series_candidate("lane-stable-restore", upstream_v3, [core_ref, lane_v1_ref])
+    stable_restore_check = self.cli("verify", "--channel", "stable", "--base", upstream_v3,
+                                    "--expected", stable_restore, check=False)
+    self.assertEqual(stable_restore_check.returncode, 0, stable_restore_check.stderr.decode())
+
+    # Removal changes channel membership only; approved catalog and artifact bytes remain.
+    remove_refs = self.validate_fixture_stable_transition(
+      stable_after_v11_bytes, stable_after_v11_bytes, restore_series, stable_series_core.encode(),
+      json.dumps(current_dev_catalog, sort_keys=True).encode(), dev_restore_series.encode(), patch_bytes,
+      {"narupilot/patches/stable.series"}, dev_sha_restore,
+    )
+    self.assertEqual(remove_refs, [core_ref])
+    self.write("narupilot/patches/stable.series", stable_series_core)
+    self.git("add", "narupilot/patches/stable.series")
+    self.git("commit", "-qm", "fixture removes lane-monitoring from stable")
+    stable_removed = self.make_series_candidate("lane-stable-removed", upstream_v3, [core_ref])
+    stable_remove_check = self.cli("verify", "--channel", "stable", "--base", upstream_v3,
+                                   "--expected", stable_removed, check=False)
+    self.assertEqual(stable_remove_check.returncode, 0, stable_remove_check.stderr.decode())
+    self.assertTrue((self.patches / lane_v1_rel).is_file())
+    self.assertTrue((self.patches / lane_v11_rel).is_file())
 
 
 if __name__ == "__main__":

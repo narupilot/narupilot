@@ -69,7 +69,7 @@ for line in (root / "dev.series").read_text(encoding="utf-8").splitlines():
     if ref.split("@", 1)[0] == target_id:
         break
     patch = root / versions[tuple(ref.split("@", 1))]
-    subprocess.run(["git", "-C", str(tree), "am", "--3way", str(patch)], check=True)
+    subprocess.run(["git", "-C", str(tree), "am", "--no-gpg-sign", str(patch)], check=True)
 PY
 
 .venv/bin/python scripts/narupilot/patch_stack.py sanitize --root "$PRODUCT_TREE"
@@ -90,6 +90,7 @@ PR 작업 디렉터리에서 새 패치 파일을 만든 뒤 해시를 계산합
 ```sh
 PATCH_ID=example-feature
 VERSION=1.0.0
+[[ "$PATCH_ID" =~ ^[a-z0-9][a-z0-9._-]*$ && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 PATCH_FILE="narupilot/patches/versions/$PATCH_ID/$VERSION.patch"
 mkdir -p "$(dirname "$PATCH_FILE")"
 git -C "$PRODUCT_TREE" format-patch -1 --binary --full-index --no-signature --stdout HEAD > "$PATCH_FILE"
@@ -122,7 +123,7 @@ for line in (root / "dev.series").read_text(encoding="utf-8").splitlines():
     if not ref or ref.startswith("#"):
         continue
     patch = root / versions[tuple(ref.split("@", 1))]
-    subprocess.run(["git", "-C", str(candidate), "am", "--3way", str(patch)], check=True)
+    subprocess.run(["git", "-C", str(candidate), "am", "--no-gpg-sign", str(patch)], check=True)
 PY
 .venv/bin/python scripts/narupilot/patch_stack.py sanitize --root "$PRODUCT_CANDIDATE"
 CANDIDATE_SHA=$(git -C "$PRODUCT_CANDIDATE" rev-parse HEAD)
@@ -143,7 +144,7 @@ git diff --binary origin/dev "$CANDIDATE_SHA" -- . \
 git worktree remove "$PRODUCT_CANDIDATE"
 ```
 
-`git apply` 충돌은 강제로 해결하지 말고 패치 순서/의존성을 검토합니다. `operational-files.txt`에 나열된 자체 운영 문서는 upstream 제품 트리 비교 대상이 아닙니다. 이 synchronization 단계가 끝난 뒤 패치 파일, catalog/series, 운영 문서와 테스트를 PR branch에 커밋합니다.
+재생은 자동화와 동일하게 `git am --no-gpg-sign`을 사용합니다. `git am --3way`는 기준 트리에서 문맥 적용이 실패해도 로컬 blob을 이용해 병합할 수 있어 plain `git am`과 성공 조건이 다릅니다. 운영 검증은 plain `git am`의 결과를 비교하므로 `--3way`만 성공한 로컬 패치를 성공으로 간주하지 않습니다. 충돌하면 자동화와 동일한 방식으로 실패를 보존하고, upstream 기준선·패치 순서·의존성을 검토해 새 패치 버전을 만듭니다. `git apply` 충돌을 강제로 덮어쓰지 않습니다. `operational-files.txt`에 나열된 자체 운영 문서는 upstream 제품 트리 비교 대상이 아닙니다. 이 synchronization 단계가 끝난 뒤 패치 파일, catalog/series, 운영 문서와 테스트를 PR branch에 커밋합니다.
 
 기존 패치를 갱신할 때는 해당 ID에 아직 없는 버전을 사용하고 새 파일을 추가합니다. 기존 `.patch` 파일의 바이트, 해시, 버전 기록은 바꾸지 않습니다. 새 버전은 시리즈에서 이전 버전을 대체하며 그 자리에서 적용 가능한 전체 결과여야 합니다. 그 뒤 series 순서의 모든 후속 패치를 재생하고, 충돌 시 해당 패치도 별도 새 버전으로 조정합니다. `depends_on`은 다른 패치 ID의 선행 버전만 가리킵니다. 같은 ID의 이전 버전을 의존성으로 등록하거나 한 series에 두 버전을 넣지 않습니다.
 
@@ -210,16 +211,63 @@ git push --set-upstream origin "$BRANCH"
 
 GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패치 ID·버전·SHA-256, 변경 요약, 의존성, 제품 기준선 SHA, 실제 로컬 테스트 결과, 안전 영향과 추가 검증 계획을 적습니다. PR의 정확한 head SHA에서 필수 Linux CI가 성공했는지 확인합니다. 채널 빌드는 staging intake 또는 승인된 baseline rebuild 이후 수행되므로 PR CI만으로 ARM64/AGNOS 채널 산출물 검증을 완료했다고 보지 않습니다. 실행이 없거나 실패·취소된 검증은 통과로 간주하지 않습니다. 실패 상세와 충돌한 upstream 경로를 기록하고 수정 버전을 새 버전으로 제출합니다.
 
-## Stable 편입 요청
+## Stable 승인 PR
 
-개발 PR 병합은 stable 승인이 아닙니다. 개발자는 stable 목록이나 승인 필드를 직접 바꾸지 않습니다. dev 검증이 완료된 뒤 관리자에게 다음 내용을 전달해 정확한 버전의 stable 편입을 요청합니다.
+개발 PR 병합과 dev 채널 검증은 stable 승인이 아닙니다. 패치 개발자는 stable 승인 메타데이터나 `stable.series`를 dev PR에서 직접 변경하지 않습니다. 관리자는 main 대상 PR로 정확히 검증된 버전을 선택하며, 읽기 전용 승인 검증이 현재 dev에서 확인한 패치 바이트·SHA-256·의존성과 일치하는지 확인합니다. 일반적인 편입 절차는 다음과 같습니다.
 
-- 패치 ID, 버전, 불변 `.patch` 파일의 SHA-256
-- 성공한 PR 및 CI/채널 검증 링크와 정확한 커밋 SHA
-- 해당 버전의 의존성 목록과 stable에 이미 승인된 의존성 버전
-- 안전·차량 영향, 미수행된 실기기/벤치 검증
+1. `dev`에서 패치 ID·버전의 불변 artifact, catalog 항목, `dev.series` 선택, 의존성 및 해당 검증의 정확한 PR/CI URL과 head SHA를 확인합니다. dev 선택이 바뀌면 해당 변경이 `dev`에 반영된 뒤 현재 dev SHA의 push 검증을 성공시킵니다. Stable approval은 GitHub Actions workflow ID `445609327`의 `event=push`, `head_branch=dev` 성공 run과 그 run SHA가 현재 `origin/dev`와 정확히 일치하는지 확인합니다. PR CI나 과거의 다른 dev SHA만으로는 대체하지 않습니다.
+2. `main`에서 stable 승인용 작업 브랜치를 만들고, 새 버전이면 dev의 해당 `.patch`와 catalog 버전 항목을 복사합니다. 기존 버전 artifact나 metadata를 고쳐 쓰지 않습니다.
+3. catalog의 해당 버전에 관리자의 `approval` metadata를 기록하고 `stable.series`에서 의도한 정확한 버전만 선택합니다. PR에는 검토자, 근거, dev CI 출처, patch SHA-256, 의존성 및 안전/차량 영향 자료를 설명합니다.
+4. `main` 대상 PR의 stable approval 검증이 위 dev CI 출처와 정확한 series/catalog/artifact 바이트를 확인하고, 모든 dependency가 dev에서 검증되었으며 stable에서 승인·선택 가능한지, 해시·불변성·선택 순서·전체 stable replay가 맞는지 확인하는 것을 기다립니다. 실패 시 승인 우회나 검증 생략 없이 오류를 해결합니다.
+5. PR 병합 후에도 승인은 승인 카탈로그 상태일 뿐입니다. stable 후보의 별도 Linux·안전 회귀·ARM64/AGNOS 검증 및 게시가 성공하기 전까지 stable source ref나 배포 artifact가 갱신됐다고 보고하지 않습니다. comma four 실기기 배포 게이트는 별도 적격성 승인 전까지 차단됩니다.
 
-관리자는 검토 후 별도 승인 경로에서 카탈로그의 해당 버전을 승인하고 `stable.series`에 정확히 그 버전을 추가합니다. 승인된 패치 바이트는 이후에도 변경하지 않습니다. 변경이 필요해지면 새 버전을 개발하고 새 승인을 요청합니다.
+새 버전 artifact와 catalog metadata를 dev에서 가져오는 기본 명령은 다음과 같습니다. `PATCH_ID`, `VERSION`을 검증 완료된 값으로 지정하고, 의존 패치가 있으면 선행 승인 PR을 먼저 완료합니다. 아래 복사 명령은 patch 파일을 dev ref에서 그대로 가져와 해시를 대조하며, 기존 경로가 있으면 덮어쓰지 않고 실패합니다.
+
+```sh
+set -euo pipefail
+git fetch origin --prune
+PATCH_ID=example-feature
+VERSION=1.0.0
+PATCH_FILE="narupilot/patches/versions/$PATCH_ID/$VERSION.patch"
+git switch -c "codex/stable-$PATCH_ID-$VERSION" origin/main
+mkdir -p "$(dirname "$PATCH_FILE")"
+test ! -e "$PATCH_FILE"
+git show "origin/dev:$PATCH_FILE" > "$PATCH_FILE"
+.venv/bin/python - "$PATCH_FILE" <<'PY'
+import hashlib
+import json
+import subprocess
+import sys
+
+patch_file = sys.argv[1]
+patch_id, version = patch_file.split("/")[-2:]
+version = version.removesuffix(".patch")
+catalog = json.loads(subprocess.check_output(
+    ["git", "show", "origin/dev:narupilot/patches/catalog.json"], text=True))
+series = subprocess.check_output(
+    ["git", "show", "origin/dev:narupilot/patches/dev.series"], text=True).splitlines()
+if series.count(f"{patch_id}@{version}") != 1:
+    raise SystemExit("the requested version is not selected exactly once in current dev.series")
+entry = next(p for p in catalog["patches"] if p["id"] == patch_id)
+record = next(v for v in entry["versions"] if v["version"] == version)
+with open(patch_file, "rb") as patch:
+    digest = hashlib.sha256(patch.read()).hexdigest()
+if digest != record["sha256"]:
+    raise SystemExit("copied patch bytes differ from the dev catalog SHA-256")
+print(f"{patch_id}@{version} sha256={digest}")
+PY
+```
+
+그다음 catalog에서 dev가 선택한 동일 patch version 객체를 복사하되 `approval.status`는 승인 검증이 요구하는 승인 metadata로 기록합니다. 기존 catalog item/version을 수정하지 않습니다. 해당 ID가 main catalog에 없을 때에만 ID entry를 추가하고, 의존성 ID/version이 이미 stable 승인 상태인지 먼저 확인합니다. 의존 패치가 안정 편입되지 않았다면 그 dependency를 먼저 별도 승인합니다. `stable.series`에는 필요한 정확한 참조를 의존성 순서로 추가합니다. stable 검증이 해당 버전의 exact source commit와 current dev CI 출처를 찾지 못하면 PR을 진행하지 않습니다. PR 파일에는 catalog, stable.series, 새 immutable version artifact만 포함해야 하며 제품 파일, dev.series, 도구, 원장, 운영 state는 포함하지 않습니다.
+
+이전 승인 버전으로 복원할 때에는 먼저 dev PR에서 그 정확한 버전을 다시 `dev.series`에 선택합니다. 기존 catalog record·patch artifact·hash는 복원하거나 다시 기록하지 않고 바이트를 그대로 둡니다. 변경이 `dev`에 반영된 후 현재 dev SHA의 workflow ID `445609327` push 검증을 성공시켜야 합니다. 그 뒤 main PR에서 `stable.series`의 정확한 이전 승인 참조를 선택합니다. Stable validator는 과거 기록만으로 복원을 승인하지 않고, 현재 dev에서 검증된 정확한 참조와 의존성을 확인합니다. Stable에서 패치를 제거할 때는 main PR에서 `stable.series` 선택만 제거하고 승인 이력·artifact를 삭제하지 않습니다. dev에서도 제거하려면 별도 dev PR로 `dev.series` 참조를 빼고 catalog와 artifact를 보존합니다. 다른 stable 패치가 해당 버전을 의존한다면 제거를 거부하고, 의존성도 안전하게 새 버전으로 조정해 별도로 검증·승인합니다. 승인 PR의 병합, stable source 후보 게시, 배포 artifact 게시, 실기기 배포 자격은 서로 다른 상태입니다.
+
+격리된 두 번째 가상 패치로 신규 등록부터 stable 편입, 새 immutable 버전 선택, upstream 기준선 전진 후 재검증, 이전 버전 복원, dev/stable 제거를 모두 연습하는 회귀 fixture는 아래 명령으로 실행합니다. 이 검사는 temporary Git 저장소만 사용하며 운영 catalog·series·영구 ref·원장·게시 경로를 수정하지 않습니다.
+
+```sh
+.venv/bin/python -m unittest discover -s tests/narupilot -p 'test_patch_lifecycle.py' -v
+.venv/bin/python -m unittest discover -s tests/narupilot -p 'test_stable_approval.py' -v
+```
 
 ## 충돌, 실패, 제거 및 복구
 
@@ -228,7 +276,7 @@ GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패�
 - 의존성 오류는 참조가 누락되었거나 적용 순서가 잘못된 경우입니다. `dev.series` 순서를 고치고, 의존 버전이 stable에 승인되지 않았다면 stable로 요청하지 않습니다.
 - 실패한 테스트는 원인을 해결한 뒤 전체 관련 검사를 다시 실행합니다. 수용된 upstream 충돌을 조용히 건너뛰거나 검증을 생략하지 않습니다.
 - dev에서 패치를 잠시 빼려면 `dev.series`에서 해당 버전 참조를 제거하거나 이전 버전 참조로 되돌립니다. 카탈로그의 이전 버전과 패치 파일은 보존합니다. 다른 패치가 이를 의존한다면 의존성을 먼저 해결합니다.
-- stable에서 승인본을 되돌릴지는 관리자 판단입니다. 관리자는 `stable.series`를 이전의 승인된 정확한 버전으로 변경하는 별도 승인 변경을 검토합니다. 운영 ref나 마지막 정상 산출물을 수동으로 강제 갱신하지 않습니다.
+- Stable 버전 복원 및 제거는 위의 Stable 승인 PR 절차를 따릅니다. 운영 ref나 마지막 정상 산출물을 수동으로 강제 갱신하지 않습니다.
 
 작업 종료 뒤 임시 worktree를 제거합니다.
 
