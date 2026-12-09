@@ -88,9 +88,7 @@ jobs:
           tag_refs=$(git ls-remote --tags origin 'refs/tags/narupilot/staging-ledger/*' | awk 'index($2, "^{}") == 0 {print $2}')
           if [[ -n "$tag_refs" ]]; then
             git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*' || fail "Could not read persistent staging ledger snapshots."
-            ledger_tag=$(git for-each-ref --sort=-refname --format='%(refname)' refs/tags/narupilot/staging-ledger | head -1)
-            [[ -n "$ledger_tag" ]] || fail "No valid staging ledger snapshot tag was fetched."
-            git show "$ledger_tag:narupilot/deployment/staging-baseline.json" > "$ledger_path" || fail "Latest staging ledger snapshot is missing its state file."
+            python3 scripts/narupilot/staging_ledger.py load-latest-snapshot --path "$ledger_path" --repo "$GITHUB_WORKSPACE" || fail "Persistent ledger tag, append-only chain, or SHA-256 validation failed."
           fi
           python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger_path" --review-file "$review_file" || fail "Reviewed staging rollback resolutions are invalid."
           accepted=$(python3 scripts/narupilot/staging_ledger.py latest-rebuild-baseline \
