@@ -49,7 +49,7 @@ jobs:
           [[ "$GITHUB_BASE_REF" == main ]] || { echo "::error::Stable approval PRs must target main."; exit 1; }
           [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]]
           mapfile -t changed < <(git diff --name-only "$BASE_SHA...$HEAD_SHA")
-          if ! printf '%s\n' "${changed[@]}" | grep -q '^narupilot/patches/'; then
+          if ! printf '%s\n' "${changed[@]}" | grep -Eq '^narupilot/patches/(catalog\.json|stable\.series|versions/)'; then
             echo "No stable catalog transition in this PR; control-plane changes are covered by main operations PR validation."
             exit 0
           fi

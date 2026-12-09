@@ -21,6 +21,11 @@ def job_block(workflow: str, job: str, next_job: str) -> str:
 class DevPatchPersistenceTests(unittest.TestCase):
   """Keep every automation trigger bound to the exact current dev patch set."""
 
+  def test_operational_patch_manifest_changes_do_not_enter_stable_approval(self) -> None:
+    workflow = (ROOT / ".github" / "workflows" / "narupilot-stable-approval.yml").read_text(encoding="utf-8")
+    self.assertIn(r"grep -Eq '^narupilot/patches/(catalog\.json|stable\.series|versions/)'", workflow)
+    self.assertNotIn("grep -q '^narupilot/patches/'", workflow)
+
   def test_staging_intake_captures_and_passes_exact_dev_commit(self) -> None:
     workflow = (ROOT / ".github/workflows/narupilot-staging.yml").read_text(encoding="utf-8")
     intake = job_block("narupilot-staging.yml", "accept-staging-source", "update-upstream-source")
