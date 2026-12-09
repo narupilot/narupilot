@@ -16,7 +16,11 @@ SCHEMA_VERSION = 1
 STAGING_REF = "refs/remotes/sunnypilot/staging"
 MASTER_REF = "refs/remotes/sunnypilot/master"
 UPSTREAM_REF = "refs/remotes/origin/upstream"
-TRUSTED_WORKFLOW_REF = "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main"
+STAGING_WORKFLOW_REF = "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main"
+REBUILD_WORKFLOW_REF = "narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main"
+TRUSTED_WORKFLOW_REF = STAGING_WORKFLOW_REF
+TRUSTED_WORKFLOW_REFS = {STAGING_WORKFLOW_REF, REBUILD_WORKFLOW_REF}
+SAFE_REVIEW = "reviewed_not_safety_rollback"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SOURCE_RE = re.compile(r"^master commit: ([0-9a-f]{40})$", re.MULTILINE)
 VERSION_RE = re.compile(r"^version: (sunnypilot v[0-9]+\.[0-9]+\.[0-9]+ \(staging\))$", re.MULTILINE)
@@ -60,11 +64,47 @@ def _empty() -> dict[str, Any]:
 
 
 def _validate(ledger: Any) -> dict[str, Any]:
-  if not isinstance(ledger, dict) or ledger.get("schema_version") != SCHEMA_VERSION:
+  keys = {"schema_version", "accepted_baselines", "regression_observations", "regression_resolutions"}
+  if not isinstance(ledger, dict) or set(ledger) != keys or ledger.get("schema_version") != SCHEMA_VERSION:
     raise LedgerError("unsupported or malformed ledger schema")
-  for key in ("accepted_baselines", "regression_observations", "regression_resolutions"):
-    if not isinstance(ledger.get(key), list):
-      raise LedgerError(f"{key} must be an append-only list")
+  if any(not isinstance(ledger.get(key), list) for key in keys - {"schema_version"}):
+    raise LedgerError("ledger records must be append-only lists")
+  for item in ledger["accepted_baselines"]:
+    fields = {"staging_sha", "source_sha", "staging_version", "official_master_sha", "accepted_at", "provenance"}
+    if not isinstance(item, dict) or set(item) != fields:
+      raise LedgerError("accepted baseline record has an invalid shape")
+    if any(not isinstance(item[k], str) or not SHA_RE.fullmatch(item[k]) for k in ("staging_sha", "source_sha", "official_master_sha")):
+      raise LedgerError("accepted baseline SHA is malformed")
+    if not isinstance(item["staging_version"], str) or not VERSION_RE.fullmatch("version: " + item["staging_version"]) or not _timestamp(item["accepted_at"]):
+      raise LedgerError("accepted baseline version or timestamp is malformed")
+    _provenance(item["provenance"])
+  observations = set()
+  for item in ledger["regression_observations"]:
+    fields = {"observation_id", "staging_sha", "source_sha", "accepted_source_sha", "reason", "staging_version", "official_master_sha", "observed_at", "provenance"}
+    if not isinstance(item, dict) or set(item) != fields:
+      raise LedgerError("regression observation has an invalid shape")
+    identity = {k: item[k] for k in ("staging_sha", "source_sha", "accepted_source_sha", "reason")}
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != item["observation_id"] or digest in observations:
+      raise LedgerError("regression observation identity/hash is invalid or duplicated")
+    observations.add(digest)
+    if any(not isinstance(item[k], str) or not SHA_RE.fullmatch(item[k]) for k in ("staging_sha", "source_sha", "accepted_source_sha", "official_master_sha")):
+      raise LedgerError("regression observation SHA is malformed")
+    if not isinstance(item["reason"], str) or not item["reason"] or not _timestamp(item["observed_at"]):
+      raise LedgerError("regression observation reason or timestamp is malformed")
+    _provenance(item["provenance"])
+  for item in ledger["regression_resolutions"]:
+    fields = {"observation_id", "reviewed_by", "evidence_url", "evidence_sha256", "disposition", "reviewed_at"}
+    if not isinstance(item, dict) or set(item) != fields or item["observation_id"] not in observations:
+      raise LedgerError("regression resolution has an invalid shape or unknown observation")
+    if not isinstance(item["reviewed_by"], str) or not item["reviewed_by"].strip():
+      raise LedgerError("resolution reviewer is required")
+    if not isinstance(item["evidence_url"], str) or not re.fullmatch(r"https://\\S+", item["evidence_url"]):
+      raise LedgerError("resolution evidence URL is malformed")
+    if not isinstance(item["evidence_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["evidence_sha256"]):
+      raise LedgerError("resolution evidence SHA-256 is malformed")
+    if item["disposition"] not in {SAFE_REVIEW, "keep_hold"} or not _timestamp(item["reviewed_at"]):
+      raise LedgerError("resolution disposition must explicitly review safety risk or keep the hold")
   return ledger
 
 
@@ -99,13 +139,14 @@ def _provenance(value: dict[str, Any]) -> dict[str, str]:
   keys = ("workflow_ref", "workflow_sha", "run_id", "run_url", "event")
   if not isinstance(value, dict) or any(not isinstance(value.get(k), str) or not value[k].strip() for k in keys):
     raise LedgerError("complete trusted workflow provenance is required")
-  if value["workflow_ref"] != TRUSTED_WORKFLOW_REF:
-    raise LedgerError("only the trusted main staging workflow may update accepted state")
+  if value["workflow_ref"] not in TRUSTED_WORKFLOW_REFS:
+    raise LedgerError("only trusted main staging/rebuild workflows may update accepted state")
   if not SHA_RE.fullmatch(value["workflow_sha"]):
     raise LedgerError("workflow_sha must be a full lowercase commit SHA")
   if not value["run_id"].isdigit() or not RUN_URL_RE.fullmatch(value["run_url"]):
     raise LedgerError("workflow run ID/URL is malformed")
-  if value["event"] not in {"schedule", "workflow_dispatch"}:
+  allowed = {"schedule", "workflow_dispatch"} if value["workflow_ref"] == STAGING_WORKFLOW_REF else {"push", "workflow_dispatch", "workflow_run"}
+  if value["event"] not in allowed:
     raise LedgerError("unsupported accepted-staging provenance event")
   return {k: value[k] for k in keys}
 
@@ -132,7 +173,7 @@ def _holds_for(ledger: dict[str, Any], source_sha: str) -> list[dict[str, Any]]:
   return [o for o in ledger["regression_observations"]
           if o["accepted_source_sha"] == source_sha
           and (o["observation_id"] not in resolutions
-               or resolutions[o["observation_id"]]["disposition"] != "clear")]
+               or resolutions[o["observation_id"]]["disposition"] != SAFE_REVIEW)]
 
 
 def _append_observation(path: Path, ledger: dict[str, Any], current: dict[str, str],
@@ -204,12 +245,32 @@ def accept_current_staging(path: Path, repo: Path, provenance: dict[str, Any],
   return record
 
 
-def latest_rebuild_baseline(path: Path) -> dict[str, Any]:
-  """Return the last accepted baseline, unless that exact source has an unresolved hold."""
+def latest_rebuild_baseline(path: Path, repo: Path | None = None,
+                            provenance: dict[str, Any] | None = None,
+                            observed_at: str | None = None) -> dict[str, Any]:
+  """Use the intake classifier and require explicit non-safety review for a rollback."""
   ledger = load_ledger(path)
   latest = _latest(ledger)
   if latest is None:
     raise LedgerError("no accepted staging baseline is recorded")
+  if repo is not None:
+    if provenance is None:
+      raise LedgerError("trusted rebuild provenance is required to classify current staging")
+    prov, current = _provenance(provenance), _current(repo)
+    reason = _regression_reason(repo, current, latest["source_sha"])
+    if reason is None and current["source_sha"] != latest["source_sha"]:
+      raise LedgerError("official staging advanced beyond the accepted baseline; verified intake must run first")
+    if reason:
+      identity = {"staging_sha": current["staging_sha"], "source_sha": current["source_sha"],
+                  "accepted_source_sha": latest["source_sha"], "reason": reason}
+      oid = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+      observation = next((x for x in ledger["regression_observations"] if x["observation_id"] == oid), None)
+      if observation is None:
+        observation = _append_observation(path, ledger, current, latest["source_sha"], reason, prov, observed_at or _now())
+        ledger = load_ledger(path)
+      resolution = next((r for r in reversed(ledger["regression_resolutions"]) if r["observation_id"] == oid), None)
+      if resolution is None or resolution["disposition"] != SAFE_REVIEW:
+        raise LedgerError("rebuild blocked by unresolved possible staging safety rollback: " + oid)
   holds = _holds_for(ledger, latest["source_sha"])
   if holds:
     raise LedgerError("rebuild blocked by unresolved possible staging safety rollback: "
@@ -313,10 +374,18 @@ def create_ledger_snapshot(path: Path, repo: Path, tag_name: str) -> str:
 def main(argv: list[str] | None = None) -> int:
   parser = argparse.ArgumentParser(description=__doc__)
   sub = parser.add_subparsers(dest="command", required=True)
-  for name in ("accept-current", "observe-current", "latest-rebuild-baseline"):
+  for name in ("accept-current", "observe-current"):
     command = sub.add_parser(name)
     command.add_argument("--path", type=Path, required=True)
     command.add_argument("--repo", type=Path, required=True)
+  rebuild = sub.add_parser("latest-rebuild-baseline")
+  rebuild.add_argument("--path", type=Path, required=True)
+  rebuild.add_argument("--repo", type=Path)
+  rebuild.add_argument("--workflow-ref")
+  rebuild.add_argument("--workflow-sha")
+  rebuild.add_argument("--run-id")
+  rebuild.add_argument("--run-url")
+  rebuild.add_argument("--event")
   import_review = sub.add_parser("import-reviewed-resolutions")
   import_review.add_argument("--path", type=Path, required=True)
   import_review.add_argument("--review-file", type=Path, required=True)
@@ -339,6 +408,8 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--run-id", required=True)
     command.add_argument("--run-url", required=True)
     command.add_argument("--event", required=True)
+  for option in ("workflow-ref", "workflow-sha", "run-id", "run-url", "event"):
+    sub.choices["latest-rebuild-baseline"].add_argument(f"--{option}")
   args = parser.parse_args(argv)
   try:
     if args.command == "import-reviewed-resolutions":
@@ -350,7 +421,11 @@ def main(argv: list[str] | None = None) -> int:
                                   args.evidence_url, args.evidence_sha256,
                                   args.disposition, args.reviewed_at)
     elif args.command == "latest-rebuild-baseline":
-      result = latest_rebuild_baseline(args.path)
+      prov = None
+      if args.workflow_ref:
+        prov = {"workflow_ref": args.workflow_ref, "workflow_sha": args.workflow_sha,
+                "run_id": args.run_id, "run_url": args.run_url, "event": args.event}
+      result = latest_rebuild_baseline(args.path, args.repo, prov)
     else:
       provenance = {"workflow_ref": args.workflow_ref, "workflow_sha": args.workflow_sha,
                     "run_id": args.run_id, "run_url": args.run_url, "event": args.event}
