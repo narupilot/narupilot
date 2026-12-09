@@ -260,6 +260,9 @@ def _create_pr(repo: str, target: str, branch: str, args: argparse.Namespace) ->
     pr = existing[0]
     if pr.get("state") != "open" and pr.get("merged") is not True:
       raise PublishError(f"candidate PR #{pr.get('number')} is closed; refusing to reopen it automatically")
+    if pr.get("state") == "open":
+      _ensure_candidate_branch(Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(),
+                               repo, branch, args.candidate_sha)
     number = int(pr["number"])
   else:
     _ensure_candidate_branch(Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(),
@@ -363,8 +366,10 @@ def _verify_merged_pr(workspace: Path, repo: str, number: int, args: argparse.Na
   _run(["git", "fetch", "--no-tags", "origin", f"+refs/heads/{args.target}:refs/remotes/origin/{args.target}"],
        cwd=workspace)
   target_sha = _git("rev-parse", f"refs/remotes/origin/{args.target}", cwd=workspace)
-  if target_sha != merge_sha:
-    raise PublishError(f"origin/{args.target} moved after candidate merge; inspect the merge commit before retrying")
+  is_reachable = _run(["git", "merge-base", "--is-ancestor", merge_sha, target_sha],
+                      cwd=workspace, check=False)
+  if is_reachable.returncode:
+    raise PublishError(f"origin/{args.target} no longer contains the recorded publication merge commit")
   parents = _git("show", "-s", "--format=%P", merge_sha, cwd=workspace).split()
   candidate_tree = _git("rev-parse", f"{args.candidate_sha}^{{tree}}", cwd=workspace)
   merge_tree = _git("rev-parse", f"{merge_sha}^{{tree}}", cwd=workspace)
@@ -409,13 +414,23 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
   if os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)[-1] != "refs/heads/main":
     raise PublishError("source PR creation and merge are restricted to the trusted main workflow")
   _verified_candidate(workspace, args)
-  _verify_official_state(workspace, repo, args)
-
   artifact_dir = Path(args.artifact_dir)
   provenance = json.loads((artifact_dir / "provenance.json").read_text(encoding="utf-8"))
   artifact_sha = str(provenance["artifact_sha256"])
   branch = f"narupilot-publish-{args.channel}-{args.candidate_sha}"
   owner = repo.split("/", 1)[0]
+  existing = _pull_requests(repo, args.target, owner, branch)
+  if len(existing) > 1:
+    raise PublishError("multiple PRs exist for the same immutable candidate branch")
+  if existing and existing[0].get("merged") is True:
+    number = int(existing[0]["number"])
+    merged_sha = _verify_merged_pr(workspace, repo, number, args)
+    if not merged_sha:
+      raise PublishError("GitHub reports a merged candidate PR without a valid merge commit")
+    _write_outputs(args, number, merged_sha, artifact_sha)
+    return number, merged_sha, artifact_sha
+
+  _verify_official_state(workspace, repo, args)
   number = _create_pr(repo, args.target, branch, args)
 
   deadline = time.monotonic() + args.timeout_seconds
