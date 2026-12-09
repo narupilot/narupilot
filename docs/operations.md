@@ -22,6 +22,10 @@
 | [narupilot channel candidate (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-channel.yml) | trusted caller가 dev·stable을 각각 호출 | 패치 재생, Linux/ARM64·AGNOS 검증, provenance 생성 및 채널별 artifact 업로드를 권한 없는 job에서 수행합니다. publisher가 게시 전 SHA/ref를 다시 확인합니다. |
 | [narupilot dev Linux CI (`dev`)](https://github.com/narupilot/narupilot/blob/dev/.github/workflows/narupilot-dev-ci.yml) | dev push 및 PR | `contents: read` 권한만 사용하고 PR base가 `dev`인지 확인합니다. 제품 코드와 패치 결과를 검사하며 배포 권한이 없습니다. |
 
+## PR 자동 병합
+
+`narupilot trusted PR auto-merge`는 `main`에 존재하는 `workflow_run` 컨트롤러입니다. 성공한 `narupilot dev Linux CI`, `narupilot main operations PR validation`, `narupilot stable patch approval CI`만 받으며, 고정 workflow ID와 완료 결과를 확인하고 검증 실행의 head SHA와 현재 열린 동일 저장소 PR의 head가 정확히 일치하는지 다시 조회합니다. dev CI는 dev 대상만, main 검증은 허용된 maintainer의 main 대상 PR만 native merge-commit auto-merge에 등록합니다. 컨트롤러는 PR 코드를 실행하거나 checkout하지 않으며 ref를 직접 갱신하지 않습니다. GitHub ruleset이 필수 체크와 브랜치 최신성을 확인하고 일반 merge를 수행합니다. workflow_run 실패, 검증 실패, 오래된 head, fork, draft, 대상 브랜치 불일치이면 자동 등록하지 않습니다. main 대상 stable 편입은 명시적 지시가 PR에 반영된 뒤 필수 검증과 동일 자동 병합 흐름을 따릅니다.
+
 패치 편입·버전 갱신·복원·제거 절차와 승인 PR 자료는 [패치 개발 안내](patch-development.md)를 따릅니다. 승인 PR 병합 후에는 stable 승인 카탈로그와 마지막 게시 제품 트리가 다를 수 있으며, 이 구간은 **게시 대기**입니다. accepted-baseline rebuild에서 stable 후보의 전체 검증과 trusted `main` fast-forward 게시가 성공하기 전까지 이전 정상 제품 소스와 산출물을 유지하고, 승인 버전을 게시 완료로 표시하지 않습니다.
 
 staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecycle 잠금을 공유합니다. `workflow_run` 경로는 고정된 workflow ID/event/branch/repository를 확인하고 정확히 현재 `origin/dev`인 성공 push만 처리합니다.
