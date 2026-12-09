@@ -94,15 +94,17 @@ def _validate(ledger: Any) -> dict[str, Any]:
       raise LedgerError("regression observation reason or timestamp is malformed")
     _provenance(item["provenance"])
   for item in ledger["regression_resolutions"]:
-    fields = {"observation_id", "reviewed_by", "evidence_url", "evidence_sha256", "disposition", "reviewed_at"}
+    fields = {"observation_id", "reviewed_by", "evidence_url", "evidence_text", "evidence_sha256", "disposition", "reviewed_at"}
     if not isinstance(item, dict) or set(item) != fields or item["observation_id"] not in observations:
       raise LedgerError("regression resolution has an invalid shape or unknown observation")
     if not isinstance(item["reviewed_by"], str) or not item["reviewed_by"].strip():
       raise LedgerError("resolution reviewer is required")
     if not isinstance(item["evidence_url"], str) or not re.fullmatch(r"https://\\S+", item["evidence_url"]):
       raise LedgerError("resolution evidence URL is malformed")
-    if not isinstance(item["evidence_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["evidence_sha256"]):
-      raise LedgerError("resolution evidence SHA-256 is malformed")
+    if not isinstance(item["evidence_text"], str) or not item["evidence_text"].strip():
+      raise LedgerError("resolution evidence snapshot is missing")
+    if not isinstance(item["evidence_sha256"], str) or hashlib.sha256(item["evidence_text"].encode("utf-8")).hexdigest() != item["evidence_sha256"]:
+      raise LedgerError("resolution evidence SHA-256 does not match its recorded content")
     if item["disposition"] not in {SAFE_REVIEW, "keep_hold"} or not _timestamp(item["reviewed_at"]):
       raise LedgerError("resolution disposition must explicitly review safety risk or keep the hold")
   return ledger
@@ -280,7 +282,7 @@ def latest_rebuild_baseline(path: Path, repo: Path | None = None,
 
 def resolve_regression(path: Path, observation_id: str, reviewed_by: str,
                        evidence_url: str, evidence_sha256: str, disposition: str,
-                       reviewed_at: str) -> dict[str, Any]:
+                       reviewed_at: str, evidence_text: str = "") -> dict[str, Any]:
   """Append a reviewed disposition; only explicit non-safety review lifts the rebuild hold."""
   ledger = load_ledger(path)
   if not any(o["observation_id"] == observation_id for o in ledger["regression_observations"]):
@@ -289,14 +291,17 @@ def resolve_regression(path: Path, observation_id: str, reviewed_by: str,
     raise LedgerError("reviewer identity is required")
   if not isinstance(evidence_url, str) or not re.fullmatch(r"https://\S+", evidence_url):
     raise LedgerError("review evidence must be an HTTPS URL")
-  if not isinstance(evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", evidence_sha256):
-    raise LedgerError("review evidence SHA-256 is malformed")
+  if not isinstance(evidence_text, str) or not evidence_text.strip():
+    raise LedgerError("review evidence snapshot is required")
+  if not isinstance(evidence_sha256, str) or hashlib.sha256(evidence_text.encode("utf-8")).hexdigest() != evidence_sha256:
+    raise LedgerError("review evidence SHA-256 does not match its content")
   if disposition not in {SAFE_REVIEW, "keep_hold"}:
     raise LedgerError(f"disposition must be {SAFE_REVIEW} or keep_hold")
   if not _timestamp(reviewed_at):
     raise LedgerError("reviewed_at must be ISO-8601 UTC")
   item = {"observation_id": observation_id, "reviewed_by": reviewed_by,
-          "evidence_url": evidence_url, "evidence_sha256": evidence_sha256,
+          "evidence_url": evidence_url, "evidence_text": evidence_text,
+          "evidence_sha256": evidence_sha256,
           "disposition": disposition, "reviewed_at": reviewed_at}
   if item not in ledger["regression_resolutions"]:
     ledger["regression_resolutions"].append(item)
@@ -317,7 +322,7 @@ def import_reviewed_resolutions(path: Path, review_path: Path) -> int:
     before = len(ledger["regression_resolutions"])
     resolve_regression(path, item["observation_id"], item["reviewed_by"],
                        item["evidence_url"], item["evidence_sha256"],
-                       item["disposition"], item["reviewed_at"])
+                       item["disposition"], item["reviewed_at"], item["evidence_text"])
     ledger = load_ledger(path)
     count += len(ledger["regression_resolutions"]) - before
   return count
