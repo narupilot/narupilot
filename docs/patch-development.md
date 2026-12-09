@@ -179,6 +179,16 @@ git worktree remove "$PRODUCT_CANDIDATE"
 
 `list`가 실패하면 오류가 가리키는 파일 또는 metadata를 고친 뒤 다시 실행합니다. `stable` 목록은 승인된 버전이 바뀌지 않았는지 확인하기 위해 실행합니다.
 
+앞 단계의 `git apply --3way`는 임시 재생 worktree의 생성된 제품 트리 차이를 현재 `dev` 작업 브랜치에 반영합니다. 생성 결과는 `HEAD` 비교 대상이므로, 먼저 `git status --short`로 의도하지 않은 변경을 확인하고 생성된 제품 트리 변경과 패치 artifact/catalog/series를 같은 PR 브랜치에 커밋합니다. 그 뒤에만 `--expected HEAD` 검증을 실행합니다.
+
+```sh
+git status --short
+# 출력된 의도된 제품 트리 경로와 패치 등록 파일만 선택해 stage합니다.
+git add <생성된-제품-경로> <패치-artifact와-catalog-series-경로>
+git diff --cached --check
+git commit -m "feat: integrate <PATCH_ID> patch tree"
+```
+
 완성한 개발 시리즈 전체를 `origin/upstream`에서 새 임시 worktree로 재생하고 예상 tree를 PR branch에 반영한 뒤, 정확한 PR HEAD를 자동 비교합니다. `BASE`는 `origin/upstream` SHA입니다. 버전 갱신이나 후속 패치가 있는 경우 전체 series 재생이 성공해야 하며, 기존 패치 트리와 다른 파일은 이 단계에서 모두 반영되어야 합니다.
 
 ```sh

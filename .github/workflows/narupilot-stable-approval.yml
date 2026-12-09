@@ -103,4 +103,5 @@ jobs:
             echo "- Trusted Linux CI workflow: 445609327, successful push run \`$dev_run_id\`"
             echo "- Accepted upstream replay base: \`$UPSTREAM_SHA\`"
             echo "- Stable series replay and patch tree verification: passed"
+            echo "- Post-merge state: **publication pending**; the previous validated main product tree remains active until the accepted-baseline rebuild passes every stable gate and publishes its exact candidate."
           } >> "$GITHUB_STEP_SUMMARY"

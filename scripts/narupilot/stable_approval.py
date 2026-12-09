@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -356,39 +357,62 @@ def replay_stable_series(source_sha: str, repo_root: Path | None = None) -> str:
     candidate = Path(tmp) / "candidate"
     hooks = Path(tmp) / "hooks"
     hooks.mkdir()
+    env = os.environ.copy()
+    # Product replay validates Git objects and patch bytes only. Avoid LFS
+    # smudging so an approval check never needs credentials or downloads from
+    # the upstream LFS store.
+    env["GIT_LFS_SKIP_SMUDGE"] = "1"
+    env["GIT_LFS_SKIP_PUSH"] = "1"
+    # `git am` preserves the patch author, but a clean Actions runner may have
+    # no committer identity configured. Keep this synthetic identity scoped to
+    # the temporary replay commit; it does not rewrite the patch author.
+    env["GIT_COMMITTER_NAME"] = "narupilot stable replay"
+    env["GIT_COMMITTER_EMAIL"] = "narupilot-stable-replay@users.noreply.github.com"
     result = subprocess.run(["git", "-C", str(repo_root), "-c", f"core.hooksPath={hooks}",
                              "worktree", "add", "--quiet", "--detach", str(candidate), source_sha],
-                           capture_output=True)
+                           capture_output=True, env=env)
     if result.returncode:
+      # `worktree add` can register metadata before a checkout failure. Prune
+      # any incomplete registration before the temporary directory disappears.
+      subprocess.run(["git", "-C", str(repo_root), "-c", f"core.hooksPath={hooks}",
+                      "worktree", "prune"], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, env=env)
       raise ApprovalError(f"could not create upstream replay worktree: {result.stderr.decode(errors='replace').strip()}")
     try:
       for patch_id, version, _, patch in selected:
         result = subprocess.run(["git", "-C", str(candidate), "-c", f"core.hooksPath={hooks}",
                                  "am", "--no-gpg-sign", str(patch)],
-                               capture_output=True)
+                               capture_output=True, env=env)
         if result.returncode:
           subprocess.run(["git", "-C", str(candidate), "am", "--abort"], stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+                         stderr=subprocess.DEVNULL, env=env)
           raise ApprovalError(
             f"stable patch replay failed at {patch_id}@{version}: {result.stderr.decode(errors='replace').strip()}"
           )
       sanitize = subprocess.run([sys.executable, str(repo_root / "scripts/narupilot/patch_stack.py"),
                                  "sanitize", "--root", str(candidate)], cwd=repo_root,
-                                capture_output=True)
+                                capture_output=True, env=env)
       if sanitize.returncode:
         raise ApprovalError(f"canonical workflow sanitization failed: {sanitize.stderr.decode(errors='replace').strip()}")
-      candidate_sha = subprocess.check_output(["git", "-C", str(candidate), "rev-parse", "HEAD"], text=True).strip()
+      candidate_sha = subprocess.check_output(["git", "-C", str(candidate), "rev-parse", "HEAD"],
+                                              text=True, env=env).strip()
       verify = subprocess.run([sys.executable, str(repo_root / "scripts/narupilot/patch_stack.py"),
                                "verify", "--channel", "stable", "--base", source_sha,
                                "--expected", candidate_sha], cwd=repo_root,
-                              capture_output=True)
+                              capture_output=True, env=env)
       if verify.returncode:
         raise ApprovalError(f"canonical stable replay verification failed: {verify.stderr.decode(errors='replace').strip()}")
       return candidate_sha
     finally:
-      subprocess.run(["git", "-C", str(repo_root), "-c", f"core.hooksPath={hooks}",
-                      "worktree", "remove", "--force", str(candidate)],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+      removal = subprocess.run(["git", "-C", str(repo_root), "-c", f"core.hooksPath={hooks}",
+                                "worktree", "remove", "--force", str(candidate)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
+      prune = subprocess.run(["git", "-C", str(repo_root), "-c", f"core.hooksPath={hooks}",
+                              "worktree", "prune"], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, env=env)
+      if removal.returncode or prune.returncode:
+        detail = (removal.stderr + prune.stderr).decode("utf-8", "replace").strip()
+        raise ApprovalError(f"temporary stable replay worktree cleanup failed: {detail}")
 
 
 def main(argv: list[str] | None = None) -> int:
