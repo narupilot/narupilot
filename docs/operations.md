@@ -105,3 +105,12 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 개발자가 안전한 temporary Git fixture 검증을 수행할 때는 [패치 개발 안내](patch-development.md)의 fixture 명령을 사용합니다. `tests/narupilot` 테스트는 격리 저장소와 임시 파일을 사용하며 원격 브랜치, 운영 ledger, GitHub artifact, Actions publisher 또는 실기기를 수정하지 않습니다.
 
 fixture 또는 dry-run의 성공은 staging 수용, 채널 게시, 실제 ARM64/AGNOS 원격 산출물 혹은 실기기 적격성 성공을 의미하지 않습니다. 각 범위는 실제 신뢰된 Actions 실행과 별도 승인 증거로 확인합니다.
+
+
+## PR 자동 병합 운영
+
+일반적인 dev 개발 PR은 정확한 PR head의 `Linux build, patch replay and regression tests`가 성공하면 GitHub native auto-merge가 merge commit 방식으로 병합합니다. stable 편입과 main 운영 문서·코드 PR은 main ruleset이 요구하는 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 통과해야 합니다. stable 카탈로그가 바뀌지 않은 PR에서는 stable 검사가 변경 불필요를 확인하고, 안정 변경 PR에서는 exact dev CI·patch bytes·해시·의존성·replay를 검증합니다. 명시된 stable 편입 지시는 신뢰된 maintainer가 여는 main PR로 기록되고, 통과 후 추가 GitHub 승인 조작은 필요하지 않습니다.
+
+신뢰된 자동 등록 workflow는 main 기본 브랜치의 `pull_request_target` 정의에서만 PR 메타데이터를 확인합니다. PR 코드나 workflow를 체크아웃하거나 실행하지 않습니다. dev는 같은 narupilot 저장소의 PR만 대상으로 하고, main은 `TRUSTED_MAIN_PR_AUTHORS`에 있는 maintainer만 대상으로 합니다. `gh pr merge --auto --merge` 요청만 보내며 직접 ref를 변경하지 않습니다. Ruleset에는 bypass actor가 없고 main/dev 모두 PR·필수 체크·최신 기준선·merge commit만 허용합니다. 외부 fork, draft, 실패·누락 체크, stale candidate, 충돌, 허용되지 않은 main 작성자는 자동 병합되지 않습니다.
+
+운영자는 PR 화면의 `autoMergeRequest`, check run, base/head SHA를 확인합니다. 자동 등록 workflow 실패는 workflow 로그에서 사유를 확인하고, 검증 원인을 해결해 새 commit으로 다시 실행합니다. 체크를 건너뛰거나 보호 규칙·merge method를 바꾸지 않습니다. `GITHUB_TOKEN`이 만든 push가 후속 workflow를 시작할 것으로 가정하지 않으며, 게시 확인은 trusted main 채널 workflow의 결과와 산출물 provenance로 별도 수행합니다.
