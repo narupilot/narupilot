@@ -281,7 +281,7 @@ def latest_rebuild_baseline(path: Path, repo: Path | None = None,
 def resolve_regression(path: Path, observation_id: str, reviewed_by: str,
                        evidence_url: str, evidence_sha256: str, disposition: str,
                        reviewed_at: str) -> dict[str, Any]:
-  """Append a reviewed disposition; only clear lifts the corresponding rebuild hold."""
+  """Append a reviewed disposition; only explicit non-safety review lifts the rebuild hold."""
   ledger = load_ledger(path)
   if not any(o["observation_id"] == observation_id for o in ledger["regression_observations"]):
     raise LedgerError("unknown regression observation")
@@ -291,8 +291,8 @@ def resolve_regression(path: Path, observation_id: str, reviewed_by: str,
     raise LedgerError("review evidence must be an HTTPS URL")
   if not isinstance(evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", evidence_sha256):
     raise LedgerError("review evidence SHA-256 is malformed")
-  if disposition not in {"clear", "keep_hold"}:
-    raise LedgerError("disposition must be clear or keep_hold")
+  if disposition not in {SAFE_REVIEW, "keep_hold"}:
+    raise LedgerError(f"disposition must be {SAFE_REVIEW} or keep_hold")
   if not _timestamp(reviewed_at):
     raise LedgerError("reviewed_at must be ISO-8601 UTC")
   item = {"observation_id": observation_id, "reviewed_by": reviewed_by,
