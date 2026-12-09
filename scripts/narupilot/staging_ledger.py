@@ -69,6 +69,7 @@ def _validate(ledger: Any) -> dict[str, Any]:
     raise LedgerError("unsupported or malformed ledger schema")
   if any(not isinstance(ledger.get(key), list) for key in keys - {"schema_version"}):
     raise LedgerError("ledger records must be append-only lists")
+  accepted_seen = set()
   for item in ledger["accepted_baselines"]:
     fields = {"staging_sha", "source_sha", "staging_version", "official_master_sha", "accepted_at", "provenance"}
     if not isinstance(item, dict) or set(item) != fields:
@@ -77,6 +78,10 @@ def _validate(ledger: Any) -> dict[str, Any]:
       raise LedgerError("accepted baseline SHA is malformed")
     if not isinstance(item["staging_version"], str) or not VERSION_RE.fullmatch("version: " + item["staging_version"]) or not _timestamp(item["accepted_at"]):
       raise LedgerError("accepted baseline version or timestamp is malformed")
+    key = (item["staging_sha"], item["source_sha"])
+    if key in accepted_seen:
+      raise LedgerError("accepted baseline is duplicated")
+    accepted_seen.add(key)
     _provenance(item["provenance"])
   observations = set()
   for item in ledger["regression_observations"]:
@@ -327,20 +332,88 @@ def import_reviewed_resolutions(path: Path, review_path: Path) -> int:
     count += len(ledger["regression_resolutions"]) - before
   return count
 
+def _assert_append_only(previous: dict[str, Any], current: dict[str, Any]) -> None:
+  _validate(previous); _validate(current)
+  for key in ("accepted_baselines", "regression_observations", "regression_resolutions"):
+    old = previous[key]
+    if current[key][:len(old)] != old:
+      raise LedgerError(f"ledger {key} was edited, reordered, or removed")
+
+
+def _ledger_snapshot_entries(repo: Path) -> list[dict[str, Any]]:
+  refs = _git(repo, "for-each-ref", "--format=%(refname)", "refs/tags/narupilot/staging-ledger").splitlines()
+  entries = []
+  ledger_path = "narupilot/deployment/staging-baseline.json"
+  for ref in refs:
+    if _git(repo, "cat-file", "-t", ref) != "tag":
+      raise LedgerError(f"ledger ref is not an annotated immutable tag: {ref}")
+    commit = _git(repo, "rev-parse", f"{ref}^{{commit}}")
+    raw = _git(repo, "cat-file", "-p", ref)
+    if "\\n\\n" not in raw:
+      raise LedgerError(f"ledger tag annotation is malformed: {ref}")
+    annotation = json.loads(raw.split("\\n\\n", 1)[1])
+    if annotation.get("ledger_commit") != commit:
+      raise LedgerError(f"ledger tag target does not match its annotation: {ref}")
+    payload = subprocess.check_output(["git", "show", f"{commit}:{ledger_path}"], cwd=repo)
+    digest = hashlib.sha256(payload).hexdigest()
+    if annotation.get("ledger_sha256") != digest:
+      raise LedgerError(f"ledger snapshot SHA-256 mismatch: {ref}")
+    paths = _git(repo, "ls-tree", "-r", "--name-only", commit).splitlines()
+    if paths != [ledger_path]:
+      raise LedgerError(f"ledger snapshot contains unrelated files: {ref}")
+    data = _validate(json.loads(payload))
+    entries.append({"ref": ref, "commit": commit, "payload": payload, "ledger": data})
+  for older in entries:
+    for newer in entries:
+      if older is newer:
+        continue
+      if _ancestor(repo, older["commit"], newer["commit"]):
+        _assert_append_only(older["ledger"], newer["ledger"])
+  tips = [entry for entry in entries
+          if not any(entry is not other and _ancestor(repo, entry["commit"], other["commit"])
+                     for other in entries)]
+  if entries and len(tips) != 1:
+    raise LedgerError("ledger tags do not form one append-only history")
+  if entries:
+    latest = tips[0]
+    if any(not _ancestor(repo, entry["commit"], latest["commit"]) for entry in entries):
+      raise LedgerError("ledger history contains an unmerged or rewritten tag")
+    return entries
+  return entries
+
+
+def load_latest_ledger_snapshot(path: Path, repo: Path) -> str | None:
+  entries = _ledger_snapshot_entries(repo)
+  if not entries:
+    return None
+  latest_commit = next(entry["commit"] for entry in entries
+                       if not any(entry is not other and _ancestor(repo, entry["commit"], other["commit"])
+                                  for other in entries))
+  latest = next(entry for entry in entries if entry["commit"] == latest_commit)
+  _save(path, latest["ledger"])
+  return latest["ref"]
+
+
 def create_ledger_snapshot(path: Path, repo: Path, tag_name: str) -> str:
   """Create an immutable tag pointing to an append-only ledger-only commit."""
   if not re.fullmatch(r"narupilot/staging-ledger/[A-Za-z0-9._-]+", tag_name):
     raise LedgerError("snapshot tag name is outside the narupilot staging-ledger namespace")
   payload = path.read_bytes()
+  current = _validate(json.loads(payload))
   existing_ref = subprocess.run(
     ["git", "rev-parse", "--verify", f"refs/tags/{tag_name}"], cwd=repo,
     text=True, capture_output=True)
   if existing_ref.returncode == 0:
-    existing = subprocess.check_output(["git", "show", f"refs/tags/{tag_name}:{path.resolve().relative_to(repo.resolve())}"],
-                                       cwd=repo)
-    if existing != payload:
-      raise LedgerError("snapshot tag already exists with different ledger contents")
-    return tag_name
+    for entry in _ledger_snapshot_entries(repo):
+      if entry["ref"] == f"refs/tags/{tag_name}" and entry["payload"] == payload:
+        return tag_name
+    raise LedgerError("snapshot tag already exists with different or invalid contents")
+  entries = _ledger_snapshot_entries(repo)
+  latest = next((entry for entry in entries
+                 if not any(entry is not other and _ancestor(repo, entry["commit"], other["commit"])
+                            for other in entries)), None)
+  previous = latest["ledger"] if latest else _empty()
+  _assert_append_only(previous, current)
   index_path = None
   try:
     with tempfile.NamedTemporaryFile(prefix="narupilot-ledger-index-", delete=False) as stream:
@@ -352,12 +425,7 @@ def create_ledger_snapshot(path: Path, repo: Path, tag_name: str) -> str:
     subprocess.run(["git", "add", "--", str(relative)], cwd=repo, env=env, check=True,
                    capture_output=True, text=True)
     tree = subprocess.check_output(["git", "write-tree"], cwd=repo, env=env, text=True).strip()
-    latest = subprocess.check_output(
-      ["git", "for-each-ref", "--sort=-refname", "--format=%(refname)",
-       "refs/tags/narupilot/staging-ledger"], cwd=repo, text=True).splitlines()
-    parents = []
-    if latest:
-      parents = ["-p", _git(repo, "rev-parse", f"{latest[0]}^{{commit}}")]
+    parents = ["-p", latest["commit"]] if latest else []
     author_env = dict(os.environ, GIT_AUTHOR_NAME="github-actions[bot]",
                       GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com",
                       GIT_COMMITTER_NAME="github-actions[bot]",
@@ -398,6 +466,9 @@ def main(argv: list[str] | None = None) -> int:
   snapshot.add_argument("--path", type=Path, required=True)
   snapshot.add_argument("--repo", type=Path, required=True)
   snapshot.add_argument("--tag", required=True)
+  load_snapshot = sub.add_parser("load-latest-snapshot")
+  load_snapshot.add_argument("--path", type=Path, required=True)
+  load_snapshot.add_argument("--repo", type=Path, required=True)
   resolve = sub.add_parser("resolve-regression")
   resolve.add_argument("--path", type=Path, required=True)
   resolve.add_argument("--observation-id", required=True)
@@ -422,6 +493,8 @@ def main(argv: list[str] | None = None) -> int:
       result = {"imported": import_reviewed_resolutions(args.path, args.review_file)}
     elif args.command == "snapshot":
       result = {"tag": create_ledger_snapshot(args.path, args.repo, args.tag)}
+    elif args.command == "load-latest-snapshot":
+      result = {"tag": load_latest_ledger_snapshot(args.path, args.repo)}
     elif args.command == "resolve-regression":
       result = resolve_regression(args.path, args.observation_id, args.reviewed_by,
                                   args.evidence_url, args.evidence_sha256,
