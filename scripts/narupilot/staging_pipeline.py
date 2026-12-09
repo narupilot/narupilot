@@ -85,10 +85,13 @@ def verify_current_staging(expected_staging_sha: str, expected_source_sha: str,
   current_stage = _git("rev-parse", f"{staging_ref}^{{commit}}", cwd=cwd)
   if current_stage != expected_staging_sha:
     raise PipelineError(f"official staging moved during the build ({expected_staging_sha} -> {current_stage})")
-  current = inspect_staging(current_stage, master_ref, expected_source_sha, cwd)
-  if current["source_sha"] != expected_source_sha or current["staging_version"] != expected_version:
+  metadata = parse_staging_metadata(_git("show", "-s", "--format=%B", current_stage, cwd=cwd))
+  master_tip = _git("rev-parse", f"{master_ref}^{{commit}}", cwd=cwd)
+  if not _is_ancestor(metadata["source_sha"], master_tip, cwd):
+    raise PipelineError("official staging source is no longer reachable from master")
+  if metadata["source_sha"] != expected_source_sha or metadata["staging_version"] != expected_version:
     raise PipelineError("official staging metadata changed after candidate validation")
-  return current
+  return {"staging_sha": current_stage, **metadata, "master_tip": master_tip}
 
 
 def patchset_fingerprint(root: Path, channel: str) -> str:
