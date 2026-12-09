@@ -404,7 +404,8 @@ def main(argv: list[str] | None = None) -> int:
   resolve.add_argument("--reviewed-by", required=True)
   resolve.add_argument("--evidence-url", required=True)
   resolve.add_argument("--evidence-sha256", required=True)
-  resolve.add_argument("--disposition", choices=("clear", "keep_hold"), required=True)
+  resolve.add_argument("--evidence-text-file", type=Path, required=True)
+  resolve.add_argument("--disposition", choices=(SAFE_REVIEW, "keep_hold"), required=True)
   resolve.add_argument("--reviewed-at", required=True)
   for name in ("accept-current", "observe-current"):
     command = sub.choices[name]
@@ -424,7 +425,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "resolve-regression":
       result = resolve_regression(args.path, args.observation_id, args.reviewed_by,
                                   args.evidence_url, args.evidence_sha256,
-                                  args.disposition, args.reviewed_at)
+                                  args.disposition, args.reviewed_at,
+                                  args.evidence_text_file.read_text(encoding="utf-8"))
     elif args.command == "latest-rebuild-baseline":
       prov = None
       if args.workflow_ref:
