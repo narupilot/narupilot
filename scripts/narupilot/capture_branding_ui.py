@@ -39,6 +39,7 @@ def main() -> None:
     video = videos / f"{label}.mp4"
     env = os.environ.copy()
     env.update({
+      "RECORD": "1",
       "RAYLIB_BACKEND": "headless",
       # The upstream default-UI import path references SP border colors even
       # when SUNNYPILOT_UI=0. Preload its optional extension, then select the
