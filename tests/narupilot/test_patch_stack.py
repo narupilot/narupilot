@@ -31,7 +31,10 @@ class PatchStackTests(unittest.TestCase):
     self.base = self.git("rev-parse", "HEAD").stdout.decode().strip()
 
     self.write("README.md", "initial narupilot docs\n")
+    self.write("AGENTS.md", "initial agent contract\n")
+    self.write("docs/upstream-policy.md", "initial repository policy\n")
     self.git("add", "README.md")
+    self.git("add", "AGENTS.md", "docs/upstream-policy.md")
     self.git("commit", "-qm", "core docs")
     self.core = self.git("rev-parse", "HEAD").stdout.decode().strip()
 
@@ -55,10 +58,11 @@ class PatchStackTests(unittest.TestCase):
       "feature": self.export_patch(self.stable_feature, self.core, "feature/1.0.0"),
       "feature-experimental": self.export_patch(self.dev_feature, self.core, "feature/1.1.0"),
     }
+    core_doc_version = self.version("1.0.0", paths["core-docs"], self.core, [], "approved")
     catalog_entries = [
       {
         "id": "core-docs",
-        "versions": [self.version("1.0.0", paths["core-docs"], self.core, [], "approved")],
+        "versions": [core_doc_version],
       },
       {
         "id": "feature",
@@ -106,7 +110,8 @@ class PatchStackTests(unittest.TestCase):
     self.git("branch", "dev-expected", self.dev_expected)
 
     self.old = (patch_stack.ROOT, patch_stack.PATCH_ROOT, patch_stack.CATALOG,
-                patch_stack.OPERATIONS, patch_stack.SUPPRESSED_WORKFLOWS, patch_stack.CHANNEL_SERIES.copy())
+                patch_stack.OPERATIONS, patch_stack.SUPPRESSED_WORKFLOWS, patch_stack.CHANNEL_SERIES.copy(),
+                patch_stack.OPERATIONAL_MIGRATION_MANIFEST)
     patch_stack.ROOT = self.repo
     patch_stack.PATCH_ROOT = self.patch_root
     patch_stack.CATALOG = self.patch_root / "catalog.json"
@@ -116,10 +121,17 @@ class PatchStackTests(unittest.TestCase):
       "dev": self.patch_root / "dev.series",
       "stable": self.patch_root / "stable.series",
     }
+    core_ref = "core-docs@1.0.0"
+    core_digest = core_doc_version["sha256"]
+    patch_stack.OPERATIONAL_MIGRATION_MANIFEST = {
+      path: {core_ref: core_digest}
+      for path in ("AGENTS.md", "README.md", "docs/upstream-policy.md")
+    }
 
   def tearDown(self) -> None:
     (patch_stack.ROOT, patch_stack.PATCH_ROOT, patch_stack.CATALOG,
-     patch_stack.OPERATIONS, patch_stack.SUPPRESSED_WORKFLOWS, patch_stack.CHANNEL_SERIES) = self.old
+     patch_stack.OPERATIONS, patch_stack.SUPPRESSED_WORKFLOWS, patch_stack.CHANNEL_SERIES,
+     patch_stack.OPERATIONAL_MIGRATION_MANIFEST) = self.old
     self.temp.cleanup()
 
   def git(self, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -134,6 +146,8 @@ class PatchStackTests(unittest.TestCase):
     rel = Path("versions") / name / "1.0.0.patch"
     if name == "feature/1.1.0":
       rel = Path("versions/feature/1.1.0.patch")
+    elif name == "feature/1.2.0":
+      rel = Path("versions/feature/1.2.0.patch")
     path = self.repo / "narupilot" / "patches" / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     data = subprocess.check_output(
@@ -195,6 +209,42 @@ class PatchStackTests(unittest.TestCase):
 
   def test_exact_suppression_allows_archived_copy(self) -> None:
     patch_stack.verify("stable", self.base, "stable-expected")
+
+  def test_migrated_docs_are_filtered_but_only_exact_legacy_patch_is_allowed(self) -> None:
+    self.assertEqual(patch_stack.validate("stable"), ["core-docs@1.0.0", "feature@1.0.0"])
+    self.assertEqual(patch_stack.validate("dev"), ["core-docs@1.0.0", "feature@1.1.0"])
+    # The docs exist in the channel tree but are excluded from the generated
+    # product comparison while the exact immutable legacy artifact remains.
+    patch_stack.verify("stable", self.base, "stable-expected")
+    self.assertTrue({"AGENTS.md", "README.md", "docs/upstream-policy.md"}.issubset(patch_stack._read_patterns()))
+
+    self.git("checkout", "-q", "-b", "new-feature-version-doc-change", self.core)
+    self.write("README.md", "changed by a new unregistered patch\n")
+    self.git("add", "README.md")
+    self.git("commit", "-qm", "new feature version changes operational docs")
+    commit = self.git("rev-parse", "HEAD").stdout.decode().strip()
+    relpath = self.export_patch(commit, self.core, "feature/1.2.0")
+    catalog_path = self.patch_root / "catalog.json"
+    catalog = json.loads(catalog_path.read_text())
+    catalog["patches"][1]["versions"].append(
+      self.version("1.2.0", relpath, commit, ["core-docs@1.0.0"], "experimental")
+    )
+    catalog_path.write_text(json.dumps(catalog))
+    (self.patch_root / "dev.series").write_text(
+      "core-docs@1.0.0\nfeature@1.2.0\n"
+    )
+    with self.assertRaisesRegex(patch_stack.PatchStackError, "허용된 불변 migration 패치가 아닙니다"):
+      patch_stack.validate("dev")
+
+  def test_migration_manifest_sha_must_match_catalog_and_artifact(self) -> None:
+    path = "README.md"
+    original = patch_stack.OPERATIONAL_MIGRATION_MANIFEST[path]
+    patch_stack.OPERATIONAL_MIGRATION_MANIFEST[path] = {"core-docs@1.0.0": "0" * 64}
+    try:
+      with self.assertRaisesRegex(patch_stack.PatchStackError, "SHA가 카탈로그와 다릅니다"):
+        patch_stack.validate("stable")
+    finally:
+      patch_stack.OPERATIONAL_MIGRATION_MANIFEST[path] = original
 
   def test_sanitize_removes_reintroduced_reviewed_workflow_idempotently(self) -> None:
     self.git("checkout", "-q", self.base)
