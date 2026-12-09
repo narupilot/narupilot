@@ -183,7 +183,7 @@ class LedgerTests(unittest.TestCase):
                          m.SAFE_REVIEW, "2026-12-09T00:03:00Z", "reviewed safe rollback")
     baseline = m.latest_rebuild_baseline(self.path, self.repo, PROV)
     self.assertEqual(baseline["source_sha"], accepted["source_sha"])
-    self.assertEqual(git(self.repo, m.STAGING_REF), old_stage)
+    self.assertEqual(git(self.repo, "rev-parse", m.STAGING_REF), old_stage)
 
   def test_strict_schema_rejects_mutation_and_duplicate_records(self):
     accepted = m.accept_current_staging(self.path, self.repo, PROV, T0)
