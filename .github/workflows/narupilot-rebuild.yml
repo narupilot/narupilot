@@ -42,6 +42,9 @@ jobs:
       source_sha: ${{ steps.baseline.outputs.source_sha }}
       staging_version: ${{ steps.baseline.outputs.staging_version }}
       dev_patch_sha: ${{ steps.baseline.outputs.dev_patch_sha }}
+      observed_staging_sha: ${{ steps.baseline.outputs.observed_staging_sha }}
+      observed_source_sha: ${{ steps.baseline.outputs.observed_source_sha }}
+      observed_staging_version: ${{ steps.baseline.outputs.observed_staging_version }}
     steps:
       - name: Check out trusted main and full history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -90,27 +93,23 @@ jobs:
             git show "$ledger_tag:narupilot/deployment/staging-baseline.json" > "$ledger_path" || fail "Latest staging ledger snapshot is missing its state file."
           fi
           python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger_path" --review-file "$review_file" || fail "Reviewed staging rollback resolutions are invalid."
-          accepted=$(python3 scripts/narupilot/staging_ledger.py latest-rebuild-baseline --path "$ledger_path" --repo "$GITHUB_WORKSPACE") || fail "Accepted-baseline rebuild is held by an unresolved staging regression or invalid ledger."
+          accepted=$(python3 scripts/narupilot/staging_ledger.py latest-rebuild-baseline \
+            --path "$ledger_path" --repo "$GITHUB_WORKSPACE" \
+            --workflow-ref "$GITHUB_WORKFLOW_REF" --workflow-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --event "$GITHUB_EVENT_NAME") || fail "Shared staging rollback policy blocked the accepted-baseline rebuild."
           source_sha=$(jq -r .source_sha <<<"$accepted")
           accepted_staging=$(jq -r .staging_sha <<<"$accepted")
           staging_version=$(jq -r .staging_version <<<"$accepted")
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ && "$accepted_staging" =~ ^[0-9a-f]{40}$ ]] || fail "Accepted baseline ledger has malformed SHAs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$source_sha" ]] || fail "origin/upstream no longer matches the persisted accepted baseline; run verified staging intake first."
           git cat-file -e "$source_sha^{commit}" || fail "Accepted source commit is unavailable."
-          if [[ "$current_source" != "$source_sha" ]]; then
-            if git merge-base --is-ancestor "$current_source" "$source_sha"; then
-              echo "::error::Official staging rollback observed: staging $staging_sha maps to $current_source, behind accepted source $source_sha. No channel rebuild or deployment is allowed."
-            elif git merge-base --is-ancestor "$source_sha" "$current_source"; then
-              echo "::error::Official staging has advanced to $current_source, but this baseline has not been accepted into origin/upstream. Run verified staging intake before rebuilding."
-            else
-              echo "::error::Official staging source $current_source diverges from accepted source $source_sha. Rebuild blocked."
-            fi
-            exit 1
-          fi
           dev_patch_sha=""
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
-            jq -e --arg repo "$GITHUB_REPOSITORY"               '.workflow_run.name == "narupilot dev Linux CI" and .workflow_run.workflow_id == 445609330 and .workflow_run.event == "push" and .workflow_run.head_branch == "dev" and .workflow_run.conclusion == "success" and .workflow_run.head_repository.full_name == $repo'               "$GITHUB_EVENT_PATH" >/dev/null || fail "workflow_run did not come from a successful same-repository dev push CI."
-            dev_patch_sha=$(jq -r .workflow_run.head_sha "$GITHUB_EVENT_PATH")
+            dev_patch_sha=$(python3 scripts/narupilot/staging_pipeline.py verify-dev-ci-event \
+              --event-file "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" \
+              --current-dev-sha "$(git rev-parse refs/remotes/origin/dev)") || fail "workflow_run is not the exact current successful dev Linux CI push."
             [[ "$dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Dev CI event has a malformed head SHA."
             [[ "$(git rev-parse refs/remotes/origin/dev)" == "$dev_patch_sha" ]] || fail "Dev CI run is stale: origin/dev moved after the successful run; no rebuild or publication will occur."
           fi
@@ -118,6 +117,9 @@ jobs:
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"
           echo "dev_patch_sha=$dev_patch_sha" >> "$GITHUB_OUTPUT"
+          echo "observed_staging_sha=$staging_sha" >> "$GITHUB_OUTPUT"
+          echo "observed_source_sha=$current_source" >> "$GITHUB_OUTPUT"
+          echo "observed_staging_version=$current_version" >> "$GITHUB_OUTPUT"
           {
             echo "## Accepted baseline loaded"
             echo
@@ -141,6 +143,9 @@ jobs:
       source_sha: ${{ needs.load-baseline.outputs.source_sha }}
       staging_sha: ${{ needs.load-baseline.outputs.staging_sha }}
       staging_version: ${{ needs.load-baseline.outputs.staging_version }}
+      observed_staging_sha: ${{ needs.load-baseline.outputs.observed_staging_sha }}
+      observed_source_sha: ${{ needs.load-baseline.outputs.observed_source_sha }}
+      observed_staging_version: ${{ needs.load-baseline.outputs.observed_staging_version }}
       dev_patch_commit_sha: ${{ needs.load-baseline.outputs.dev_patch_sha }}
       publish: true
     permissions:
@@ -160,6 +165,9 @@ jobs:
       source_sha: ${{ needs.load-baseline.outputs.source_sha }}
       staging_sha: ${{ needs.load-baseline.outputs.staging_sha }}
       staging_version: ${{ needs.load-baseline.outputs.staging_version }}
+      observed_staging_sha: ${{ needs.load-baseline.outputs.observed_staging_sha }}
+      observed_source_sha: ${{ needs.load-baseline.outputs.observed_source_sha }}
+      observed_staging_version: ${{ needs.load-baseline.outputs.observed_staging_version }}
       publish: true
     permissions:
       contents: read
