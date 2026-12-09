@@ -125,20 +125,40 @@ class LedgerTests(unittest.TestCase):
     self.assertEqual(m.load_ledger(self.path)["regression_observations"][0]["reason"],
                      "staging_source_behind_or_diverges_from_upstream_mirror")
 
-  def test_ledger_snapshots_are_tagged_append_only_and_idempotent(self):
+  def test_ledger_snapshots_verify_hash_chain_latest_and_append_only_state(self):
+    m.accept_current_staging(self.path, self.repo, PROV, T0)
     snapshot_path = self.repo / "narupilot" / "deployment" / "staging-baseline.json"
     snapshot_path.parent.mkdir(parents=True)
-    snapshot_path.write_text('{"revision":1}\n', encoding="utf-8")
+    snapshot_path.write_bytes(self.path.read_bytes())
     first = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/test-one")
     same = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/test-one")
     self.assertEqual(first, same)
     first_commit = git(self.repo, "rev-parse", f"{first}^{{commit}}")
-    snapshot_path.write_text('{"revision":2}\n', encoding="utf-8")
+    self.ref(m.UPSTREAM_REF, self.b)
+    self.staging(self.a, "v2026.002.000")
+    m.observe_current_staging(self.path, self.repo, PROV, T1)
+    snapshot_path.write_bytes(self.path.read_bytes())
     second = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/test-two")
     second_commit = git(self.repo, "rev-parse", f"{second}^{{commit}}")
     self.assertNotEqual(first_commit, second_commit)
     self.assertEqual(git(self.repo, "rev-parse", f"{second_commit}^1"), first_commit)
+    loaded_path = self.repo / "loaded.json"
+    self.assertEqual(m.load_latest_ledger_snapshot(loaded_path, self.repo), "refs/tags/" + second)
+    self.assertEqual(m.load_ledger(loaded_path), m.load_ledger(self.path))
     self.assertEqual(git(self.repo, "branch", "--list").splitlines(), ["* main"])
+
+  def test_ledger_snapshot_tag_hash_mismatch_fails_closed(self):
+    m.accept_current_staging(self.path, self.repo, PROV, T0)
+    snapshot_path = self.repo / "narupilot" / "deployment" / "staging-baseline.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_bytes(self.path.read_bytes())
+    tag = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/hash-test")
+    commit = git(self.repo, "rev-parse", f"{tag}^{{commit}}")
+    git(self.repo, "tag", "-fa", tag, commit, "-m",
+        '{"ledger_commit":"' + commit + '","ledger_sha256":"' + ("0" * 64) + '"}')
+    with self.assertRaisesRegex(m.LedgerError, "SHA-256 mismatch"):
+      m.load_latest_ledger_snapshot(snapshot_path, self.repo)
+
   def test_resolution_requires_reviewer_and_evidence(self):
     m.accept_current_staging(self.path, self.repo, PROV, T0)
     self.staging(self.a, "v2026.002.000")
@@ -169,7 +189,7 @@ class LedgerTests(unittest.TestCase):
     accepted = m.accept_current_staging(self.path, self.repo, PROV, T0)
     ledger = m.load_ledger(self.path)
     ledger["accepted_baselines"].append(dict(accepted))
-    with self.assertRaisesRegex(m.LedgerError, "invalid shape|append-only"):
+    with self.assertRaisesRegex(m.LedgerError, "invalid shape|append-only|duplicated"):
       m._validate({**ledger, "extra": True})
     corrupted = m._empty()
     corrupted["accepted_baselines"] = [accepted, accepted]
