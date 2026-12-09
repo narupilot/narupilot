@@ -33,6 +33,7 @@ jobs:
       staging_sha: ${{ steps.intake.outputs.staging_sha }}
       source_sha: ${{ steps.intake.outputs.source_sha }}
       staging_version: ${{ steps.intake.outputs.staging_version }}
+      dev_patch_sha: ${{ steps.intake.outputs.dev_patch_sha }}
       do_publish: ${{ steps.intake.outputs.do_publish }}
       needs_push: ${{ steps.intake.outputs.needs_push }}
     steps:
@@ -66,7 +67,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           test "$(git rev-parse --is-shallow-repository)" = false || fail "Shallow checkout is forbidden for staging source validation."
 
-          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream || fail "origin/upstream is missing."
+          git fetch --no-tags origin \
+            +refs/heads/upstream:refs/remotes/origin/upstream \
+            +refs/heads/dev:refs/remotes/origin/dev || fail "origin/upstream or origin/dev is missing."
+          dev_patch_sha=$(git rev-parse refs/remotes/origin/dev) || fail "Could not capture the current dev patch-set commit."
+          [[ "$dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Current dev patch-set commit is malformed."
           git remote add sunnypilot "$UPSTREAM_URL"
           git -c core.hooksPath="$hooks" fetch --no-tags sunnypilot \
             +refs/heads/master:refs/remotes/sunnypilot/master \
@@ -101,9 +106,16 @@ jobs:
           [[ "$(jq -r .source_sha <<<"$rechecked")" == "$source_sha" ]] || fail "Staging source mapping changed during revalidation."
           rechecked_master=$(jq -r .master_tip <<<"$rechecked")
 
+          # Bind every channel candidate to this exact dev patch-set commit.
+          # The reusable workflow will recheck origin/dev before replay and
+          # again before publication, so a concurrent dev update fails closed.
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev || fail "Could not recheck origin/dev before accepting the patch-set input."
+          [[ "$(git rev-parse refs/remotes/origin/dev)" == "$dev_patch_sha" ]] || fail "origin/dev moved during staging intake; retry so candidates use the newest patch set."
+
           echo "staging_sha=$staging_sha" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"
+          echo "dev_patch_sha=$dev_patch_sha" >> "$GITHUB_OUTPUT"
           echo "do_publish=true" >> "$GITHUB_OUTPUT"
           echo "needs_push=$([[ "$source_sha" != "$mirror_before" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           {
@@ -341,6 +353,7 @@ jobs:
       observed_staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
       observed_source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
       observed_staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      dev_patch_commit_sha: ${{ needs.accept-staging-source.outputs.dev_patch_sha }}
       publish: true
     permissions:
       contents: read

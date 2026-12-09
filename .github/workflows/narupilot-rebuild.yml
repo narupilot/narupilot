@@ -103,14 +103,21 @@ jobs:
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ && "$accepted_staging" =~ ^[0-9a-f]{40}$ ]] || fail "Accepted baseline ledger has malformed SHAs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$source_sha" ]] || fail "origin/upstream no longer matches the persisted accepted baseline; run verified staging intake first."
           git cat-file -e "$source_sha^{commit}" || fail "Accepted source commit is unavailable."
-          dev_patch_sha=""
+          # Main-triggered rebuilds must use the latest development patch
+          # catalog/series too, not the copy stored on main. Capture the exact
+          # current dev commit for every event; candidate and publisher jobs
+          # independently recheck that the ref has not moved.
+          dev_patch_sha=$(git rev-parse refs/remotes/origin/dev) || fail "Could not capture the current dev patch-set commit."
+          [[ "$dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Current dev patch-set commit is malformed."
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
-            dev_patch_sha=$(python3 scripts/narupilot/staging_pipeline.py verify-dev-ci-event \
+            ci_dev_patch_sha=$(python3 scripts/narupilot/staging_pipeline.py verify-dev-ci-event \
               --event-file "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" \
               --current-dev-sha "$(git rev-parse refs/remotes/origin/dev)") || fail "workflow_run is not the exact current successful dev Linux CI push."
-            [[ "$dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Dev CI event has a malformed head SHA."
-            [[ "$(git rev-parse refs/remotes/origin/dev)" == "$dev_patch_sha" ]] || fail "Dev CI run is stale: origin/dev moved after the successful run; no rebuild or publication will occur."
+            [[ "$ci_dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Dev CI event has a malformed head SHA."
+            [[ "$dev_patch_sha" == "$ci_dev_patch_sha" ]] || fail "Dev CI run is stale: origin/dev moved after the successful run; no rebuild or publication will occur."
           fi
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev || fail "Could not recheck origin/dev before selecting the dev patch set."
+          [[ "$(git rev-parse refs/remotes/origin/dev)" == "$dev_patch_sha" ]] || fail "origin/dev moved while loading the accepted baseline; retry to rebuild the latest dev patch set."
           echo "staging_sha=$accepted_staging" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"

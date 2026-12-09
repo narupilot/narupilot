@@ -9,6 +9,7 @@ on:
       - "narupilot/patches/versions/**"
       - ".github/workflows/narupilot-dev-ci.yml"
       - ".github/workflows/narupilot-stable-approval.yml"
+      - "scripts/narupilot/stable_approval.py"
 
 concurrency:
   group: narupilot-stable-approval-${{ github.event.pull_request.number }}
@@ -16,6 +17,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   validate-stable-approval:
@@ -24,8 +26,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     steps:
-      - name: Check out exact PR head with full history
+      - name: Check out exact PR head with full history and no write credential
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -34,113 +37,70 @@ jobs:
           lfs: false
           persist-credentials: false
 
-      - name: Restrict main PR to stable approval files and validate immutable version
+      - name: Verify approved stable transition and replay on accepted upstream
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           APPROVER: ${{ github.event.pull_request.user.login }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_BASE_REF" == main ]] || { echo "::error::Stable approval PRs must target main."; exit 1; }
           [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]]
-          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream
-          python3 - "$BASE_SHA" "$HEAD_SHA" "$APPROVER" <<'PY'
-          import copy
-          import hashlib
-          import importlib.util
-          import json
-          import re
-          import subprocess
-          import sys
-          import tempfile
-          from pathlib import Path
+          mapfile -t changed < <(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+          if ! printf '%s\n' "${changed[@]}" | grep -q '^narupilot/patches/'; then
+            echo "No stable catalog transition in this PR; control-plane changes are covered by main operations PR validation."
+            exit 0
+          fi
 
-          base_sha, head_sha, actor = sys.argv[1:]
-          changed = set(subprocess.check_output(
-            ["git", "diff", "--name-only", f"{base_sha}...{head_sha}"], text=True
-          ).splitlines())
-          allowed = {
-            "narupilot/patches/catalog.json",
-            "narupilot/patches/stable.series",
-            ".github/workflows/narupilot-dev-ci.yml",
-            ".github/workflows/narupilot-stable-approval.yml",
+          git fetch --no-tags origin \
+            +refs/heads/dev:refs/remotes/origin/dev \
+            +refs/heads/upstream:refs/remotes/origin/upstream
+          DEV_SHA=$(git rev-parse refs/remotes/origin/dev)
+          UPSTREAM_SHA=$(git rev-parse refs/remotes/origin/upstream)
+          [[ "$DEV_SHA" =~ ^[0-9a-f]{40}$ && "$UPSTREAM_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Fetched dev or upstream ref is not a full commit SHA."; exit 1;
           }
-          required = {"narupilot/patches/catalog.json", "narupilot/patches/stable.series"}
-          if not required <= changed or not changed <= allowed:
-            raise SystemExit(f"stable PR changed unsupported paths: {sorted(changed)}")
 
-          def show(ref, path):
-            return subprocess.check_output(["git", "show", f"{ref}:{path}"])
-
-          catalog_path = "narupilot/patches/catalog.json"
-          old_catalog = json.loads(show(base_sha, catalog_path))
-          new_catalog = json.loads(show(head_sha, catalog_path))
-          patch_id = "0001-branding"
-          version = "1.0.0"
-
-          def find_version(catalog):
-            entries = [item for item in catalog["patches"] if item["id"] == patch_id]
-            if len(entries) != 1:
-              raise SystemExit("branding patch must have one catalog entry")
-            versions = [item for item in entries[0]["versions"] if item["version"] == version]
-            if len(versions) != 1:
-              raise SystemExit("branding patch version must be unique")
-            return versions[0]
-
-          old_version = find_version(old_catalog)
-          new_version = find_version(new_catalog)
-          expected_hash = "a5dc1711bda7a5b9067e2dbd7ba5a855884f410c3d97249879c4817cfa279b9c"
-          if old_version.get("sha256") != expected_hash or new_version.get("sha256") != expected_hash:
-            raise SystemExit("approved branding patch SHA-256 changed")
-          old_without_approval = copy.deepcopy(old_catalog)
-          new_without_approval = copy.deepcopy(new_catalog)
-          find_version(old_without_approval).pop("approval", None)
-          find_version(new_without_approval).pop("approval", None)
-          if old_without_approval != new_without_approval:
-            raise SystemExit("catalog changes beyond branding approval metadata are forbidden")
-          approval = new_version.get("approval", {})
-          if (approval.get("status") != "approved" or approval.get("approved_by") != actor
-              or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", approval.get("approved_at", ""))
-              or not approval.get("evidence", "").strip()):
-            raise SystemExit("stable approval metadata is incomplete or does not match the PR author")
-          patch_path = "narupilot/patches/versions/0001-branding/1.0.0.patch"
-          patch_bytes = show(head_sha, patch_path)
-          if hashlib.sha256(patch_bytes).hexdigest() != expected_hash or patch_bytes != show(base_sha, patch_path):
-            raise SystemExit("branding patch bytes must remain unchanged")
-
-          series_path = "narupilot/patches/stable.series"
-          old_series = show(base_sha, series_path).decode().splitlines()
-          new_series = show(head_sha, series_path).decode().splitlines()
-          if new_series != old_series + [f"{patch_id}@{version}"]:
-            raise SystemExit("stable.series may only append the approved branding version")
-
-          spec = importlib.util.spec_from_file_location("patch_stack", "scripts/narupilot/patch_stack.py")
-          module = importlib.util.module_from_spec(spec)
-          sys.modules[spec.name] = module
-          spec.loader.exec_module(module)
-          selected = module._read_series(
-            "stable", module._entries(module._read_json(module.CATALOG)),
-            module._read_patterns(), module._read_suppressed_workflows()
-          )
-          if not any(item[0] == patch_id and item[1] == version for item in selected):
-            raise SystemExit("approved branding patch is absent from validated stable series")
-
-          source_sha = subprocess.check_output(
-            ["git", "rev-parse", "refs/remotes/origin/upstream"], text=True
-          ).strip()
-          with tempfile.TemporaryDirectory(prefix="narupilot-stable-approval-") as temp:
-            candidate = Path(temp) / "candidate"
-            module._isolated_candidate(candidate, source_sha)
-            for item_id, item_version, _, patch in selected:
-              result = subprocess.run(
-                ["git", "-C", str(candidate), "am", "--no-gpg-sign", str(patch)],
-                text=True, capture_output=True
-              )
-              if result.returncode:
-                subprocess.run(["git", "-C", str(candidate), "am", "--abort"], check=False)
-                raise SystemExit(
-                  f"stable patch replay failed at {item_id}@{item_version}: {result.stderr.strip()}"
-                )
-          print(f"stable approval valid; replayed {len(selected)} patches on upstream {source_sha}")
+          runs_file="$RUNNER_TEMP/dev-ci-runs.json"
+          gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/445609327/runs" \
+            -f "head_sha=$DEV_SHA" -f event=push -F per_page=100 > "$runs_file"
+          dev_run_id=$(python3 - "$runs_file" "$DEV_SHA" "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import os
+          import sys
+          runs = json.load(open(sys.argv[1], encoding="utf-8")).get("workflow_runs", [])
+          sha = sys.argv[2]
+          matches = [run for run in runs if (
+            run.get("workflow_id") == 445609327
+            and run.get("head_branch") == "dev"
+            and run.get("head_sha") == sha
+            and run.get("event") == "push"
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "success"
+          )]
+          if not matches:
+            raise SystemExit(f"dev ref {sha} lacks a successful push run for trusted workflow ID 445609327")
+          run_id = str(max(matches, key=lambda run: int(run.get("run_number", 0))).get("id", ""))
+          if not run_id.isdigit():
+            raise SystemExit("trusted dev CI run ID is malformed")
+          with open(sys.argv[3], "a", encoding="utf-8") as output:
+            output.write(f"dev_ci_run_id={run_id}\n")
+          print(f"verified successful dev Linux CI at exact dev head {sha}", file=sys.stderr)
+          print(run_id)
           PY
+          )
+
+          python3 scripts/narupilot/stable_approval.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --dev "$DEV_SHA" \
+            --approver "$APPROVER" --dev-ci-succeeded --dev-ci-run-id "$dev_run_id" \
+            --upstream "$UPSTREAM_SHA"
+          {
+            echo "## Stable approval validation"
+            echo
+            echo "- Exact current dev head: \`$DEV_SHA\`"
+            echo "- Trusted Linux CI workflow: 445609327, successful push run \`$dev_run_id\`"
+            echo "- Accepted upstream replay base: \`$UPSTREAM_SHA\`"
+            echo "- Stable series replay and patch tree verification: passed"
+          } >> "$GITHUB_STEP_SUMMARY"
