@@ -195,6 +195,35 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
   return {**actual, "artifact_sha256": expected_checksum}
 
 
+DEV_CI_WORKFLOW_ID = 445609327
+
+
+def validate_dev_ci_event(event: dict[str, Any], repository: str, current_dev_sha: str) -> str:
+  """Trust only the successful current push run of narupilot dev Linux CI."""
+  run = event.get("workflow_run") if isinstance(event, dict) else None
+  if not isinstance(run, dict):
+    raise PipelineError("workflow_run event payload is malformed")
+  expected = {
+    "name": "narupilot dev Linux CI",
+    "workflow_id": DEV_CI_WORKFLOW_ID,
+    "event": "push",
+    "head_branch": "dev",
+    "conclusion": "success",
+  }
+  for key, value in expected.items():
+    if run.get(key) != value:
+      raise PipelineError(f"workflow_run {key} does not identify a successful trusted dev CI")
+  head_repository = run.get("head_repository")
+  if not isinstance(head_repository, dict) or head_repository.get("full_name") != repository:
+    raise PipelineError("workflow_run did not originate from this repository")
+  head_sha = run.get("head_sha")
+  if not isinstance(head_sha, str) or not SHA_RE.fullmatch(head_sha):
+    raise PipelineError("workflow_run head SHA is malformed")
+  if current_dev_sha != head_sha:
+    raise PipelineError("dev moved after CI succeeded; workflow_run is stale")
+  return head_sha
+
+
 def channel_publishable(common_source_ok: bool, channel_gates: dict[str, str]) -> bool:
   """Evaluate only this channel's gates; the sibling channel is not an input."""
   return common_source_ok and bool(channel_gates) and all(status == "success" for status in channel_gates.values())
@@ -298,13 +327,20 @@ def main(argv: list[str] | None = None) -> int:
   decision.add_argument("--now-epoch", type=int)
   decision.add_argument("--device-ref-matches", choices=("true", "false"), default="true")
   decision.add_argument("--artifact-exists", choices=("true", "false"), default="true")
+  verify_dev = sub.add_parser("verify-dev-ci-event")
+  verify_dev.add_argument("--event-file", type=Path, required=True)
+  verify_dev.add_argument("--repository", required=True)
+  verify_dev.add_argument("--current-dev-sha", required=True)
   artifact = sub.add_parser("verify-build-provenance")
   artifact.add_argument("--artifact-dir", type=Path, required=True)
   for key in ("channel", "candidate-sha", "source-sha", "staging-sha", "patchset-sha"):
     artifact.add_argument(f"--{key}", required=True)
   args = parser.parse_args(argv)
   try:
-    if args.command == "inspect-staging":
+    if args.command == "verify-dev-ci-event":
+      event = json.loads(args.event_file.read_text(encoding="utf-8"))
+      print(validate_dev_ci_event(event, args.repository, args.current_dev_sha))
+    elif args.command == "inspect-staging":
       result = inspect_staging(args.staging_sha, args.master_ref, args.mirror_ref)
       print(json.dumps(result, sort_keys=True))
     elif args.command == "patchset-fingerprint":
