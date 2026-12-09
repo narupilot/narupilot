@@ -286,9 +286,9 @@ class DevCITrustTests(unittest.TestCase):
       {**event["workflow_run"], "conclusion": "failure"},
       {**event["workflow_run"], "head_repository": {"full_name": "attacker/fork"}},
     ):
-      with self.subTest(changed=changed), self.assertRaises(PipelineError):
+      with self.subTest(changed=changed), self.assertRaises(pipeline.PipelineError):
         pipeline.validate_dev_ci_event({"workflow_run": changed}, "narupilot/narupilot", head)
-    with self.assertRaisesRegex(PipelineError, "stale"):
+    with self.assertRaisesRegex(pipeline.PipelineError, "stale"):
       pipeline.validate_dev_ci_event(event, "narupilot/narupilot", "b" * 40)
 
 
@@ -319,3 +319,16 @@ class StagingRaceTests(unittest.TestCase):
       with self.assertRaisesRegex(pipeline.PipelineError, "moved during the build"):
         pipeline.verify_current_staging(first, source, "sunnypilot v2026.003.000 (staging)",
                                         "refs/heads/staging", "refs/heads/master", repo)
+
+
+class ChannelSourceIsolationTests(unittest.TestCase):
+  def test_dev_operational_tree_uses_dev_and_stable_uses_main(self) -> None:
+    self.assertEqual(pipeline.operational_source_branch("dev"), "dev")
+    self.assertEqual(pipeline.operational_source_branch("stable"), "main")
+
+  def test_dev_patch_snapshot_cannot_enter_stable(self) -> None:
+    pipeline.validate_channel_patch_source("dev", "a" * 40)
+    pipeline.validate_channel_patch_source("stable", None)
+    with self.assertRaisesRegex(pipeline.PipelineError, "forbidden in stable"):
+      pipeline.validate_channel_patch_source("stable", "a" * 40)
+
