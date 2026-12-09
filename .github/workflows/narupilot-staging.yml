@@ -238,3 +238,229 @@ jobs:
     permissions:
       contents: read
       actions: read
+
+  publish-dev-source:
+    name: Fast-forward validated dev source and publish provenance artifact
+    needs: [accept-staging-source, update-upstream-source, dev-channel]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.result == 'success' &&
+      needs.update-upstream-source.result == 'success' &&
+      needs.dev-channel.result == 'success' &&
+      needs.dev-channel.outputs.needs_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: narupilot-automation
+    concurrency:
+      group: narupilot-source-publish-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out trusted main publisher code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Fetch exact candidate bundle and validated channel artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ needs.dev-channel.outputs.bundle_artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Fetch final run-scoped prebuilt and provenance
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: narupilot-candidate-dev-${{ needs.dev-channel.outputs.candidate_sha }}
+          path: ${{ runner.temp }}/final-channel-artifact
+
+      - name: Revalidate exact channel candidate and fast-forward dev
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
+          CHANNEL: dev
+          TARGET_BRANCH: dev
+          CANDIDATE_SHA: ${{ needs.dev-channel.outputs.candidate_sha }}
+          PARENT_SHA: ${{ needs.dev-channel.outputs.parent_sha }}
+          CANDIDATE_BASE_SHA: ${{ needs.dev-channel.outputs.candidate_base_sha }}
+          PATCHSET_SHA: ${{ needs.dev-channel.outputs.patchset_sha }}
+          SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
+          STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
+          STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
+          FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main staging workflow."
+          [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
+          [[ "$CHANNEL" == "dev" && "$TARGET_BRANCH" == "dev" ]] || fail "Channel/target binding mismatch."
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$PARENT_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Validated candidate ancestry contains a malformed SHA."
+          [[ "$PATCHSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Validated patch-set fingerprint is malformed."
+          can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || fail "Token cannot read target repository permissions."
+          [[ "$can_push" == true ]] || fail "NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."
+
+          [[ -s "$BUNDLE" ]] || fail "Candidate bundle artifact is missing."
+          git bundle verify "$BUNDLE" || fail "Candidate bundle is incomplete."
+          git fetch --no-tags "$BUNDLE" "refs/narupilot/candidates/$CHANNEL:refs/narupilot/candidates/$CHANNEL" || fail "Could not load the candidate bundle."
+          [[ "$(git rev-parse "refs/narupilot/candidates/$CHANNEL")" == "$CANDIDATE_SHA" ]] || fail "Candidate bundle ref does not match the validated candidate SHA."
+          [[ "$(git rev-parse "$CANDIDATE_SHA^1")" == "$CANDIDATE_BASE_SHA" && "$CANDIDATE_BASE_SHA" == "$PARENT_SHA" ]] || fail "Candidate first parent does not preserve the captured $TARGET_BRANCH head."
+          git merge-base --is-ancestor "$SOURCE_SHA" "$CANDIDATE_SHA" || fail "Candidate does not retain the accepted sunnypilot source ancestry."
+          [[ "$(git show -s --format=%B "$CANDIDATE_SHA" | sed -n 's/^Narupilot-Patchset-SHA: //p' | head -1)" == "$PATCHSET_SHA" ]] || fail "Candidate metadata has a different patch-set fingerprint."
+          python3 scripts/narupilot/staging_pipeline.py verify-candidate-graph \
+            --candidate-sha "$CANDIDATE_SHA" --parent-sha "$CANDIDATE_BASE_SHA" \
+            --patched-sha "$(git rev-parse "$CANDIDATE_SHA^2")" --source-sha "$SOURCE_SHA" || fail "Candidate graph verification failed."
+          python3 scripts/narupilot/patch_stack.py verify --channel "$CHANNEL" --base "$SOURCE_SHA" --expected "$CANDIDATE_SHA" || fail "Candidate does not match the exact ordered patch series."
+
+          (cd "$FINAL_ARTIFACT" && sha256sum -c SHA256SUMS) || fail "Final prebuilt checksum validation failed."
+          jq -e --arg channel "$CHANNEL" --arg candidate "$CANDIDATE_SHA" \
+            --arg source "$SOURCE_SHA" --arg staging "$STAGING_SHA" --arg patchset "$PATCHSET_SHA" \
+            --arg version "$STAGING_VERSION" \
+            '.channel == $channel and .candidate_sha == $candidate and .source_sha == $source and .staging_sha == $staging and .patchset_sha == $patchset and .staging_version == $version and .device_distribution_eligible == "false"' \
+            "$FINAL_ARTIFACT/provenance.json" >/dev/null || fail "Final artifact provenance does not match the exact validated channel input or device gate."
+
+          git fetch --no-tags origin \
+            +refs/heads/upstream:refs/remotes/origin/upstream \
+            "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH" || fail "Could not fetch permanent source refs."
+          [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "Accepted upstream changed after channel validation."
+          current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
+          [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
+          if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
+            hooks="$RUNNER_TEMP/narupilot-publisher-no-hooks"
+            mkdir -p "$hooks"
+            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              -c core.hooksPath="$hooks" push --porcelain origin "$CANDIDATE_SHA:refs/heads/$TARGET_BRANCH" || \
+              fail "Could not fast-forward $TARGET_BRANCH. The run-scoped artifact is retained and the next intake can safely retry."
+          fi
+          published=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/$TARGET_BRANCH" --jq '.object.sha')
+          [[ "$published" == "$CANDIDATE_SHA" ]] || fail "$TARGET_BRANCH does not point at the exact tested candidate."
+          archive_sha=$(jq -r .artifact_sha256 "$FINAL_ARTIFACT/provenance.json")
+          [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]] || fail "Published prebuilt checksum is malformed."
+          { echo "## $CHANNEL source publication"; echo; \
+             echo "- Candidate SHA: \`$published\` (fast-forward only)"; \
+             echo "- Accepted upstream: \`$SOURCE_SHA\`"; \
+             echo "- Patch set: \`$PATCHSET_SHA\`"; \
+             echo "- Run-scoped prebuilt SHA-256: \`$archive_sha\`"; \
+             echo "- Device installation/distribution: blocked pending eligibility evidence"; } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-stable-source:
+    name: Fast-forward validated stable source and publish provenance artifact
+    needs: [accept-staging-source, update-upstream-source, stable-channel]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.result == 'success' &&
+      needs.update-upstream-source.result == 'success' &&
+      needs.stable-channel.result == 'success' &&
+      needs.stable-channel.outputs.needs_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: narupilot-automation
+    concurrency:
+      group: narupilot-source-publish-stable
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out trusted main publisher code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+
+      - name: Fetch exact candidate bundle and validated channel artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ needs.stable-channel.outputs.bundle_artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Fetch final run-scoped prebuilt and provenance
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: narupilot-candidate-stable-${{ needs.stable-channel.outputs.candidate_sha }}
+          path: ${{ runner.temp }}/final-channel-artifact
+
+      - name: Revalidate exact channel candidate and fast-forward main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
+          CHANNEL: stable
+          TARGET_BRANCH: main
+          CANDIDATE_SHA: ${{ needs.stable-channel.outputs.candidate_sha }}
+          PARENT_SHA: ${{ needs.stable-channel.outputs.parent_sha }}
+          CANDIDATE_BASE_SHA: ${{ needs.stable-channel.outputs.candidate_base_sha }}
+          PATCHSET_SHA: ${{ needs.stable-channel.outputs.patchset_sha }}
+          SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
+          STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
+          STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
+          FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main staging workflow."
+          [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
+          [[ "$CHANNEL" == "stable" && "$TARGET_BRANCH" == "main" ]] || fail "Channel/target binding mismatch."
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$PARENT_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Validated candidate ancestry contains a malformed SHA."
+          [[ "$PATCHSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Validated patch-set fingerprint is malformed."
+          can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || fail "Token cannot read target repository permissions."
+          [[ "$can_push" == true ]] || fail "NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."
+
+          [[ -s "$BUNDLE" ]] || fail "Candidate bundle artifact is missing."
+          git bundle verify "$BUNDLE" || fail "Candidate bundle is incomplete."
+          git fetch --no-tags "$BUNDLE" "refs/narupilot/candidates/$CHANNEL:refs/narupilot/candidates/$CHANNEL" || fail "Could not load the candidate bundle."
+          [[ "$(git rev-parse "refs/narupilot/candidates/$CHANNEL")" == "$CANDIDATE_SHA" ]] || fail "Candidate bundle ref does not match the validated candidate SHA."
+          [[ "$(git rev-parse "$CANDIDATE_SHA^1")" == "$CANDIDATE_BASE_SHA" && "$CANDIDATE_BASE_SHA" == "$PARENT_SHA" ]] || fail "Candidate first parent does not preserve the captured $TARGET_BRANCH head."
+          git merge-base --is-ancestor "$SOURCE_SHA" "$CANDIDATE_SHA" || fail "Candidate does not retain the accepted sunnypilot source ancestry."
+          [[ "$(git show -s --format=%B "$CANDIDATE_SHA" | sed -n 's/^Narupilot-Patchset-SHA: //p' | head -1)" == "$PATCHSET_SHA" ]] || fail "Candidate metadata has a different patch-set fingerprint."
+          python3 scripts/narupilot/staging_pipeline.py verify-candidate-graph \
+            --candidate-sha "$CANDIDATE_SHA" --parent-sha "$CANDIDATE_BASE_SHA" \
+            --patched-sha "$(git rev-parse "$CANDIDATE_SHA^2")" --source-sha "$SOURCE_SHA" || fail "Candidate graph verification failed."
+          python3 scripts/narupilot/patch_stack.py verify --channel "$CHANNEL" --base "$SOURCE_SHA" --expected "$CANDIDATE_SHA" || fail "Candidate does not match the exact ordered patch series."
+
+          (cd "$FINAL_ARTIFACT" && sha256sum -c SHA256SUMS) || fail "Final prebuilt checksum validation failed."
+          jq -e --arg channel "$CHANNEL" --arg candidate "$CANDIDATE_SHA" \
+            --arg source "$SOURCE_SHA" --arg staging "$STAGING_SHA" --arg patchset "$PATCHSET_SHA" \
+            --arg version "$STAGING_VERSION" \
+            '.channel == $channel and .candidate_sha == $candidate and .source_sha == $source and .staging_sha == $staging and .patchset_sha == $patchset and .staging_version == $version and .device_distribution_eligible == "false"' \
+            "$FINAL_ARTIFACT/provenance.json" >/dev/null || fail "Final artifact provenance does not match the exact validated channel input or device gate."
+
+          git fetch --no-tags origin \
+            +refs/heads/upstream:refs/remotes/origin/upstream \
+            "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH" || fail "Could not fetch permanent source refs."
+          [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "Accepted upstream changed after channel validation."
+          current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
+          [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
+          if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
+            hooks="$RUNNER_TEMP/narupilot-publisher-no-hooks"
+            mkdir -p "$hooks"
+            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              -c core.hooksPath="$hooks" push --porcelain origin "$CANDIDATE_SHA:refs/heads/$TARGET_BRANCH" || \
+              fail "Could not fast-forward $TARGET_BRANCH. The run-scoped artifact is retained and the next intake can safely retry."
+          fi
+          published=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/$TARGET_BRANCH" --jq '.object.sha')
+          [[ "$published" == "$CANDIDATE_SHA" ]] || fail "$TARGET_BRANCH does not point at the exact tested candidate."
+          archive_sha=$(jq -r .artifact_sha256 "$FINAL_ARTIFACT/provenance.json")
+          [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]] || fail "Published prebuilt checksum is malformed."
+          { echo "## $CHANNEL source publication"; echo; \
+             echo "- Candidate SHA: \`$published\` (fast-forward only)"; \
+             echo "- Accepted upstream: \`$SOURCE_SHA\`"; \
+             echo "- Patch set: \`$PATCHSET_SHA\`"; \
+             echo "- Run-scoped prebuilt SHA-256: \`$archive_sha\`"; \
+             echo "- Device installation/distribution: blocked pending eligibility evidence"; } >> "$GITHUB_STEP_SUMMARY"

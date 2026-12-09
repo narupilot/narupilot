@@ -20,10 +20,29 @@ on:
         required: true
         type: string
       publish:
-        description: Permit trusted source/artifact publication after all gates (main caller only)
+        description: Permit trusted artifact publication after all gates (main caller only)
         required: false
         default: false
         type: boolean
+    outputs:
+      candidate_sha:
+        description: Exact candidate commit that passed channel validation
+        value: ${{ jobs.candidate.outputs.candidate_sha }}
+      parent_sha:
+        description: Channel ref head captured before candidate generation
+        value: ${{ jobs.candidate.outputs.parent_sha }}
+      candidate_base_sha:
+        description: First parent of the channel candidate
+        value: ${{ jobs.candidate.outputs.candidate_base_sha }}
+      patchset_sha:
+        description: Exact ordered patch-set fingerprint
+        value: ${{ jobs.candidate.outputs.patchset_sha }}
+      bundle_artifact:
+        description: Run-scoped candidate bundle artifact name
+        value: ${{ jobs.candidate.outputs.bundle_artifact }}
+      needs_build:
+        description: Whether this input requires a new channel candidate build
+        value: ${{ jobs.candidate.outputs.needs_build }}
 
 permissions:
   contents: read
@@ -528,10 +547,15 @@ jobs:
       needs.candidate.result == 'success' &&
       needs.linux-validation.result == 'success' &&
       needs.arm64-agnos-build.result == 'success'
+    outputs:
+      candidate_sha: ${{ needs.candidate.outputs.candidate_sha }}
+      parent_sha: ${{ needs.candidate.outputs.parent_sha }}
+      candidate_base_sha: ${{ needs.candidate.outputs.candidate_base_sha }}
+      patchset_sha: ${{ needs.candidate.outputs.patchset_sha }}
+      bundle_artifact: ${{ needs.candidate.outputs.bundle_artifact }}
+      needs_build: ${{ needs.candidate.outputs.needs_build }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment:
-      name: narupilot-automation
     concurrency:
       group: narupilot-publish-${{ inputs.channel }}
       cancel-in-progress: false
@@ -596,8 +620,7 @@ jobs:
           mkdir -p "$hooks"
           GIT_LFS_SKIP_SMUDGE=1 git -c core.hooksPath="$hooks" worktree add --quiet --detach "$candidate_worktree" "$CANDIDATE_SHA"
           # The trusted script comes from this workflow's main revision; it
-          # validates the candidate's catalog/series but candidate code never
-          # runs in this write-capable job.
+          # validates the candidate's catalog/series without executing candidate code.
           cp scripts/narupilot/patch_stack.py "$candidate_worktree/scripts/narupilot/patch_stack.py"
           python3 "$candidate_worktree/scripts/narupilot/patch_stack.py" list --channel "$CHANNEL"
           python3 "$candidate_worktree/scripts/narupilot/patch_stack.py" verify \
@@ -646,52 +669,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Fast-forward only this channel after artifact publication
-        id: update-ref
-        env:
-          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
-          CHANNEL: ${{ inputs.channel }}
-          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
-          PARENT_SHA: ${{ needs.candidate.outputs.parent_sha }}
-          TRUSTED_CALLER_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
-          TRUSTED_JOB_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-channel.yml@refs/heads/main
-          JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
+      - name: Record device distribution gate state
         run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF" == "refs/heads/main" ]] || { echo "::error::Ref publication is restricted to main-triggered workflow runs."; exit 1; }
-          [[ "$GITHUB_WORKFLOW_REF" == "$TRUSTED_CALLER_WORKFLOW_REF" ]] || { echo "::error::Caller is not the trusted main staging intake workflow."; exit 1; }
-          [[ "$JOB_WORKFLOW_REF" == "$TRUSTED_JOB_WORKFLOW_REF" ]] || { echo "::error::Publisher definition is not the trusted main reusable workflow."; exit 1; }
-          [[ -n "$GH_TOKEN" ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."; exit 1; }
-          can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || { echo "::error::Token cannot read target repository permissions."; exit 1; }
-          [[ "$can_push" == true ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."; exit 1; }
-          case "$CHANNEL" in dev) branch=dev ;; stable) branch=main ;; *) exit 1 ;; esac
-          git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
-          current=$(git rev-parse "refs/remotes/origin/$branch")
-          [[ "$current" == "$PARENT_SHA" ]] || { echo "::error::$branch raced after candidate artifact upload (expected $PARENT_SHA, found $current). The run-scoped candidate artifact is unpromoted; the next scheduled run will re-evaluate current refs. No force update was attempted."; exit 1; }
-          if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
-            hooks="$RUNNER_TEMP/publisher-no-hooks"
-            mkdir -p "$hooks"
-            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-              -c core.hooksPath="$hooks" push --porcelain origin "$CANDIDATE_SHA:refs/heads/$branch" || {
-                echo "::error::Could not fast-forward $branch. The candidate artifact remains run-scoped and unpromoted; the next scheduled run safely retries from current refs."
-                exit 1
-              }
-          fi
-          published=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/$branch" --jq '.object.sha')
-          [[ "$published" == "$CANDIDATE_SHA" ]] || { echo "::error::$branch does not point at the tested candidate after publication."; exit 1; }
-          {
-            echo "## $CHANNEL channel publication"
-            echo
-            echo "- Source: \`${{ inputs.source_sha }}\`"
-            echo "- Staging deployment: \`${{ inputs.staging_sha }}\` (${{ inputs.staging_version }})"
-            echo "- Candidate: \`$published\`"
-            echo "- Patch set: \`${{ needs.candidate.outputs.patchset_sha }}\`"
-            echo "- Source ref: \`$branch\` (fast-forward only)"
-            echo "- Prebuilt: run-scoped candidate Actions artifact (90-day retention); no installer/update/device path"
-            echo "- Device distribution refs \`dev-prebuilt\`/\`main-prebuilt\`: blocked pending comma four/AGNOS eligibility evidence"
-            echo "- Matching input is a no-op until 70 days; it then rebuilds to refresh the 90-day artifact before expiry"
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Source-ref publication is performed by the trusted main caller after this reusable workflow succeeds." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check comma four distribution eligibility
         id: device-distribution
@@ -709,75 +689,3 @@ jobs:
             echo "Device distribution remains blocked: trusted main eligibility evidence is incomplete."
             echo "- Distribution ref: not published; comma four, AGNOS, installer, and rollback evidence must be approved first." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-      - name: Publish eligible comma four prebuilt distribution ref
-        if: steps.device-distribution.outputs.eligible == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
-          CHANNEL: ${{ inputs.channel }}
-          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          STAGING_SHA: ${{ inputs.staging_sha }}
-          STAGING_VERSION: ${{ inputs.staging_version }}
-          PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
-          ARCHIVE: ${{ runner.temp }}/prebuilt/prebuilt.tar.gz
-          VERIFIED: ${{ runner.temp }}/prebuilt/verified-provenance.json
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF" == "refs/heads/main" ]] || { echo "::error::Device distribution is restricted to the trusted main branch."; exit 1; }
-          [[ -n "$GH_TOKEN" ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."; exit 1; }
-          can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || { echo "::error::Token cannot read target repository permissions."; exit 1; }
-          [[ "$can_push" == true ]] || { echo "::error::NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."; exit 1; }
-          [[ "$CHANNEL" == dev || "$CHANNEL" == stable ]] || { echo "::error::Unknown channel."; exit 1; }
-          [[ -s "$ARCHIVE" && -s "$VERIFIED" ]] || { echo "::error::Validated prebuilt archive/provenance is missing."; exit 1; }
-          [[ "$(jq -r .channel "$VERIFIED")" == "$CHANNEL" && \
-             "$(jq -r .candidate_sha "$VERIFIED")" == "$CANDIDATE_SHA" && \
-             "$(jq -r .source_sha "$VERIFIED")" == "$SOURCE_SHA" && \
-             "$(jq -r .staging_sha "$VERIFIED")" == "$STAGING_SHA" && \
-             "$(jq -r .patchset_sha "$VERIFIED")" == "$PATCHSET_SHA" ]] || {
-               echo "::error::Prebuilt provenance does not match the exact validated channel candidate."; exit 1;
-             }
-          distribution_branch=dev-prebuilt
-          [[ "$CHANNEL" == stable ]] && distribution_branch=main-prebuilt
-          archive_sha=$(sha256sum "$ARCHIVE" | awk '{print $1}')
-          git fetch --no-tags origin "refs/heads/$distribution_branch:refs/remotes/origin/$distribution_branch" 2>/dev/null || true
-          previous=$(git rev-parse "refs/remotes/origin/$distribution_branch" 2>/dev/null || true)
-          if [[ -n "$previous" ]]; then
-            previous_message=$(git show -s --format=%B "$previous")
-            if grep -Fxq "Narupilot-Candidate-SHA: $CANDIDATE_SHA" <<<"$previous_message" && \
-               grep -Fxq "Narupilot-Archive-SHA256: $archive_sha" <<<"$previous_message"; then
-              echo "Distribution ref $distribution_branch already contains this exact candidate/archive."
-              exit 0
-            fi
-          fi
-          provenance="$RUNNER_TEMP/device-release-provenance.json"
-          jq -n --arg channel "$CHANNEL" --arg candidate_sha "$CANDIDATE_SHA" \
-            --arg source_sha "$SOURCE_SHA" --arg staging_sha "$STAGING_SHA" \
-            --arg staging_version "$STAGING_VERSION" --arg patchset_sha "$PATCHSET_SHA" \
-            --arg archive_sha256 "$archive_sha" \
-            '{channel:$channel,candidate_sha:$candidate_sha,source_sha:$source_sha,staging_sha:$staging_sha,staging_version:$staging_version,patchset_sha:$patchset_sha,archive_sha256:$archive_sha256,eligibility_manifest:"narupilot/deployment/device-eligibility.json"}' > "$provenance"
-          tree_file="$RUNNER_TEMP/prebuilt-tree"
-          python3 scripts/narupilot/prebuilt_ref.py --repo "$GITHUB_WORKSPACE" \
-            --archive "$ARCHIVE" --provenance "$provenance" --output "$tree_file"
-          tree=$(cat "$tree_file")
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          message="$RUNNER_TEMP/prebuilt-commit-message"
-          hooks="$RUNNER_TEMP/publisher-no-hooks"
-          mkdir -p "$hooks"
-          printf 'chore: publish gated %s prebuilt %s\n\nNarupilot-Candidate-SHA: %s\nNarupilot-Source-SHA: %s\nNarupilot-Staging-SHA: %s\nNarupilot-Patchset-SHA: %s\nNarupilot-Archive-SHA256: %s\n' \
-            "$CHANNEL" "$CANDIDATE_SHA" "$CANDIDATE_SHA" "$SOURCE_SHA" "$STAGING_SHA" "$PATCHSET_SHA" "$archive_sha" > "$message"
-          if [[ -n "$previous" ]]; then
-            release_commit=$(git -c core.hooksPath="$RUNNER_TEMP/publisher-no-hooks" commit-tree "$tree" -p "$previous" -F "$message")
-          else
-            release_commit=$(git -c core.hooksPath="$RUNNER_TEMP/publisher-no-hooks" commit-tree "$tree" -F "$message")
-          fi
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-            -c core.hooksPath="$hooks" push --porcelain origin \
-            "$release_commit:refs/heads/$distribution_branch" || {
-              echo "::error::Could not update $distribution_branch with a non-force fast-forward; inspect the branch race and rerun."; exit 1;
-            }
-          published=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
-          [[ "$published" == "$release_commit" ]] || { echo "::error::$distribution_branch did not resolve to the validated release commit."; exit 1; }
-          echo "- Device distribution ref: \`$distribution_branch\` updated after approved eligibility gate; source refs remain separate." >> "$GITHUB_STEP_SUMMARY"
