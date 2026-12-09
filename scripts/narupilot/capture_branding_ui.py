@@ -104,7 +104,7 @@ def build_script(_pm, main_layout, variant):
     "rendered_class": class_name,
     "class_verified": True,
   }
-  Path(os.environ["NARUPILOT_HOME_REPORT"]).write_text(json.dumps(report, indent=2) + "\n")
+  Path(os.environ["NARUPILOT_HOME_REPORT"]).write_text(json.dumps(report, indent=2) + "\\n")
   return [(0, Event()), (90, Event())]
 
 replay_script.build_script = build_script
