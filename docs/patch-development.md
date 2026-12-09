@@ -34,7 +34,7 @@ Python은 `pyproject.toml`이 요구하는 3.12 버전을 사용합니다. LFS s
 
 ## 작업 브랜치와 제품 트리 준비
 
-PR 기준 브랜치는 `dev`입니다. 동일 저장소의 ready-for-review PR은 dev Linux CI 통과 후 trusted main `workflow_run` 컨트롤러가 현재 검증된 head SHA를 확인해 일반 merge 기반 auto-merge에 등록합니다. 운영 문서 PR도 main 대상 필수 검증과 같은 컨트롤러 경로를 따르며, main 대상 stable 편입은 명시 지시가 기록된 경우에만 허용 maintainer 목록에 의해 등록됩니다. 실패한 검사, 오래된 SHA, fork PR은 등록되지 않습니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
+PR 기준 브랜치는 `dev`입니다. 동일 저장소의 ready-for-review PR은 dev Linux CI 통과 후 trusted main `workflow_run` 컨트롤러가 현재 검증된 head SHA를 확인해 일반 merge 기반 auto-merge에 등록합니다. 운영 문서 PR도 main 대상 필수 검증과 같은 컨트롤러 경로를 따르며, main 대상 stable 편입은 명시 지시가 기록된 경우에만 허용 maintainer 목록에 의해 등록됩니다. 실패한 검사, 오래된 SHA, fork PR은 등록되지 않습니다. CI workflow, 자동 병합 컨트롤러, `scripts/narupilot/**`, `tests/narupilot/**` 같은 검증 신뢰 경로를 변경하는 PR은 자동 등록되지 않으며 독립 관리 검토가 필요합니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
 
 ```sh
 git fetch origin --prune

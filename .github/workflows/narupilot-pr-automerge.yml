@@ -14,7 +14,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   queue-eligible-pr:
@@ -25,13 +24,13 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: narupilot-automation
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - name: Queue only the exact current, trusted PR head
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
           RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           RUN_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
@@ -104,6 +103,16 @@ jobs:
             echo "PR head is no longer in the trusted repository."
             exit 0
           }
+
+          changed_files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/files" --jq '.[].filename')
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/narupilot-dev-ci.yml|.github/workflows/narupilot-main-ops-pr.yml|.github/workflows/narupilot-stable-approval.yml|.github/workflows/narupilot-pr-automerge.yml|.github/workflows/narupilot-channel.yml|.github/workflows/narupilot-rebuild.yml|.github/workflows/narupilot-staging.yml|scripts/narupilot/*|tests/narupilot/*)
+                echo "PR changes the trusted automation or its validation harness ($path); it is not eligible for automatic enrollment."
+                exit 0
+                ;;
+            esac
+          done <<<"$changed_files"
 
           case "$RUN_WORKFLOW_ID" in
             445609327)
