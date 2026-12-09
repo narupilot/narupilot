@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,64 +53,64 @@ def read_report(path: Path, source_sha: str) -> dict:
   return report
 
 
-REPLAY_BOOTSTRAP = textwrap.dedent("""
-  import json
-  import os
-  import runpy
-  import sys
-  import types
-  from pathlib import Path
+REPLAY_BOOTSTRAP = """
+import json
+import os
+import runpy
+import sys
+import types
+from pathlib import Path
 
-  default_home = os.environ.get("NARUPILOT_DEFAULT_HOME") == "1"
-  if default_home:
-    os.environ["SUNNYPILOT_UI"] = "1"
+default_home = os.environ.get("NARUPILOT_DEFAULT_HOME") == "1"
+if default_home:
+  os.environ["SUNNYPILOT_UI"] = "1"
 
-  from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import gui_app
 
-  if default_home:
-    init_window = gui_app.init_window
+if default_home:
+  init_window = gui_app.init_window
 
-    def init_with_default_home(*args, **kwargs):
-      init_window(*args, **kwargs)
-      # Upstream currently references BORDER_COLORS_SP with standard UI disabled.
-      # Load optional UI classes, then select the standard home before Mici import.
-      import openpilot.selfdrive.ui.onroad.augmented_road_view
-      gui_app.sunnypilot_ui = lambda: False
+  def init_with_default_home(*args, **kwargs):
+    init_window(*args, **kwargs)
+    # Upstream currently references BORDER_COLORS_SP with standard UI disabled.
+    # Load optional UI classes, then select the standard home before Mici import.
+    import openpilot.selfdrive.ui.onroad.augmented_road_view
+    gui_app.sunnypilot_ui = lambda: False
 
-    gui_app.init_window = init_with_default_home
+  gui_app.init_window = init_with_default_home
 
-  # Preserve replay.py's real Linux raylib initialization, layout, and render loop.
-  replay_script = types.ModuleType("openpilot.selfdrive.ui.tests.diff.replay_script")
+# Preserve replay.py's real Linux raylib initialization, layout, and render loop.
+replay_script = types.ModuleType("openpilot.selfdrive.ui.tests.diff.replay_script")
 
-  class Event:
-    setup = None
-    mouse_events = None
-    send_fn = None
+class Event:
+  setup = None
+  mouse_events = None
+  send_fn = None
 
-  def build_script(_pm, main_layout, variant):
-    home = main_layout._home_layout
-    class_name = f"{type(home).__module__}.{type(home).__qualname__}"
-    expected = os.environ["NARUPILOT_EXPECTED_HOME_CLASS"]
-    if class_name != expected:
-      raise RuntimeError(f"expected home class {expected}, got {class_name}")
+def build_script(_pm, main_layout, variant):
+  home = main_layout._home_layout
+  class_name = f"{type(home).__module__}.{type(home).__qualname__}"
+  expected = os.environ["NARUPILOT_EXPECTED_HOME_CLASS"]
+  if class_name != expected:
+    raise RuntimeError(f"expected home class {expected}, got {class_name}")
 
-    # Keep the title fully visible without changing any product code.
-    home._wake_pending = False
-    home._wake_start = None
-    report = {
-      "source_commit_sha": os.environ["NARUPILOT_SOURCE_COMMIT"],
-      "mode": "default" if default_home else "sunnypilot",
-      "replay_variant": variant,
-      "rendered_class": class_name,
-      "class_verified": True,
-    }
-    Path(os.environ["NARUPILOT_HOME_REPORT"]).write_text(json.dumps(report, indent=2) + "\n")
-    return [(0, Event()), (90, Event())]
+  # Keep the title fully visible without changing any product code.
+  home._wake_pending = False
+  home._wake_start = None
+  report = {
+    "source_commit_sha": os.environ["NARUPILOT_SOURCE_COMMIT"],
+    "mode": "default" if default_home else "sunnypilot",
+    "replay_variant": variant,
+    "rendered_class": class_name,
+    "class_verified": True,
+  }
+  Path(os.environ["NARUPILOT_HOME_REPORT"]).write_text(json.dumps(report, indent=2) + "\n")
+  return [(0, Event()), (90, Event())]
 
-  replay_script.build_script = build_script
-  sys.modules[replay_script.__name__] = replay_script
-  runpy.run_path("openpilot/selfdrive/ui/tests/diff/replay.py", run_name="__main__")
-""")
+replay_script.build_script = build_script
+sys.modules[replay_script.__name__] = replay_script
+runpy.run_path("openpilot/selfdrive/ui/tests/diff/replay.py", run_name="__main__")
+"""
 
 
 def verify_operational_management() -> list[str]:
