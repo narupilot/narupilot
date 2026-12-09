@@ -23,8 +23,8 @@ def run(command: list[str], env: dict[str, str]) -> None:
 
 def extract_frame(video: Path, png: Path) -> None:
   run([
-    "ffmpeg", "-v", "error", "-y", "-i", str(video),
-    "-vf", f"select=eq(n\\,{FRAME})", "-vsync", "0", "-frames:v", "1", str(png),
+    "ffmpeg", "-v", "error", "-y", "-ss", f"{FRAME / 60:.3f}", "-i", str(video),
+    "-frames:v", "1", str(png),
   ], os.environ.copy())
   if not png.is_file() or png.stat().st_size < 1024:
     raise RuntimeError(f"raylib replay did not produce a usable screenshot: {png}")
