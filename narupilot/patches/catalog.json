@@ -153,6 +153,22 @@
           }
         }
       ]
+    },
+    {
+      "id": "0001-branding",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/0001-branding/1.0.0.patch",
+          "sha256": "a5dc1711bda7a5b9067e2dbd7ba5a855884f410c3d97249879c4817cfa279b9c",
+          "source_commit": "7892ef827a7be3f86205ee77cd4599aae2d72d63",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental",
+            "evidence": "신규 제품 패치; 사용자가 dev.series 편입을 요청했으며 stable 편입은 승인하지 않음."
+          }
+        }
+      ]
     }
   ],
   "migration": {
