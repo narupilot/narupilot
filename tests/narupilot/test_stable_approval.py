@@ -2,9 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from scripts.narupilot.stable_approval import ApprovalError, validate_transition
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 APPROVER = "release-maintainer"
@@ -199,6 +208,152 @@ class StableApprovalTests(unittest.TestCase):
         new_artifacts={**self.old_artifacts, self.feature_v1[2]: self.feature_v1[1]},
         changed={"narupilot/patches/catalog.json", "narupilot/patches/stable.series", self.feature_v1[2]},
       )
+
+
+class StableApprovalCliIntegrationTests(unittest.TestCase):
+  """Run the real approval CLI from a clean Git environment and fixture repo."""
+
+  def test_cli_replays_and_cleans_worktree_without_global_identity_or_lfs(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-stable-cli-") as temp_dir:
+      temp = Path(temp_dir)
+      repo = temp / "repo"
+      repo.mkdir()
+
+      def git(*args: str) -> str:
+        env = os.environ.copy()
+        env["GIT_LFS_SKIP_SMUDGE"] = "1"
+        result = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+      def write(name: str, content: str) -> None:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+      def commit(message: str) -> str:
+        git("add", "-A")
+        git("commit", "--quiet", "--no-gpg-sign", "-m", message)
+        return git("rev-parse", "HEAD")
+
+      git("init", "--quiet", "--initial-branch=upstream")
+      git("config", "user.name", "Fixture author")
+      git("config", "user.email", "fixture-author@example.invalid")
+      write("product.txt", "mode=stock\nassist=stock\n")
+      write(".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n")
+      write("asset.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:" + "a" * 64 + "\nsize 1\n")
+      upstream_sha = commit("isolated upstream baseline")
+
+      git("switch", "--quiet", "-c", "patch-source")
+      write("product.txt", "mode=stock\nassist=narupilot\n")
+      source_patch_sha = commit("fixture product patch")
+      patch = subprocess.run(
+        ["git", "format-patch", "-1", "--binary", "--full-index", "--no-signature", "--stdout", source_patch_sha],
+        cwd=repo, env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"}, capture_output=True, check=True,
+      ).stdout
+      git("switch", "--quiet", "upstream")
+      git("switch", "--quiet", "-c", "upstream-conflict")
+      write("product.txt", "mode=stock\nassist=conflicting-upstream-change\n")
+      conflict_sha = commit("upstream conflicts with fixture patch")
+      git("switch", "--quiet", "upstream")
+
+      patch_rel = "narupilot/patches/versions/example-feature/1.0.0.patch"
+      patch_path = repo / patch_rel
+      patch_path.parent.mkdir(parents=True, exist_ok=True)
+      patch_path.write_bytes(patch)
+      approval = {"status": "experimental"}
+      record = {
+        "version": "1.0.0",
+        "file": "versions/example-feature/1.0.0.patch",
+        "sha256": hashlib.sha256(patch).hexdigest(),
+        "source_commit": source_patch_sha,
+        "depends_on": [],
+        "approval": approval,
+      }
+      catalog_path = repo / "narupilot/patches/catalog.json"
+      catalog_path.parent.mkdir(parents=True, exist_ok=True)
+      catalog_path.write_text(json.dumps({"schema_version": 1, "patches": [{"id": "example-feature", "versions": [record]}]}, sort_keys=True) + "\n", encoding="utf-8")
+      write("narupilot/patches/dev.series", "example-feature@1.0.0\n")
+      write("narupilot/patches/stable.series", "# no approved patches yet\n")
+      write("narupilot/patches/operational-files.txt", "narupilot/patches/**\nscripts/narupilot/**\n")
+      write("narupilot/patches/suppressed-upstream-workflows.json", '{"schema_version":1,"suppressed":[]}\n')
+
+      tools = repo / "scripts/narupilot"
+      tools.mkdir(parents=True, exist_ok=True)
+      shutil.copy2(REPO_ROOT / "scripts/narupilot/stable_approval.py", tools / "stable_approval.py")
+      patch_stack_source = (REPO_ROOT / "scripts/narupilot/patch_stack.py").read_text(encoding="utf-8")
+      manifest_start = patch_stack_source.index("OPERATIONAL_MIGRATION_MANIFEST: dict[str, dict[str, str]] = {")
+      manifest_end = patch_stack_source.index("\n\n\nclass PatchStackError", manifest_start)
+      patch_stack_source = patch_stack_source[:manifest_start] + "OPERATIONAL_MIGRATION_MANIFEST: dict[str, dict[str, str]] = {}" + patch_stack_source[manifest_end:]
+      (tools / "patch_stack.py").write_text(patch_stack_source, encoding="utf-8")
+
+      git("switch", "--quiet", "-c", "main")
+      base_sha = commit("stable approval base")
+
+      git("switch", "--quiet", "-c", "dev")
+      write("dev-ci-marker.txt", "successful exact dev CI fixture\n")
+      dev_sha = commit("dev CI validated patch snapshot")
+
+      git("switch", "--quiet", "main")
+      approved = dict(record)
+      approved["approval"] = {
+        "status": "approved",
+        "approved_by": "fixture-maintainer",
+        "approved_at": "2026-12-09",
+        "evidence": "isolated CLI end-to-end fixture",
+        "dev_ci_sha": dev_sha,
+        "dev_ci_run_id": "12345",
+      }
+      catalog_path.write_text(json.dumps({"schema_version": 1, "patches": [{"id": "example-feature", "versions": [approved]}]}, sort_keys=True) + "\n", encoding="utf-8")
+      write("narupilot/patches/stable.series", "example-feature@1.0.0\n")
+      head_sha = commit("approve fixture patch")
+
+      # Remove the local identity used to construct the fixture commits. The
+      # subprocess also has no system/global Git config, so replay must supply
+      # its temporary committer identity explicitly.
+      git("config", "--unset", "user.name")
+      git("config", "--unset", "user.email")
+      before = git("worktree", "list", "--porcelain")
+      clean_home = temp / "home"
+      clean_home.mkdir()
+      empty_global_config = temp / "empty-gitconfig"
+      empty_global_config.write_text("", encoding="utf-8")
+      clean_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+      clean_env.update({
+        "HOME": str(clean_home),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(empty_global_config),
+        "GIT_LFS_SKIP_SMUDGE": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+      })
+      cli = subprocess.run(
+        [sys.executable, str(tools / "stable_approval.py"), "--base", base_sha,
+         "--head", head_sha, "--dev", dev_sha, "--approver", "fixture-maintainer",
+         "--dev-ci-succeeded", "--dev-ci-run-id", "12345", "--upstream", upstream_sha],
+        cwd=repo, env=clean_env, capture_output=True, text=True,
+      )
+      self.assertEqual(cli.returncode, 0, cli.stderr + cli.stdout)
+      self.assertRegex(cli.stdout, r"stable approval transition valid: 1 selected refs; replay candidate [0-9a-f]{40}")
+      after = git("worktree", "list", "--porcelain")
+      self.assertEqual(after, before)
+      self.assertNotIn("narupilot-stable-replay-", after)
+
+      # The replay commit was created without user.name/email config. Verify
+      # git am retained the patch's original author despite the synthetic
+      # committer identity used only for candidate construction.
+      candidate_sha = re.search(r"replay candidate ([0-9a-f]{40})", cli.stdout).group(1)
+      author = git("show", "-s", "--format=%an <%ae>", candidate_sha)
+      self.assertEqual(author, "Fixture author <fixture-author@example.invalid>")
+
+      failed_replay = subprocess.run(
+        [sys.executable, str(tools / "stable_approval.py"), "--base", base_sha,
+         "--head", head_sha, "--dev", dev_sha, "--approver", "fixture-maintainer",
+         "--dev-ci-succeeded", "--dev-ci-run-id", "12345", "--upstream", conflict_sha],
+        cwd=repo, env=clean_env, capture_output=True, text=True,
+      )
+      self.assertNotEqual(failed_replay.returncode, 0)
+      self.assertIn("stable patch replay failed", failed_replay.stderr)
+      self.assertEqual(git("worktree", "list", "--porcelain"), before)
 
 
 if __name__ == "__main__":

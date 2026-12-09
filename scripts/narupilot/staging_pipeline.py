@@ -6,6 +6,7 @@ workflow owns authenticated, non-force ref updates after validation succeeds.
 
 from __future__ import annotations
 
+import os
 import argparse
 from datetime import UTC, datetime
 import hashlib
@@ -75,14 +76,37 @@ def inspect_staging(staging_sha: str, master_ref: str, mirror_ref: str, cwd: Pat
   }
 
 
-def patchset_fingerprint(root: Path, channel: str) -> str:
+def verify_current_staging(expected_staging_sha: str, expected_source_sha: str,
+                           expected_version: str, staging_ref: str,
+                           master_ref: str, cwd: Path | None = None) -> dict[str, str]:
+  """Fail if the official staging snapshot or its mapped source changed during a build."""
+  if not SHA_RE.fullmatch(expected_staging_sha) or not SHA_RE.fullmatch(expected_source_sha):
+    raise PipelineError("expected staging/source SHA is malformed")
+  current_stage = _git("rev-parse", f"{staging_ref}^{{commit}}", cwd=cwd)
+  if current_stage != expected_staging_sha:
+    raise PipelineError(f"official staging moved during the build ({expected_staging_sha} -> {current_stage})")
+  metadata = parse_staging_metadata(_git("show", "-s", "--format=%B", current_stage, cwd=cwd))
+  master_tip = _git("rev-parse", f"{master_ref}^{{commit}}", cwd=cwd)
+  if not _is_ancestor(metadata["source_sha"], master_tip, cwd):
+    raise PipelineError("official staging source is no longer reachable from master")
+  if metadata["source_sha"] != expected_source_sha or metadata["staging_version"] != expected_version:
+    raise PipelineError("official staging metadata changed after candidate validation")
+  return {"staging_sha": current_stage, **metadata, "master_tip": master_tip}
+
+
+def patchset_fingerprint(root: Path, channel: str, patch_root_override: Path | None = None) -> str:
   if channel not in {"dev", "stable"}:
     raise PipelineError(f"unknown channel: {channel}")
   checker = root / "scripts/narupilot/patch_stack.py"
-  result = subprocess.run([sys.executable, str(checker), "list", "--channel", channel], cwd=root, text=True, capture_output=True)
+  patch_root = (patch_root_override or Path(os.environ.get(
+    "NARUPILOT_PATCH_ROOT", str(root / "narupilot/patches")
+  ))).resolve()
+  env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_LFS_SKIP_PUSH="1",
+             NARUPILOT_PATCH_ROOT=str(patch_root))
+  result = subprocess.run([sys.executable, str(checker), "list", "--channel", channel],
+                          cwd=root, env=env, text=True, capture_output=True)
   if result.returncode:
     raise PipelineError(f"{channel} patch catalog is invalid: {result.stderr.strip() or result.stdout.strip()}")
-  patch_root = root / "narupilot/patches"
   catalog: dict[str, Any] = json.loads((patch_root / "catalog.json").read_text(encoding="utf-8"))
   versions = {item["id"]: {v["version"]: v for v in item["versions"]} for item in catalog["patches"]}
   series = (patch_root / f"{channel}.series").read_bytes()
@@ -157,6 +181,82 @@ def verify_candidate_graph(candidate_sha: str, parent_sha: str, patched_sha: str
   return {"candidate_sha": candidate_sha, "parent_sha": parent_sha, "patched_sha": patched_sha, "source_sha": source_sha}
 
 
+def validate_dev_publish(repo: Path, candidate_sha: str, parent_sha: str,
+                         dev_patch_sha: str, source_sha: str, patchset_sha: str,
+                         snapshot: Path) -> dict[str, str]:
+  """Run the exact read-only dev candidate checks immediately before publication."""
+  repo = repo.resolve()
+  for label, value in (("candidate", candidate_sha), ("parent", parent_sha),
+                       ("dev patch source", dev_patch_sha), ("accepted source", source_sha)):
+    if not SHA_RE.fullmatch(value):
+      raise PipelineError(f"{label} must be a full commit SHA")
+  if not re.fullmatch(r"[0-9a-f]{64}", patchset_sha):
+    raise PipelineError("dev patch-set fingerprint must be a 64-character SHA-256")
+  if parent_sha != dev_patch_sha:
+    raise PipelineError("candidate parent differs from the dev patch source captured at intake")
+
+  env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_LFS_SKIP_PUSH="1")
+  fetch = subprocess.run(
+    ["git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "origin",
+     "+refs/heads/dev:refs/remotes/origin/dev"], cwd=repo, env=env,
+    text=True, capture_output=True,
+  )
+  if fetch.returncode:
+    raise PipelineError(f"could not recheck origin/dev before publication: {fetch.stderr.strip()}")
+  current_dev = _git("rev-parse", "refs/remotes/origin/dev^{commit}", cwd=repo)
+  if current_dev != dev_patch_sha:
+    raise PipelineError(f"origin/dev moved before publication ({dev_patch_sha} -> {current_dev})")
+
+  snapshot_check = subprocess.run(
+    [sys.executable, str(repo / "scripts/narupilot/patch_snapshot.py"), "verify",
+     "--destination", str(snapshot.resolve()), "--commit-sha", dev_patch_sha],
+    cwd=repo, env=env, text=True, capture_output=True,
+  )
+  if snapshot_check.returncode:
+    raise PipelineError(f"dev patch snapshot failed integrity validation: {snapshot_check.stderr.strip()}")
+
+  graph = _git("rev-list", "--parents", "-n", "1", candidate_sha, cwd=repo).split()
+  if len(graph) != 3:
+    raise PipelineError("dev candidate must have exactly two parents")
+  verify_candidate_graph(candidate_sha, graph[1], graph[2], source_sha, cwd=repo)
+  if graph[1] != dev_patch_sha:
+    raise PipelineError("dev candidate first parent differs from the exact captured dev patch source")
+  metadata = _git("show", "-s", "--format=%B", candidate_sha, cwd=repo).splitlines()
+  if f"Narupilot-Patchset-SHA: {patchset_sha}" not in metadata:
+    raise PipelineError("candidate metadata does not bind the validated dev patch-set fingerprint")
+  if f"Narupilot-Source-SHA: {source_sha}" not in metadata:
+    raise PipelineError("candidate metadata does not bind the accepted upstream source SHA")
+
+  patch_root = snapshot.resolve() / "narupilot/patches"
+  env["NARUPILOT_PATCH_ROOT"] = str(patch_root)
+  checker = repo / "scripts/narupilot/patch_stack.py"
+  for command in (
+    [sys.executable, str(checker), "list", "--channel", "dev"],
+    [sys.executable, str(checker), "verify", "--channel", "dev", "--base", source_sha,
+     "--expected", candidate_sha],
+  ):
+    result = subprocess.run(command, cwd=repo, env=env, text=True, capture_output=True)
+    if result.returncode:
+      detail = result.stderr.strip() or result.stdout.strip()
+      raise PipelineError(f"canonical dev patch validation failed: {detail}")
+  actual_fingerprint = patchset_fingerprint(repo, "dev", patch_root_override=patch_root)
+  if actual_fingerprint != patchset_sha:
+    raise PipelineError("downloaded dev patch snapshot fingerprint differs from candidate metadata")
+  fetch = subprocess.run(
+    ["git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "origin",
+     "+refs/heads/dev:refs/remotes/origin/dev"], cwd=repo, env=env,
+    text=True, capture_output=True,
+  )
+  if fetch.returncode:
+    raise PipelineError(f"could not recheck origin/dev after replay before publication: {fetch.stderr.strip()}")
+  final_dev = _git("rev-parse", "refs/remotes/origin/dev^{commit}", cwd=repo)
+  if final_dev != dev_patch_sha:
+    raise PipelineError(f"origin/dev moved during publish validation ({dev_patch_sha} -> {final_dev})")
+  return {"candidate_sha": candidate_sha, "dev_patch_sha": dev_patch_sha,
+          "source_sha": source_sha, "patchset_sha": patchset_sha,
+          "snapshot_manifest": snapshot_check.stdout.strip()}
+
+
 def candidate_tree(candidate_sha: str, cwd: Path | None = None) -> str:
   tree = _git("rev-parse", f"{candidate_sha}^{{tree}}", cwd=cwd)
   if not re.fullmatch(r"[0-9a-f]{40,64}", tree):
@@ -192,6 +292,51 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
   if len(checksum_line) != 2 or checksum_line[0] != expected_checksum or checksum_line[1] != "prebuilt.tar.gz":
     raise PipelineError("candidate prebuilt checksum does not match the archive bytes")
   return {**actual, "artifact_sha256": expected_checksum}
+
+
+DEV_CI_WORKFLOW_ID = 445609327
+
+
+def validate_dev_ci_event(event: dict[str, Any], repository: str, current_dev_sha: str) -> str:
+  """Trust only the successful current push run of narupilot dev Linux CI."""
+  run = event.get("workflow_run") if isinstance(event, dict) else None
+  if not isinstance(run, dict):
+    raise PipelineError("workflow_run event payload is malformed")
+  expected = {
+    "name": "narupilot dev Linux CI",
+    "workflow_id": DEV_CI_WORKFLOW_ID,
+    "event": "push",
+    "head_branch": "dev",
+    "conclusion": "success",
+  }
+  for key, value in expected.items():
+    if run.get(key) != value:
+      raise PipelineError(f"workflow_run {key} does not identify a successful trusted dev CI")
+  head_repository = run.get("head_repository")
+  if not isinstance(head_repository, dict) or head_repository.get("full_name") != repository:
+    raise PipelineError("workflow_run did not originate from this repository")
+  head_sha = run.get("head_sha")
+  if not isinstance(head_sha, str) or not SHA_RE.fullmatch(head_sha):
+    raise PipelineError("workflow_run head SHA is malformed")
+  if current_dev_sha != head_sha:
+    raise PipelineError("dev moved after CI succeeded; workflow_run is stale")
+  return head_sha
+
+
+def operational_source_branch(channel: str) -> str:
+  """Return the matching permanent source branch for operational-file restoration."""
+  if channel not in {"dev", "stable"}:
+    raise PipelineError(f"unknown channel: {channel}")
+  return "dev" if channel == "dev" else "main"
+
+
+def validate_channel_patch_source(channel: str, dev_patch_sha: str | None) -> None:
+  if channel not in {"dev", "stable"}:
+    raise PipelineError(f"unknown channel: {channel}")
+  if dev_patch_sha and channel != "dev":
+    raise PipelineError("dev-only patch snapshots are forbidden in stable")
+  if dev_patch_sha and not SHA_RE.fullmatch(dev_patch_sha):
+    raise PipelineError("dev patch source SHA is malformed")
 
 
 def channel_publishable(common_source_ok: bool, channel_gates: dict[str, str]) -> bool:
@@ -278,6 +423,14 @@ def main(argv: list[str] | None = None) -> int:
   graph.add_argument("--parent-sha", required=True)
   graph.add_argument("--patched-sha", required=True)
   graph.add_argument("--source-sha", required=True)
+  publish_check = sub.add_parser("validate-dev-publish")
+  publish_check.add_argument("--repo", type=Path, required=True)
+  publish_check.add_argument("--candidate-sha", required=True)
+  publish_check.add_argument("--parent-sha", required=True)
+  publish_check.add_argument("--dev-patch-sha", required=True)
+  publish_check.add_argument("--source-sha", required=True)
+  publish_check.add_argument("--patchset-sha", required=True)
+  publish_check.add_argument("--snapshot", type=Path, required=True)
   gate = sub.add_parser("device-gate")
   gate.add_argument("--evidence", type=Path)
   gate.add_argument("--channel", choices=("dev", "stable"))
@@ -297,13 +450,39 @@ def main(argv: list[str] | None = None) -> int:
   decision.add_argument("--now-epoch", type=int)
   decision.add_argument("--device-ref-matches", choices=("true", "false"), default="true")
   decision.add_argument("--artifact-exists", choices=("true", "false"), default="true")
+  verify_dev = sub.add_parser("verify-dev-ci-event")
+  verify_dev.add_argument("--event-file", type=Path, required=True)
+  verify_dev.add_argument("--repository", required=True)
+  verify_dev.add_argument("--current-dev-sha", required=True)
+  ops_branch = sub.add_parser("operational-source-branch")
+  ops_branch.add_argument("--channel", choices=("dev", "stable"), required=True)
+  patch_source = sub.add_parser("validate-channel-patch-source")
+  patch_source.add_argument("--channel", choices=("dev", "stable"), required=True)
+  patch_source.add_argument("--dev-patch-sha", default="")
+  recheck = sub.add_parser("verify-current-staging")
+  recheck.add_argument("--expected-staging-sha", required=True)
+  recheck.add_argument("--expected-source-sha", required=True)
+  recheck.add_argument("--expected-version", required=True)
+  recheck.add_argument("--staging-ref", required=True)
+  recheck.add_argument("--master-ref", required=True)
   artifact = sub.add_parser("verify-build-provenance")
   artifact.add_argument("--artifact-dir", type=Path, required=True)
   for key in ("channel", "candidate-sha", "source-sha", "staging-sha", "patchset-sha"):
     artifact.add_argument(f"--{key}", required=True)
   args = parser.parse_args(argv)
   try:
-    if args.command == "inspect-staging":
+    if args.command == "operational-source-branch":
+      print(operational_source_branch(args.channel))
+    elif args.command == "validate-channel-patch-source":
+      validate_channel_patch_source(args.channel, args.dev_patch_sha or None)
+      print("ok")
+    elif args.command == "verify-current-staging":
+      print(json.dumps(verify_current_staging(args.expected_staging_sha, args.expected_source_sha,
+                                              args.expected_version, args.staging_ref, args.master_ref), sort_keys=True))
+    elif args.command == "verify-dev-ci-event":
+      event = json.loads(args.event_file.read_text(encoding="utf-8"))
+      print(validate_dev_ci_event(event, args.repository, args.current_dev_sha))
+    elif args.command == "inspect-staging":
       result = inspect_staging(args.staging_sha, args.master_ref, args.mirror_ref)
       print(json.dumps(result, sort_keys=True))
     elif args.command == "patchset-fingerprint":
@@ -323,6 +502,10 @@ def main(argv: list[str] | None = None) -> int:
       print(result)
     elif args.command == "verify-candidate-graph":
       print(json.dumps(verify_candidate_graph(args.candidate_sha, args.parent_sha, args.patched_sha, args.source_sha), sort_keys=True))
+    elif args.command == "validate-dev-publish":
+      print(json.dumps(validate_dev_publish(args.repo, args.candidate_sha, args.parent_sha,
+                                            args.dev_patch_sha, args.source_sha,
+                                            args.patchset_sha, args.snapshot), sort_keys=True))
     elif args.command == "verify-build-provenance":
       expected = {
         "channel": args.channel,
