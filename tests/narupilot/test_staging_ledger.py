@@ -82,7 +82,7 @@ class LedgerTests(unittest.TestCase):
     digest = hashlib.sha256(b"investigation").hexdigest()
     m.resolve_regression(self.path, obs["observation_id"], "maintainer",
                          "https://github.com/narupilot/narupilot/issues/42",
-                         digest, "keep_hold", T2)
+                         digest, "keep_hold", T2, "investigation")
     with self.assertRaises(m.LedgerError):
       m.latest_rebuild_baseline(self.path)
     m.resolve_regression(self.path, obs["observation_id"], "maintainer",
