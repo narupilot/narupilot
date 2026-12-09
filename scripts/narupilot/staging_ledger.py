@@ -485,8 +485,6 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--run-id", required=True)
     command.add_argument("--run-url", required=True)
     command.add_argument("--event", required=True)
-  for option in ("workflow-ref", "workflow-sha", "run-id", "run-url", "event"):
-    sub.choices["latest-rebuild-baseline"].add_argument(f"--{option}")
   args = parser.parse_args(argv)
   try:
     if args.command == "import-reviewed-resolutions":
