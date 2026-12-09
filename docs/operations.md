@@ -16,7 +16,7 @@
 | Workflow | 목적과 트리거 | 쓰기·검증 경계 |
 | --- | --- | --- |
 | [narupilot stable patch approval (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-stable-approval.yml) | stable 변경 파일을 포함한 `main` 대상 PR | 권한 없는 읽기 전용 job이 현재 dev의 exact version, patch hash, 의존성, 승인 불변성 및 stable 전체 replay를 검사합니다. 승인 PR 병합은 채널 산출물 게시를 뜻하지 않습니다. |
-| [narupilot staging intake (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging.yml) | 매시 예약 실행 또는 `main` 전용 수동 실행으로 현재 sunnypilot staging을 확인하고 기준선을 수용 | staging 원본 매핑, master 도달 가능성, upstream 역행, ledger/hold와 경쟁 상태를 확인합니다. trusted main job만 source ref/ledger 태그를 기록합니다. |
+| [narupilot staging intake (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging.yml) | 매시 예약 실행 또는 `main` 전용 수동 실행으로 현재 sunnypilot staging을 확인하고 기준선을 수용 | staging 원본 매핑, master 도달 가능성, upstream 역행, ledger/hold와 경쟁 상태를 확인합니다. trusted main job만 `upstream` source ref/ledger 태그를 기록하고, dev/main channel source는 필수 검증이 걸린 PR로 통합합니다. |
 | [narupilot accepted-baseline rebuild (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-rebuild.yml) | 패치 카탈로그·series 변경, `main` 수동 실행, 성공한 동일 저장소 `dev` push Linux CI 이후 실행 | 새 staging을 수용하지 않고 마지막 승인 baseline을 다시 검증합니다. intake와 같은 ledger hold 정책을 적용합니다. |
 | [narupilot staging mapping dry run (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging-dry-run.yml) | 수동 read-only 출처/계보 확인 | ref, ledger, artifact 및 기기를 변경하지 않습니다. |
 | [narupilot channel candidate (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-channel.yml) | trusted caller가 dev·stable을 각각 호출 | 패치 재생, Linux/ARM64·AGNOS 검증, provenance 생성 및 채널별 artifact 업로드를 권한 없는 job에서 수행합니다. publisher가 게시 전 SHA/ref를 다시 확인합니다. |
@@ -24,9 +24,9 @@
 
 ## PR 자동 병합
 
-`narupilot trusted PR auto-merge`는 `main`에 존재하는 `workflow_run` 컨트롤러입니다. 성공한 `narupilot dev Linux CI`, `narupilot main operations PR validation`, `narupilot stable patch approval CI`만 받으며, 고정 workflow ID와 완료 결과를 확인하고 검증 실행의 head SHA와 현재 열린 동일 저장소 PR의 head가 정확히 일치하는지 다시 조회합니다. dev CI는 dev 대상만, main 검증은 허용된 maintainer의 main 대상 PR만 native merge-commit auto-merge에 등록합니다. 컨트롤러는 PR 코드를 실행하거나 checkout하지 않으며 ref를 직접 갱신하지 않습니다. GitHub ruleset이 필수 체크와 브랜치 최신성을 확인하고 일반 merge를 수행합니다. workflow_run 실패, 검증 실패, 오래된 head, fork, draft, 대상 브랜치 불일치이면 자동 등록하지 않습니다. 동일 SHA에서 여러 체크 완료 이벤트가 겹쳐도 재조회와 GitHub native auto-merge의 멱등 등록으로 처리하며, 이미 `merge` 방식으로 등록된 요청은 그대로 둡니다. auto-merge 권한은 `narupilot-automation` 환경으로 제한된 `NARUPILOT_AUTOMATION_TOKEN`에서만 가져옵니다. dev/main CI workflow, auto-merge controller, `scripts/narupilot/**`, `tests/narupilot/**` 변경은 PR 자동 등록에서 제외됩니다. 이 신뢰 경로 변경은 별도 검토와 관리자의 native auto-merge 등록이 필요합니다. main 대상 stable 편입은 명시적 지시가 PR에 반영된 뒤 필수 검증과 동일 자동 병합 흐름을 따릅니다.
+`narupilot trusted PR auto-merge`는 `main`에 존재하는 `workflow_run` 컨트롤러입니다. 성공한 `narupilot dev Linux CI`, `narupilot main operations PR validation`, `narupilot stable patch approval CI`만 받으며, 고정 workflow ID와 완료 결과를 확인하고 검증 실행의 head SHA와 현재 열린 동일 저장소 PR의 head가 정확히 일치하는지 다시 조회합니다. dev CI는 dev 대상만, main 검증은 허용된 maintainer의 main 대상 PR만 native merge-commit auto-merge에 등록합니다. 컨트롤러는 PR 코드를 실행하거나 checkout하지 않으며 ref를 직접 갱신하지 않습니다. GitHub ruleset이 필수 체크와 브랜치 최신성을 확인하고 일반 merge를 수행합니다. workflow_run 실패, 검증 실패, 오래된 head, fork, draft, 대상 브랜치 불일치이면 자동 등록하지 않습니다. `narupilot-publish-*` source PR은 이 controller의 자동 등록 대상에서 제외됩니다. channel publisher가 동일한 필수 checks를 기다리고 마지막 staging/source/target 재검증 후 일반 merge를 실행합니다. ruleset 거부나 경쟁 변경에서는 merge하지 않고 run-scoped artifact만 보존합니다. 동일 SHA에서 여러 체크 완료 이벤트가 겹쳐도 재조회와 GitHub native auto-merge의 멱등 등록으로 처리하며, 이미 `merge` 방식으로 등록된 요청은 그대로 둡니다. auto-merge 권한은 `narupilot-automation` 환경으로 제한된 `NARUPILOT_AUTOMATION_TOKEN`에서만 가져옵니다. dev/main CI workflow, auto-merge controller, `scripts/narupilot/**`, `tests/narupilot/**` 변경은 PR 자동 등록에서 제외됩니다. 이 신뢰 경로 변경은 별도 검토와 관리자의 native auto-merge 등록이 필요합니다. main 대상 stable 편입은 명시적 지시가 PR에 반영된 뒤 필수 검증과 동일 자동 병합 흐름을 따릅니다.
 
-패치 편입·버전 갱신·복원·제거 절차와 승인 PR 자료는 [패치 개발 안내](patch-development.md)를 따릅니다. 승인 PR 병합 후에는 stable 승인 카탈로그와 마지막 게시 제품 트리가 다를 수 있으며, 이 구간은 **게시 대기**입니다. accepted-baseline rebuild에서 stable 후보의 전체 검증과 trusted `main` fast-forward 게시가 성공하기 전까지 이전 정상 제품 소스와 산출물을 유지하고, 승인 버전을 게시 완료로 표시하지 않습니다.
+패치 편입·버전 갱신·복원·제거 절차와 승인 PR 자료는 [패치 개발 안내](patch-development.md)를 따릅니다. 승인 PR 병합 후에는 stable 승인 카탈로그와 마지막 게시 제품 트리가 다를 수 있으며, 이 구간은 **게시 대기**입니다. accepted-baseline rebuild에서 stable 후보의 전체 검증과 trusted publisher PR merge가 성공하기 전까지 이전 정상 제품 소스와 산출물을 유지하고, 승인 버전을 게시 완료로 표시하지 않습니다.
 
 staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecycle 잠금을 공유합니다. `workflow_run` 경로는 고정된 workflow ID/event/branch/repository를 확인하고 정확히 현재 `origin/dev`인 성공 push만 처리합니다.
 
@@ -86,7 +86,7 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 - accepted staging/source SHA와 채널 후보 SHA, patchset fingerprint
 - 채널별 필수 job의 성공/실패/취소/미실행 상태
 - 최종 run-scoped artifact 이름, `provenance.json`, `SHA256SUMS` 및 검증된 SHA-256
-- 게시 후 target source ref와 candidate SHA의 일치 여부
+- target source ref의 merge commit SHA, candidate 두 번째 부모 및 candidate와의 tree 일치 여부
 
 실패·취소·미실행 검증이 있으면 해당 채널 publisher가 도달하지 않았는지 확인하고 마지막 정상 산출물을 유지합니다. ARM64 job 내부 임시 archive와 최종 artifact를 혼동하지 않습니다. 최종 artifact의 `SHA256SUMS`를 내려받은 바이트와 대조하고, provenance의 채널·candidate·source·staging·patchset 값을 같은 run과 비교합니다. 불일치 artifact는 설치하지 않고 Actions run과 파일을 보존합니다.
 
@@ -101,7 +101,7 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 | ledger tag·해시·부모 오류 | 어떤 tag도 갱신/삭제하지 않습니다. Actions 로그, 원장 파일 SHA, ref/tag 결과를 보존하고 원장 보호 담당자에게 전달합니다. |
 | patch hash/dependency/replay 충돌 | source SHA, 충돌 경로, patch ID/version을 패치 담당자에게 전달합니다. 승인본을 수정하지 않으며 dev에서 새 버전으로 검증합니다. |
 | Linux 또는 ARM64/AGNOS 실패 | 실패 채널 게시를 유지하고 실패 단계의 정확한 run SHA를 보존합니다. 반대 채널은 독립 결과를 따릅니다. |
-| 게시 경쟁 또는 branch protection 거부 | 자동 재검증 결과를 확인하고 최신 ref를 다시 읽습니다. force push나 보호 규칙 해제 없이 원인만 수정해 새 검증을 수행합니다. |
+| 게시 경쟁 또는 branch protection 거부 | 생성된 source PR의 필수 checks와 publisher의 최신 ref 재검증 결과를 확인합니다. stale 후보는 merge되지 않으며, force push나 보호 규칙 해제 없이 새 후보를 검증합니다. |
 | 산출물 체크섬/provenance 불일치 | 해당 artifact를 부적격으로 처리하고 이전 정상본을 보존합니다. 새 artifact를 검증 없이 대체하지 않습니다. |
 
 ## 로컬 격리 검증과 운영 실행의 구분
