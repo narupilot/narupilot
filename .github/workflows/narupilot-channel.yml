@@ -29,6 +29,21 @@ on:
         required: false
         default: ''
         type: string
+      observed_staging_sha:
+        description: Exact official staging ref observed by the trusted caller
+        required: false
+        default: ''
+        type: string
+      observed_source_sha:
+        description: Source mapping in the exact official staging ref observed by the trusted caller
+        required: false
+        default: ''
+        type: string
+      observed_staging_version:
+        description: Version in the exact official staging ref observed by the trusted caller
+        required: false
+        default: ''
+        type: string
     outputs:
       candidate_sha:
         description: Exact candidate commit that passed channel validation
@@ -241,7 +256,7 @@ jobs:
             index_file="$RUNNER_TEMP/narupilot-$CHANNEL.index"
             rm -f "$index_file"
             GIT_INDEX_FILE="$index_file" git -c core.hooksPath="$hooks" read-tree "$patched_sha"
-            export NARUPILOT_OLD_BRANCH="refs/remotes/origin/main" NARUPILOT_PATCHED_SHA="$patched_sha"
+            export NARUPILOT_OLD_BRANCH="refs/remotes/origin/$target_branch" NARUPILOT_PATCHED_SHA="$patched_sha"
             export NARUPILOT_INDEX="$index_file" NARUPILOT_ROOT="$GITHUB_WORKSPACE" NARUPILOT_TEMP="$RUNNER_TEMP"
             python3 - <<'PY'
           import fnmatch, os, subprocess
@@ -638,6 +653,9 @@ jobs:
           PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
           TARGET_BRANCH: ${{ needs.candidate.outputs.target_branch }}
           DEV_PATCH_COMMIT_SHA: ${{ inputs.dev_patch_commit_sha }}
+          OBSERVED_STAGING_SHA: ${{ inputs.observed_staging_sha || inputs.staging_sha }}
+          OBSERVED_SOURCE_SHA: ${{ inputs.observed_source_sha || inputs.source_sha }}
+          OBSERVED_STAGING_VERSION: ${{ inputs.observed_staging_version || inputs.staging_version }}
           PATCH_SNAPSHOT: ${{ runner.temp }}/patch-snapshot
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
         run: |
@@ -655,6 +673,14 @@ jobs:
             +refs/heads/dev:refs/remotes/origin/dev \
             +refs/heads/main:refs/remotes/origin/main
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || { echo "::error::Accepted upstream changed after candidate validation."; exit 1; }
+          git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || { echo "::error::Could not re-read official staging after channel build."; exit 1; }
+          python3 scripts/narupilot/staging_pipeline.py verify-current-staging \
+            --expected-staging-sha "$OBSERVED_STAGING_SHA" --expected-source-sha "$OBSERVED_SOURCE_SHA" \
+            --expected-version "$OBSERVED_STAGING_VERSION" \
+            --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || { echo "::error::Official staging changed during channel build; publication is blocked."; exit 1; }
           [[ "$(git rev-parse "refs/remotes/origin/$branch")" == "$PARENT_SHA" ]] || { echo "::error::$branch moved after candidate validation; publication blocked."; exit 1; }
           if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
             git bundle verify "$BUNDLE"
@@ -711,6 +737,22 @@ jobs:
           copied_sha=$(sha256sum "$RUNNER_TEMP/final-channel-artifact/prebuilt.tar.gz" | awk '{print $1}')
           [[ "$copied_sha" == "$archive_sha" ]] || { echo "::error::Copied final artifact checksum differs from the verified ARM64 archive."; exit 1; }
           (cd "$RUNNER_TEMP/final-channel-artifact" && sha256sum prebuilt.tar.gz > SHA256SUMS)
+
+      - name: Recheck upstream staging immediately before artifact publication
+        env:
+          OBSERVED_STAGING_SHA: ${{ inputs.observed_staging_sha || inputs.staging_sha }}
+          OBSERVED_SOURCE_SHA: ${{ inputs.observed_source_sha || inputs.source_sha }}
+          OBSERVED_STAGING_VERSION: ${{ inputs.observed_staging_version || inputs.staging_version }}
+        run: |
+          set -euo pipefail
+          git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || { echo "::error::Could not re-read official staging before artifact publication."; exit 1; }
+          python3 scripts/narupilot/staging_pipeline.py verify-current-staging \
+            --expected-staging-sha "$OBSERVED_STAGING_SHA" --expected-source-sha "$OBSERVED_SOURCE_SHA" \
+            --expected-version "$OBSERVED_STAGING_VERSION" \
+            --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master
 
       - name: Publish run-scoped prebuilt artifact after all channel gates
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
