@@ -243,9 +243,7 @@ jobs:
           remote_tags=$(git ls-remote --tags origin 'refs/tags/narupilot/staging-ledger/*' | awk 'index($2, "^{}") == 0 {print $2}')
           if [[ -n "$remote_tags" ]]; then
             git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*'
-            latest=$(git for-each-ref --sort=-refname --format='%(refname)' refs/tags/narupilot/staging-ledger | head -1)
-            [[ -n "$latest" ]] || fail "Persistent ledger tags were listed but unavailable."
-            git show "$latest:$ledger" > "$ledger" || fail "Latest ledger snapshot lacks its state file."
+            python3 scripts/narupilot/staging_ledger.py load-latest-snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" || fail "Persistent ledger tag, append-only chain, or SHA-256 validation failed."
           fi
           python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger" --review-file "$review_file" || fail "Reviewed staging rollback resolutions are invalid."
           before=$(sha256sum "$ledger" | awk '{print $1}')
@@ -306,9 +304,7 @@ jobs:
           remote_tags=$(git ls-remote --tags origin 'refs/tags/narupilot/staging-ledger/*' | awk 'index($2, "^{}") == 0 {print $2}')
           if [[ -n "$remote_tags" ]]; then
             git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*'
-            latest=$(git for-each-ref --sort=-refname --format='%(refname)' refs/tags/narupilot/staging-ledger | head -1)
-            [[ -n "$latest" ]] || fail "Persistent ledger tags were listed but unavailable."
-            git show "$latest:$ledger" > "$ledger" || fail "Latest ledger snapshot lacks its state file."
+            python3 scripts/narupilot/staging_ledger.py load-latest-snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" || fail "Persistent ledger tag, append-only chain, or SHA-256 validation failed."
           fi
           python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger" --review-file "$review_file" || fail "Reviewed staging rollback resolutions are invalid."
           before=$(sha256sum "$ledger" | awk '{print $1}')
