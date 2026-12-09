@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,11 +40,34 @@ def main() -> None:
     env = os.environ.copy()
     env.update({
       "RAYLIB_BACKEND": "headless",
-      "SUNNYPILOT_UI": sunny_ui,
+      # The upstream default-UI import path references SP border colors even
+      # when SUNNYPILOT_UI=0. Preload its optional extension, then select the
+      # standard Mici home screen after the replay initializes raylib.
+      "SUNNYPILOT_UI": "1" if sunny_ui == "0" else sunny_ui,
       "RECORD_OUTPUT": str(video),
       "RECORD_QUALITY": "0",
     })
-    run([sys.executable, str(REPLAY)], env)
+    command = [sys.executable, str(REPLAY)]
+    if sunny_ui == "0":
+      bootstrap = textwrap.dedent("""
+        import os
+        import runpy
+
+        os.environ["SUNNYPILOT_UI"] = "1"
+        from openpilot.system.ui.lib.application import gui_app
+
+        init_window = gui_app.init_window
+
+        def init_with_default_home(*args, **kwargs):
+          init_window(*args, **kwargs)
+          import openpilot.selfdrive.ui.onroad.augmented_road_view
+          gui_app.sunnypilot_ui = lambda: False
+
+        gui_app.init_window = init_with_default_home
+        runpy.run_path("openpilot/selfdrive/ui/tests/diff/replay.py", run_name="__main__")
+      """)
+      command = [sys.executable, "-c", bootstrap]
+    run(command, env)
     extract_frame(video, OUT / f"{label}.png")
 
   screensaver_video = videos / "screensaver.mp4"
