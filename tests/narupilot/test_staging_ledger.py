@@ -46,6 +46,14 @@ class LedgerTests(unittest.TestCase):
     self.ref(m.STAGING_REF, sha)
     return sha
 
+  def test_latest_rebuild_baseline_cli_parses_without_conflicting_options(self):
+    script = Path(m.__file__).resolve()
+    result = subprocess.run(["python3", str(script), "latest-rebuild-baseline", "--help"],
+                            text=True, capture_output=True)
+    self.assertEqual(result.returncode, 0, result.stderr)
+    self.assertIn("--workflow-ref", result.stdout)
+    self.assertIn("--workflow-sha", result.stdout)
+
   def test_accepts_current_verified_ref_and_idempotently_reuses_record(self):
     one = m.accept_current_staging(self.path, self.repo, PROV, T0)
     two = m.accept_current_staging(self.path, self.repo, PROV, T1)
