@@ -1,0 +1,67 @@
+name: narupilot main operations PR validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/narupilot-*.yml"
+      - "scripts/narupilot/**"
+      - "tests/narupilot/**"
+      - "narupilot/deployment/staging-baseline.json"
+      - "narupilot/patches/**"
+      - "docs/upstream-policy.md"
+      - "README.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: narupilot-main-ops-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  read-only-validation:
+    name: Main operations code checks (read only)
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the exact PR head without credentials
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Validate operations workflow YAML and embedded shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          ruby -ryaml -e 'ARGV.each { |path| YAML.load_file(path, aliases: true) }' \
+            .github/workflows/narupilot-channel.yml \
+            .github/workflows/narupilot-rebuild.yml \
+            .github/workflows/narupilot-staging.yml \
+            .github/workflows/narupilot-main-ops-pr.yml
+          ruby -ryaml -ropen3 -e '
+            ARGV.each do |path|
+              workflow = YAML.load_file(path, aliases: true)
+              (workflow["jobs"] || {}).each_value do |job|
+                (job["steps"] || []).each do |step|
+                  next unless step["run"].is_a?(String)
+                  output, status = Open3.capture2e("bash", "-n", stdin_data: step["run"])
+                  abort("#{path}: bash syntax failed: #{output}") unless status.success?
+                end
+              end
+            end
+          ' .github/workflows/narupilot-channel.yml .github/workflows/narupilot-rebuild.yml \
+            .github/workflows/narupilot-staging.yml .github/workflows/narupilot-main-ops-pr.yml
+
+      - name: Run narupilot policy and automation regression tests
+        run: python3 -m unittest discover -s tests/narupilot -v
+
+      - name: Compile narupilot automation modules
+        run: python3 -m compileall -q scripts/narupilot tests/narupilot

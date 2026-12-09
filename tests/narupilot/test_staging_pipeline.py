@@ -269,3 +269,66 @@ class ChannelPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class DevCITrustTests(unittest.TestCase):
+  def test_accepts_only_the_actual_dev_ci_workflow_id_and_exact_head(self) -> None:
+    head = "a" * 40
+    event = {"workflow_run": {
+      "name": "narupilot dev Linux CI", "workflow_id": 445609327,
+      "event": "push", "head_branch": "dev", "conclusion": "success",
+      "head_repository": {"full_name": "narupilot/narupilot"}, "head_sha": head,
+    }}
+    self.assertEqual(pipeline.validate_dev_ci_event(event, "narupilot/narupilot", head), head)
+    for changed in (
+      {**event["workflow_run"], "workflow_id": 445609330},
+      {**event["workflow_run"], "event": "pull_request"},
+      {**event["workflow_run"], "conclusion": "failure"},
+      {**event["workflow_run"], "head_repository": {"full_name": "attacker/fork"}},
+    ):
+      with self.subTest(changed=changed), self.assertRaises(pipeline.PipelineError):
+        pipeline.validate_dev_ci_event({"workflow_run": changed}, "narupilot/narupilot", head)
+    with self.assertRaisesRegex(pipeline.PipelineError, "stale"):
+      pipeline.validate_dev_ci_event(event, "narupilot/narupilot", "b" * 40)
+
+
+
+class StagingRaceTests(unittest.TestCase):
+  def test_changed_official_staging_ref_blocks_post_build_publication(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-staging-race-") as tmp:
+      repo = Path(tmp)
+      def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+      git("init", "-q", "--initial-branch=main")
+      git("config", "user.name", "test")
+      git("config", "user.email", "test@example.invalid")
+      (repo / "base").write_text("base")
+      git("add", "base"); git("commit", "-q", "-m", "base")
+      source = git("rev-parse", "HEAD")
+      git("update-ref", "refs/heads/master", source)
+      def stage(version: str) -> str:
+        message = f"version: sunnypilot {version} (staging)\nmaster commit: {source}\n"
+        return git("commit-tree", f"{source}^{{tree}}", "-m", message)
+      first = stage("v2026.003.000")
+      second = stage("v2026.004.000")
+      git("update-ref", "refs/heads/staging", first)
+      result = pipeline.verify_current_staging(first, source, "sunnypilot v2026.003.000 (staging)",
+                                               "refs/heads/staging", "refs/heads/master", repo)
+      self.assertEqual(result["staging_sha"], first)
+      git("update-ref", "refs/heads/staging", second)
+      with self.assertRaisesRegex(pipeline.PipelineError, "moved during the build"):
+        pipeline.verify_current_staging(first, source, "sunnypilot v2026.003.000 (staging)",
+                                        "refs/heads/staging", "refs/heads/master", repo)
+
+
+class ChannelSourceIsolationTests(unittest.TestCase):
+  def test_dev_operational_tree_uses_dev_and_stable_uses_main(self) -> None:
+    self.assertEqual(pipeline.operational_source_branch("dev"), "dev")
+    self.assertEqual(pipeline.operational_source_branch("stable"), "main")
+
+  def test_dev_patch_snapshot_cannot_enter_stable(self) -> None:
+    pipeline.validate_channel_patch_source("dev", "a" * 40)
+    pipeline.validate_channel_patch_source("stable", None)
+    with self.assertRaisesRegex(pipeline.PipelineError, "forbidden in stable"):
+      pipeline.validate_channel_patch_source("stable", "a" * 40)
+

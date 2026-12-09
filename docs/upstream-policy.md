@@ -117,3 +117,15 @@ narupilot 전용 workflow는 최소 권한을 유지하고, 상속 workflow는 �
 - 단위 테스트: 격리된 `/private/tmp` 홈·Params 경로에서 `openpilot/common/tests/test_markdown.py` 1개 통과.
 - 빌드: `scons -Q`가 msgq·cereal·공통 코드를 포함해 빌드를 진행했으나, tinygrad의 Metal 워프 커널 생성 중 `Cannot allocate a new command queue`로 중단. GPU/Metal 실행 환경이 필요한 기준선 빌드는 완료하지 못했습니다.
 - 검증 한계: dev Linux CI는 SHA `58f07d81ac546d9982ddae15e18d50036ebd80dd`의 검증 결과이며 다른 SHA로 일반화하지 않습니다. scheduled staging intake, ARM64/AGNOS channel publication, comma four/실차 적격성 및 설치/rollback은 아직 성공 검증하지 않았습니다.
+
+## 승인 기준선 재빌드와 staging 회귀 기록
+
+신규 staging 수용과 기존 승인 기준선의 패치 재빌드는 별도 작업 경로입니다. `.github/workflows/narupilot-staging.yml`만 공식 staging 메타데이터에서 기준선을 수용하고 `upstream`을 fast-forward합니다. `.github/workflows/narupilot-rebuild.yml`은 신뢰된 `main`의 패치 카탈로그 변경, 입력 없는 관리자 수동 실행, 또는 성공한 동일 저장소 `dev` push CI 이후 동작합니다. `workflow_run` 입력은 정해진 workflow ID·이벤트·브랜치·저장소를 확인하고 실행 시점의 `origin/dev` SHA와 일치할 때만 씁니다. dev 커밋에서는 패치 카탈로그·series·참조 패치 파일만 비실행 데이터로 가져오며, 검증 스크립트와 안전·운영 정책 파일은 신뢰된 main에서 가져옵니다. 임의 SHA·채널·패치 버전·검증 생략 입력을 받지 않습니다. 두 경로는 동일한 비취소 동시성 잠금을 사용합니다.
+
+`narupilot/deployment/staging-baseline.json`은 현재 부트스트랩 상태입니다. 검증된 이후 상태는 소스 브랜치를 추가하거나 움직이지 않는 `narupilot/staging-ledger/<run-id>-<attempt>-accepted|regression` 불변 태그의 ledger-only 커밋에 append-only로 저장합니다. 각 승인 기록에는 staging SHA, 대응 원본 SHA, sunnypilot staging 버전, 검증 당시 공식 master SHA, workflow commit, run ID/URL, 이벤트 및 UTC 시각이 포함됩니다. 회귀 관측은 staging/source/accepted SHA, 공식 master와 관측 출처를 남기며 같은 관측의 재시도는 중복을 만들지 않습니다. 태그 push는 기존 source ref 또는 장기 브랜치를 갱신하지 않으며 강제 push를 사용하지 않습니다.
+
+기존 기준선 재빌드도 승인 기준선 ledger와 `origin/upstream`의 일치, 현재 공식 staging 상태 및 회귀 hold를 확인한 뒤 기존 reusable channel workflow를 통과해야 합니다. dev patch snapshot은 후보 생성 시와 게시 직전에 모두 SHA-256 및 최신 `origin/dev` 일치를 재검증합니다. dev와 stable은 각자의 고정 series로 독립 후보를 만들어 동일한 patch hash/replay, Linux, ARM64/AGNOS, 정적·단위·통합·안전 회귀, artifact checksum/provenance 및 정확한 후보 SHA 검증을 적용합니다. 한쪽의 실패는 다른 쪽의 검증을 막지 않으며, 실패한 채널의 소스 ref 및 마지막 정상 산출물은 갱신하지 않습니다.
+
+현재 공식 staging(`1fabc6d385224166e7b0541a147b02f034be1d66`)은 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`를 가리키며 마지막 승인 source `7892ef827a7be3f86205ee77cd4599aae2d72d63`보다 뒤에 있습니다. 이 회귀 관측은 Actions 실행 [#48258475909](https://github.com/narupilot/narupilot/actions/runs/48258475909)에서 확인되었고, 안전상 롤백일 가능성이 아직 해소되지 않아 기준선 재빌드를 보류합니다. 보류 해제는 동일 staging으로 되돌아온 것만으로 처리하지 않습니다. 운영자는 조사 근거의 원문 스냅샷과 일치하는 SHA-256을 기록하고 `reviewed_not_safety_rollback` 또는 `keep_hold`를 명시적으로 승인해야 합니다. 원장 snapshot 태그는 annotated tag의 대상 커밋·ledger SHA-256 및 단일 append-only 부모 계보를 검증하고, tag 이름 정렬에 의존하지 않고 계보상 최신 상태를 선택합니다. tag update는 force를 사용하지 않습니다. GitHub의 `narupilot/staging-ledger/*` tag protection ruleset도 삭제·갱신 제한으로 유지해야 합니다. 새로운 forward staging은 새 기준선으로 별도 승인됩니다. 기존 승인 패치의 내용/승인 상태 및 마지막 정상 산출물은 이 관측으로 변경되지 않습니다.
+
+재빌드·intake 실패나 취소는 배포/소스 ref 쓰기를 차단합니다. 자동 게시 결과는 run-scoped 검증 artifact 및 exact candidate provenance로 보존됩니다. comma four 실기기 설치/업데이트 적격성은 계속 `blocked`이며, ARM64/AGNOS 빌드 성공만으로 실기기 적격성을 대체하지 않습니다.

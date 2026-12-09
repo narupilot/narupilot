@@ -6,6 +6,7 @@ workflow owns authenticated, non-force ref updates after validation succeeds.
 
 from __future__ import annotations
 
+import os
 import argparse
 from datetime import UTC, datetime
 import hashlib
@@ -75,6 +76,24 @@ def inspect_staging(staging_sha: str, master_ref: str, mirror_ref: str, cwd: Pat
   }
 
 
+def verify_current_staging(expected_staging_sha: str, expected_source_sha: str,
+                           expected_version: str, staging_ref: str,
+                           master_ref: str, cwd: Path | None = None) -> dict[str, str]:
+  """Fail if the official staging snapshot or its mapped source changed during a build."""
+  if not SHA_RE.fullmatch(expected_staging_sha) or not SHA_RE.fullmatch(expected_source_sha):
+    raise PipelineError("expected staging/source SHA is malformed")
+  current_stage = _git("rev-parse", f"{staging_ref}^{{commit}}", cwd=cwd)
+  if current_stage != expected_staging_sha:
+    raise PipelineError(f"official staging moved during the build ({expected_staging_sha} -> {current_stage})")
+  metadata = parse_staging_metadata(_git("show", "-s", "--format=%B", current_stage, cwd=cwd))
+  master_tip = _git("rev-parse", f"{master_ref}^{{commit}}", cwd=cwd)
+  if not _is_ancestor(metadata["source_sha"], master_tip, cwd):
+    raise PipelineError("official staging source is no longer reachable from master")
+  if metadata["source_sha"] != expected_source_sha or metadata["staging_version"] != expected_version:
+    raise PipelineError("official staging metadata changed after candidate validation")
+  return {"staging_sha": current_stage, **metadata, "master_tip": master_tip}
+
+
 def patchset_fingerprint(root: Path, channel: str) -> str:
   if channel not in {"dev", "stable"}:
     raise PipelineError(f"unknown channel: {channel}")
@@ -82,7 +101,7 @@ def patchset_fingerprint(root: Path, channel: str) -> str:
   result = subprocess.run([sys.executable, str(checker), "list", "--channel", channel], cwd=root, text=True, capture_output=True)
   if result.returncode:
     raise PipelineError(f"{channel} patch catalog is invalid: {result.stderr.strip() or result.stdout.strip()}")
-  patch_root = root / "narupilot/patches"
+  patch_root = Path(os.environ.get("NARUPILOT_PATCH_ROOT", str(root / "narupilot/patches"))).resolve()
   catalog: dict[str, Any] = json.loads((patch_root / "catalog.json").read_text(encoding="utf-8"))
   versions = {item["id"]: {v["version"]: v for v in item["versions"]} for item in catalog["patches"]}
   series = (patch_root / f"{channel}.series").read_bytes()
@@ -194,6 +213,51 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
   return {**actual, "artifact_sha256": expected_checksum}
 
 
+DEV_CI_WORKFLOW_ID = 445609327
+
+
+def validate_dev_ci_event(event: dict[str, Any], repository: str, current_dev_sha: str) -> str:
+  """Trust only the successful current push run of narupilot dev Linux CI."""
+  run = event.get("workflow_run") if isinstance(event, dict) else None
+  if not isinstance(run, dict):
+    raise PipelineError("workflow_run event payload is malformed")
+  expected = {
+    "name": "narupilot dev Linux CI",
+    "workflow_id": DEV_CI_WORKFLOW_ID,
+    "event": "push",
+    "head_branch": "dev",
+    "conclusion": "success",
+  }
+  for key, value in expected.items():
+    if run.get(key) != value:
+      raise PipelineError(f"workflow_run {key} does not identify a successful trusted dev CI")
+  head_repository = run.get("head_repository")
+  if not isinstance(head_repository, dict) or head_repository.get("full_name") != repository:
+    raise PipelineError("workflow_run did not originate from this repository")
+  head_sha = run.get("head_sha")
+  if not isinstance(head_sha, str) or not SHA_RE.fullmatch(head_sha):
+    raise PipelineError("workflow_run head SHA is malformed")
+  if current_dev_sha != head_sha:
+    raise PipelineError("dev moved after CI succeeded; workflow_run is stale")
+  return head_sha
+
+
+def operational_source_branch(channel: str) -> str:
+  """Return the matching permanent source branch for operational-file restoration."""
+  if channel not in {"dev", "stable"}:
+    raise PipelineError(f"unknown channel: {channel}")
+  return "dev" if channel == "dev" else "main"
+
+
+def validate_channel_patch_source(channel: str, dev_patch_sha: str | None) -> None:
+  if channel not in {"dev", "stable"}:
+    raise PipelineError(f"unknown channel: {channel}")
+  if dev_patch_sha and channel != "dev":
+    raise PipelineError("dev-only patch snapshots are forbidden in stable")
+  if dev_patch_sha and not SHA_RE.fullmatch(dev_patch_sha):
+    raise PipelineError("dev patch source SHA is malformed")
+
+
 def channel_publishable(common_source_ok: bool, channel_gates: dict[str, str]) -> bool:
   """Evaluate only this channel's gates; the sibling channel is not an input."""
   return common_source_ok and bool(channel_gates) and all(status == "success" for status in channel_gates.values())
@@ -297,13 +361,39 @@ def main(argv: list[str] | None = None) -> int:
   decision.add_argument("--now-epoch", type=int)
   decision.add_argument("--device-ref-matches", choices=("true", "false"), default="true")
   decision.add_argument("--artifact-exists", choices=("true", "false"), default="true")
+  verify_dev = sub.add_parser("verify-dev-ci-event")
+  verify_dev.add_argument("--event-file", type=Path, required=True)
+  verify_dev.add_argument("--repository", required=True)
+  verify_dev.add_argument("--current-dev-sha", required=True)
+  ops_branch = sub.add_parser("operational-source-branch")
+  ops_branch.add_argument("--channel", choices=("dev", "stable"), required=True)
+  patch_source = sub.add_parser("validate-channel-patch-source")
+  patch_source.add_argument("--channel", choices=("dev", "stable"), required=True)
+  patch_source.add_argument("--dev-patch-sha", default="")
+  recheck = sub.add_parser("verify-current-staging")
+  recheck.add_argument("--expected-staging-sha", required=True)
+  recheck.add_argument("--expected-source-sha", required=True)
+  recheck.add_argument("--expected-version", required=True)
+  recheck.add_argument("--staging-ref", required=True)
+  recheck.add_argument("--master-ref", required=True)
   artifact = sub.add_parser("verify-build-provenance")
   artifact.add_argument("--artifact-dir", type=Path, required=True)
   for key in ("channel", "candidate-sha", "source-sha", "staging-sha", "patchset-sha"):
     artifact.add_argument(f"--{key}", required=True)
   args = parser.parse_args(argv)
   try:
-    if args.command == "inspect-staging":
+    if args.command == "operational-source-branch":
+      print(operational_source_branch(args.channel))
+    elif args.command == "validate-channel-patch-source":
+      validate_channel_patch_source(args.channel, args.dev_patch_sha or None)
+      print("ok")
+    elif args.command == "verify-current-staging":
+      print(json.dumps(verify_current_staging(args.expected_staging_sha, args.expected_source_sha,
+                                              args.expected_version, args.staging_ref, args.master_ref), sort_keys=True))
+    elif args.command == "verify-dev-ci-event":
+      event = json.loads(args.event_file.read_text(encoding="utf-8"))
+      print(validate_dev_ci_event(event, args.repository, args.current_dev_sha))
+    elif args.command == "inspect-staging":
       result = inspect_staging(args.staging_sha, args.master_ref, args.mirror_ref)
       print(json.dumps(result, sort_keys=True))
     elif args.command == "patchset-fingerprint":

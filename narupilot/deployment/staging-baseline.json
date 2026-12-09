@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "accepted_baselines": [
+    {
+      "staging_sha": "183d8764c332cd170886b57347c90d8f5dc36356",
+      "source_sha": "7892ef827a7be3f86205ee77cd4599aae2d72d63",
+      "staging_version": "sunnypilot v2026.003.000 (staging)",
+      "official_master_sha": "4dcf9b00f2285936b7554322139a22f7e5a04cc6",
+      "accepted_at": "2026-12-09T04:31:30Z",
+      "provenance": {
+        "workflow_ref": "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main",
+        "workflow_sha": "300f56e3423b26a12507e4c17f16355fda1ec428",
+        "run_id": "48229127977",
+        "run_url": "https://github.com/narupilot/narupilot/actions/runs/48229127977",
+        "event": "workflow_dispatch"
+      }
+    }
+  ],
+  "regression_observations": [
+    {
+      "observation_id": "a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49",
+      "staging_sha": "1fabc6d385224166e7b0541a147b02f034be1d66",
+      "source_sha": "8c35e9a5408346363142cc752cf4e8d3b06020b7",
+      "accepted_source_sha": "7892ef827a7be3f86205ee77cd4599aae2d72d63",
+      "reason": "staging_source_behind_accepted_baseline",
+      "staging_version": "sunnypilot v2026.003.000 (staging)",
+      "official_master_sha": "4dcf9b00f2285936b7554322139a22f7e5a04cc6",
+      "observed_at": "2026-12-09T08:11:04Z",
+      "provenance": {
+        "workflow_ref": "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main",
+        "workflow_sha": "fcd8ab28e4a7db9f0d3dce3a00dc3692e8ef06cb",
+        "run_id": "48258475909",
+        "run_url": "https://github.com/narupilot/narupilot/actions/runs/48258475909",
+        "event": "workflow_dispatch"
+      }
+    }
+  ],
+  "regression_resolutions": []
+}

@@ -199,14 +199,138 @@ jobs:
             echo "- Update mode: non-force fast-forward"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  dev-channel:
-    name: Independently validate and publish dev channel
+  record-accepted-staging-baseline:
+    name: Append accepted staging provenance
     needs: [accept-staging-source, update-upstream-source]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
+      needs.accept-staging-source.outputs.do_publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: narupilot-automation
+    permissions:
+      contents: read
+    steps:
+      - name: Check out trusted main verifier and full history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Append verified official staging as the accepted baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Ledger writes are restricted to the trusted main staging workflow."
+          [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable."
+          export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
+          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream
+          git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot +refs/heads/master:refs/remotes/sunnypilot/master +refs/heads/staging:refs/remotes/sunnypilot/staging
+          ledger="narupilot/deployment/staging-baseline.json"
+          review_file="$RUNNER_TEMP/main-ledger-review.json"
+          cp "$ledger" "$review_file"
+          remote_tags=$(git ls-remote --tags origin 'refs/tags/narupilot/staging-ledger/*' | awk 'index($2, "^{}") == 0 {print $2}')
+          if [[ -n "$remote_tags" ]]; then
+            git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*'
+            python3 scripts/narupilot/staging_ledger.py load-latest-snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" || fail "Persistent ledger tag, append-only chain, or SHA-256 validation failed."
+          fi
+          python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger" --review-file "$review_file" || fail "Reviewed staging rollback resolutions are invalid."
+          before=$(sha256sum "$ledger" | awk '{print $1}')
+          python3 scripts/narupilot/staging_ledger.py accept-current             --path "$ledger" --repo "$GITHUB_WORKSPACE"             --workflow-ref "$GITHUB_WORKFLOW_REF" --workflow-sha "$GITHUB_SHA"             --run-id "$GITHUB_RUN_ID"             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"             --event "$GITHUB_EVENT_NAME" || fail "Staging ledger operation failed."
+          after=$(sha256sum "$ledger" | awk '{print $1}')
+          if [[ "$before" == "$after" ]]; then
+            echo "Ledger state is unchanged; snapshot is not duplicated."
+            exit 0
+          fi
+          tag="narupilot/staging-ledger/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-accepted"
+          python3 scripts/narupilot/staging_ledger.py snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" --tag "$tag" >/dev/null
+          hooks="$RUNNER_TEMP/narupilot-ledger-no-hooks"; mkdir -p "$hooks"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" -c core.hooksPath="$hooks" push origin "refs/tags/$tag:refs/tags/$tag" || fail "Could not persist the immutable ledger snapshot."
+          git ls-remote origin "refs/tags/$tag^{}" | grep -q . || fail "Ledger snapshot tag is not visible after push."
+          { echo "## Staging ledger snapshot"; echo; echo "- Tag: `$tag`"; echo "- State SHA-256: `$after`"; } >> "$GITHUB_STEP_SUMMARY"
+
+  record-staging-regression:
+    name: Record staging rollback observation
+    needs: [accept-staging-source]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.result == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: narupilot-automation
+    permissions:
+      contents: read
+    steps:
+      - name: Check out trusted main verifier and full history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Record an idempotent rollback or divergence observation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Ledger writes are restricted to the trusted main staging workflow."
+          [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable."
+          export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
+          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream
+          git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot +refs/heads/master:refs/remotes/sunnypilot/master +refs/heads/staging:refs/remotes/sunnypilot/staging
+          ledger="narupilot/deployment/staging-baseline.json"
+          review_file="$RUNNER_TEMP/main-ledger-review.json"
+          cp "$ledger" "$review_file"
+          remote_tags=$(git ls-remote --tags origin 'refs/tags/narupilot/staging-ledger/*' | awk 'index($2, "^{}") == 0 {print $2}')
+          if [[ -n "$remote_tags" ]]; then
+            git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*'
+            python3 scripts/narupilot/staging_ledger.py load-latest-snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" || fail "Persistent ledger tag, append-only chain, or SHA-256 validation failed."
+          fi
+          python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger" --review-file "$review_file" || fail "Reviewed staging rollback resolutions are invalid."
+          before=$(sha256sum "$ledger" | awk '{print $1}')
+          python3 scripts/narupilot/staging_ledger.py observe-current             --path "$ledger" --repo "$GITHUB_WORKSPACE"             --workflow-ref "$GITHUB_WORKFLOW_REF" --workflow-sha "$GITHUB_SHA"             --run-id "$GITHUB_RUN_ID"             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"             --event "$GITHUB_EVENT_NAME" || fail "Staging ledger operation failed."
+          after=$(sha256sum "$ledger" | awk '{print $1}')
+          if [[ "$before" == "$after" ]]; then
+            echo "Ledger state is unchanged; snapshot is not duplicated."
+            exit 0
+          fi
+          tag="narupilot/staging-ledger/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-regression"
+          python3 scripts/narupilot/staging_ledger.py snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" --tag "$tag" >/dev/null
+          hooks="$RUNNER_TEMP/narupilot-ledger-no-hooks"; mkdir -p "$hooks"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" -c core.hooksPath="$hooks" push origin "refs/tags/$tag:refs/tags/$tag" || fail "Could not persist the immutable ledger snapshot."
+          git ls-remote origin "refs/tags/$tag^{}" | grep -q . || fail "Ledger snapshot tag is not visible after push."
+          { echo "## Staging ledger snapshot"; echo; echo "- Tag: `$tag`"; echo "- State SHA-256: `$after`"; } >> "$GITHUB_STEP_SUMMARY"
+
+  dev-channel:
+    name: Independently validate and publish dev channel
+    needs: [accept-staging-source, update-upstream-source, record-accepted-staging-baseline]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.result == 'success' &&
+      needs.update-upstream-source.result == 'success' &&
+      needs.record-accepted-staging-baseline.result == 'success' &&
       needs.accept-staging-source.outputs.do_publish == 'true'
     uses: ./.github/workflows/narupilot-channel.yml
     with:
@@ -214,6 +338,9 @@ jobs:
       source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
       staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
       staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      observed_staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
+      observed_source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
+      observed_staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
       publish: true
     permissions:
       contents: read
@@ -221,12 +348,13 @@ jobs:
 
   stable-channel:
     name: Independently validate and publish stable channel
-    needs: [accept-staging-source, update-upstream-source]
+    needs: [accept-staging-source, update-upstream-source, record-accepted-staging-baseline]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
+      needs.record-accepted-staging-baseline.result == 'success' &&
       needs.accept-staging-source.outputs.do_publish == 'true'
     uses: ./.github/workflows/narupilot-channel.yml
     with:
@@ -234,6 +362,9 @@ jobs:
       source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
       staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
       staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      observed_staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
+      observed_source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
+      observed_staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
       publish: true
     permissions:
       contents: read
@@ -294,6 +425,10 @@ jobs:
           SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
           STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
           STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          OBSERVED_STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
+          OBSERVED_SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
+          OBSERVED_STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
           TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
@@ -331,6 +466,14 @@ jobs:
             +refs/heads/upstream:refs/remotes/origin/upstream \
             "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH" || fail "Could not fetch permanent source refs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "Accepted upstream changed after channel validation."
+          git remote add sunnypilot "$UPSTREAM_URL"
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not recheck official staging immediately before source publication."
+          python3 scripts/narupilot/staging_pipeline.py verify-current-staging \
+            --expected-staging-sha "$OBSERVED_STAGING_SHA" --expected-source-sha "$OBSERVED_SOURCE_SHA" \
+            --expected-version "$OBSERVED_STAGING_VERSION" \
+            --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || fail "Official staging changed after validation; no source ref will be published."
           current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
           [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
           if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
@@ -407,6 +550,10 @@ jobs:
           SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
           STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
           STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          OBSERVED_STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
+          OBSERVED_SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
+          OBSERVED_STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
+          UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
           TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
@@ -444,6 +591,14 @@ jobs:
             +refs/heads/upstream:refs/remotes/origin/upstream \
             "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH" || fail "Could not fetch permanent source refs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "Accepted upstream changed after channel validation."
+          git remote add sunnypilot "$UPSTREAM_URL"
+          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not recheck official staging immediately before source publication."
+          python3 scripts/narupilot/staging_pipeline.py verify-current-staging \
+            --expected-staging-sha "$OBSERVED_STAGING_SHA" --expected-source-sha "$OBSERVED_SOURCE_SHA" \
+            --expected-version "$OBSERVED_STAGING_VERSION" \
+            --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || fail "Official staging changed after validation; no source ref will be published."
           current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
           [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
           if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
