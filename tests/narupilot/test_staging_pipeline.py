@@ -291,3 +291,31 @@ class DevCITrustTests(unittest.TestCase):
     with self.assertRaisesRegex(PipelineError, "stale"):
       pipeline.validate_dev_ci_event(event, "narupilot/narupilot", "b" * 40)
 
+
+
+class StagingRaceTests(unittest.TestCase):
+  def test_changed_official_staging_ref_blocks_post_build_publication(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-staging-race-") as tmp:
+      repo = Path(tmp)
+      def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+      git("init", "-q", "--initial-branch=main")
+      git("config", "user.name", "test")
+      git("config", "user.email", "test@example.invalid")
+      (repo / "base").write_text("base")
+      git("add", "base"); git("commit", "-q", "-m", "base")
+      source = git("rev-parse", "HEAD")
+      git("update-ref", "refs/heads/master", source)
+      def stage(version: str) -> str:
+        message = f"version: sunnypilot {version} (staging)\\nmaster commit: {source}\\n"
+        return git("commit-tree", f"{source}^{{tree}}", "-m", message)
+      first = stage("v2026.003.000")
+      second = stage("v2026.004.000")
+      git("update-ref", "refs/heads/staging", first)
+      result = pipeline.verify_current_staging(first, source, "sunnypilot v2026.003.000 (staging)",
+                                               "refs/heads/staging", "refs/heads/master", repo)
+      self.assertEqual(result["staging_sha"], first)
+      git("update-ref", "refs/heads/staging", second)
+      with self.assertRaisesRegex(pipeline.PipelineError, "moved during the build"):
+        pipeline.verify_current_staging(first, source, "sunnypilot v2026.003.000 (staging)",
+                                        "refs/heads/staging", "refs/heads/master", repo)
