@@ -33,6 +33,7 @@ jobs:
       staging_sha: ${{ steps.intake.outputs.staging_sha }}
       source_sha: ${{ steps.intake.outputs.source_sha }}
       staging_version: ${{ steps.intake.outputs.staging_version }}
+      dev_patch_sha: ${{ steps.intake.outputs.dev_patch_sha }}
       do_publish: ${{ steps.intake.outputs.do_publish }}
       needs_push: ${{ steps.intake.outputs.needs_push }}
     steps:
@@ -66,7 +67,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           test "$(git rev-parse --is-shallow-repository)" = false || fail "Shallow checkout is forbidden for staging source validation."
 
-          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream || fail "origin/upstream is missing."
+          git fetch --no-tags origin \
+            +refs/heads/upstream:refs/remotes/origin/upstream \
+            +refs/heads/dev:refs/remotes/origin/dev || fail "origin/upstream or origin/dev is missing."
+          dev_patch_sha=$(git rev-parse refs/remotes/origin/dev) || fail "Could not capture the current dev patch-set commit."
+          [[ "$dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Current dev patch-set commit is malformed."
           git remote add sunnypilot "$UPSTREAM_URL"
           git -c core.hooksPath="$hooks" fetch --no-tags sunnypilot \
             +refs/heads/master:refs/remotes/sunnypilot/master \
@@ -101,9 +106,16 @@ jobs:
           [[ "$(jq -r .source_sha <<<"$rechecked")" == "$source_sha" ]] || fail "Staging source mapping changed during revalidation."
           rechecked_master=$(jq -r .master_tip <<<"$rechecked")
 
+          # Bind every channel candidate to this exact dev patch-set commit.
+          # The reusable workflow will recheck origin/dev before replay and
+          # again before publication, so a concurrent dev update fails closed.
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev || fail "Could not recheck origin/dev before accepting the patch-set input."
+          [[ "$(git rev-parse refs/remotes/origin/dev)" == "$dev_patch_sha" ]] || fail "origin/dev moved during staging intake; retry so candidates use the newest patch set."
+
           echo "staging_sha=$staging_sha" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"
+          echo "dev_patch_sha=$dev_patch_sha" >> "$GITHUB_OUTPUT"
           echo "do_publish=true" >> "$GITHUB_OUTPUT"
           echo "needs_push=$([[ "$source_sha" != "$mirror_before" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           {
@@ -341,6 +353,7 @@ jobs:
       observed_staging_sha: ${{ needs.accept-staging-source.outputs.staging_sha }}
       observed_source_sha: ${{ needs.accept-staging-source.outputs.source_sha }}
       observed_staging_version: ${{ needs.accept-staging-source.outputs.staging_version }}
+      dev_patch_commit_sha: ${{ needs.accept-staging-source.outputs.dev_patch_sha }}
       publish: true
     permissions:
       contents: read
@@ -412,6 +425,13 @@ jobs:
           name: narupilot-candidate-dev-${{ needs.dev-channel.outputs.candidate_sha }}
           path: ${{ runner.temp }}/final-channel-artifact
 
+      - name: Fetch the exact dev patch snapshot used for candidate generation
+        if: needs.accept-staging-source.outputs.dev_patch_sha != '' && needs.dev-channel.outputs.patch_snapshot_artifact != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ needs.dev-channel.outputs.patch_snapshot_artifact }}
+          path: ${{ runner.temp }}/patch-snapshot
+
       - name: Revalidate exact channel candidate and fast-forward dev
         shell: bash
         env:
@@ -422,6 +442,7 @@ jobs:
           PARENT_SHA: ${{ needs.dev-channel.outputs.parent_sha }}
           CANDIDATE_BASE_SHA: ${{ needs.dev-channel.outputs.candidate_base_sha }}
           PATCHSET_SHA: ${{ needs.dev-channel.outputs.patchset_sha }}
+          DEV_PATCH_SHA: ${{ needs.accept-staging-source.outputs.dev_patch_sha }}
           SOURCE_SHA: ${{ needs.accept-staging-source.outputs.source_sha }}
           STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
           STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
@@ -431,6 +452,7 @@ jobs:
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
+          PATCH_SNAPSHOT: ${{ runner.temp }}/patch-snapshot
           TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
         run: |
           set -Eeuo pipefail
@@ -440,6 +462,8 @@ jobs:
           [[ "$CHANNEL" == "dev" && "$TARGET_BRANCH" == "dev" ]] || fail "Channel/target binding mismatch."
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$PARENT_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Validated candidate ancestry contains a malformed SHA."
           [[ "$PATCHSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Validated patch-set fingerprint is malformed."
+          [[ "$DEV_PATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "The staging candidate is missing its exact dev patch source SHA."
+          [[ "$PARENT_SHA" == "$DEV_PATCH_SHA" ]] || fail "Dev candidate parent differs from the patch source used by staging intake."
           can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || fail "Token cannot read target repository permissions."
           [[ "$can_push" == true ]] || fail "NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."
 
@@ -449,11 +473,6 @@ jobs:
           [[ "$(git rev-parse "refs/narupilot/candidates/$CHANNEL")" == "$CANDIDATE_SHA" ]] || fail "Candidate bundle ref does not match the validated candidate SHA."
           [[ "$(git rev-parse "$CANDIDATE_SHA^1")" == "$CANDIDATE_BASE_SHA" && "$CANDIDATE_BASE_SHA" == "$PARENT_SHA" ]] || fail "Candidate first parent does not preserve the captured $TARGET_BRANCH head."
           git merge-base --is-ancestor "$SOURCE_SHA" "$CANDIDATE_SHA" || fail "Candidate does not retain the accepted sunnypilot source ancestry."
-          [[ "$(git show -s --format=%B "$CANDIDATE_SHA" | sed -n 's/^Narupilot-Patchset-SHA: //p' | head -1)" == "$PATCHSET_SHA" ]] || fail "Candidate metadata has a different patch-set fingerprint."
-          python3 scripts/narupilot/staging_pipeline.py verify-candidate-graph \
-            --candidate-sha "$CANDIDATE_SHA" --parent-sha "$CANDIDATE_BASE_SHA" \
-            --patched-sha "$(git rev-parse "$CANDIDATE_SHA^2")" --source-sha "$SOURCE_SHA" || fail "Candidate graph verification failed."
-          python3 scripts/narupilot/patch_stack.py verify --channel "$CHANNEL" --base "$SOURCE_SHA" --expected "$CANDIDATE_SHA" || fail "Candidate does not match the exact ordered patch series."
 
           (cd "$FINAL_ARTIFACT" && sha256sum -c SHA256SUMS) || fail "Final prebuilt checksum validation failed."
           jq -e --arg channel "$CHANNEL" --arg candidate "$CANDIDATE_SHA" \
@@ -476,6 +495,11 @@ jobs:
             --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || fail "Official staging changed after validation; no source ref will be published."
           current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
           [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
+          python3 scripts/narupilot/staging_pipeline.py validate-dev-publish \
+            --repo "$GITHUB_WORKSPACE" --candidate-sha "$CANDIDATE_SHA" \
+            --parent-sha "$PARENT_SHA" --dev-patch-sha "$DEV_PATCH_SHA" \
+            --source-sha "$SOURCE_SHA" --patchset-sha "$PATCHSET_SHA" \
+            --snapshot "$PATCH_SNAPSHOT" || fail "Exact dev patch snapshot, current dev ref, candidate graph, or canonical replay verification failed."
           if [[ "$CANDIDATE_SHA" != "$PARENT_SHA" ]]; then
             hooks="$RUNNER_TEMP/narupilot-publisher-no-hooks"
             mkdir -p "$hooks"

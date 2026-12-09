@@ -9,6 +9,9 @@ on:
       - "tests/narupilot/**"
       - "narupilot/deployment/staging-baseline.json"
       - "narupilot/patches/**"
+      - "AGENTS.md"
+      - "docs/operations.md"
+      - "docs/patch-development.md"
       - "docs/upstream-policy.md"
       - "README.md"
 
@@ -45,7 +48,8 @@ jobs:
             .github/workflows/narupilot-channel.yml \
             .github/workflows/narupilot-rebuild.yml \
             .github/workflows/narupilot-staging.yml \
-            .github/workflows/narupilot-main-ops-pr.yml
+            .github/workflows/narupilot-main-ops-pr.yml \
+            .github/workflows/narupilot-stable-approval.yml
           ruby -ryaml -ropen3 -e '
             ARGV.each do |path|
               workflow = YAML.load_file(path, aliases: true)
@@ -58,7 +62,8 @@ jobs:
               end
             end
           ' .github/workflows/narupilot-channel.yml .github/workflows/narupilot-rebuild.yml \
-            .github/workflows/narupilot-staging.yml .github/workflows/narupilot-main-ops-pr.yml
+            .github/workflows/narupilot-staging.yml .github/workflows/narupilot-main-ops-pr.yml \
+            .github/workflows/narupilot-stable-approval.yml
 
       - name: Run narupilot policy and automation regression tests
         run: python3 -m unittest discover -s tests/narupilot -v
