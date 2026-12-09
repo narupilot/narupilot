@@ -330,9 +330,11 @@ def _validate_suppressed_workflows(
     archive = item["archive_path"]
     if source in expected_tree:
       raise PatchStackError(f"비활성화 대상 workflow가 제품 트리에 남아 있습니다: {source}")
-    if archive not in expected_tree:
-      raise PatchStackError(f"검토된 workflow 보관 사본이 예상 트리에 없습니다: {archive}")
-    archived = _blob_bytes(expected, archive, expected_tree)
+    # The archive is an operational control-plane file. The product tree is
+    # intentionally allowed to omit it; validate the trusted checkout copy
+    # instead of requiring it in every channel's generated product tree.
+    trusted_tree = _tree_entries("HEAD", cwd=ROOT)
+    archived = _blob_bytes("HEAD", archive, trusted_tree, cwd=ROOT)
     archive_hash = hashlib.sha256(archived).hexdigest()
     if archive_hash != item["sha256"]:
       raise PatchStackError(
