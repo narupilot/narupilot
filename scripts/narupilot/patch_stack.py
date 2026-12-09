@@ -25,6 +25,35 @@ PATCH_HEADER = re.compile(rb"^From ([0-9a-f]{40,64}) Mon Sep 17 00:00:00 2001$",
 PATCH_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 PATCH_REF = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([0-9]+\.[0-9]+\.[0-9]+)$")
 
+# These exact immutable artifacts historically introduced narupilot's repo
+# documentation before those paths moved to operational ownership. The SHA is
+# pinned independently of catalog.json so a catalog edit cannot bless changed
+# bytes as a legacy exception. New patch versions must not touch these paths.
+OPERATIONAL_MIGRATION_MANIFEST: dict[str, dict[str, str]] = {
+  "AGENTS.md": {
+    "patch-based-integration@1.0.0": "7964a79ce3aba5e238b00224655a7b232393d485df1750a29c287a75cb955d92",
+    "staging-independent-channels@1.0.0": "570a88aece3dcddf0013332d5467102781cc97ec1a52d69153baa69797bcfffe",
+    "staging-independent-channels@1.1.0": "eb87c0ba356569086f325cea6ade0cc40843b871154290b5ca909e62cdcdab0a",
+  },
+  "README.md": {
+    "repo-initial-policy@1.0.0": "ad5ede506926d3cd48b498616d5be50038a1e2e4b9da4a424c8a3db1bfc60320",
+    "patch-based-integration@1.0.0": "7964a79ce3aba5e238b00224655a7b232393d485df1750a29c287a75cb955d92",
+    "staging-independent-channels@1.0.0": "570a88aece3dcddf0013332d5467102781cc97ec1a52d69153baa69797bcfffe",
+    "staging-independent-channels@1.1.0": "eb87c0ba356569086f325cea6ade0cc40843b871154290b5ca909e62cdcdab0a",
+    "operations-status@1.0.0": "8fe3edda31070194e2291f2bda41de67be955604631f534943222af3eb792b64",
+  },
+  "docs/upstream-policy.md": {
+    "repo-initial-policy@1.0.0": "ad5ede506926d3cd48b498616d5be50038a1e2e4b9da4a424c8a3db1bfc60320",
+    "baseline-validation@1.0.0": "f10bde693ac4f4489c86e3227be92bc8576d384e0be568693d98fdb3178fa1a0",
+    "actions-safety-audit@1.0.0": "d7b54bc3c6f841181f12c02be814831f2f75e4437d53fdfff3dca7e3581aa684",
+    "branch-remote-scope@1.0.0": "6dffc6f87c0870c29ea4b7336613863b420b582bede60e1bb76916852cff697e",
+    "patch-based-integration@1.0.0": "7964a79ce3aba5e238b00224655a7b232393d485df1750a29c287a75cb955d92",
+    "staging-independent-channels@1.0.0": "570a88aece3dcddf0013332d5467102781cc97ec1a52d69153baa69797bcfffe",
+    "staging-independent-channels@1.1.0": "eb87c0ba356569086f325cea6ade0cc40843b871154290b5ca909e62cdcdab0a",
+    "operations-status@1.0.0": "8fe3edda31070194e2291f2bda41de67be955604631f534943222af3eb792b64",
+  },
+}
+
 
 class PatchStackError(RuntimeError):
   pass
@@ -69,7 +98,46 @@ def _read_patterns(path: Path | None = None) -> list[str]:
     patterns.append(value)
   if not patterns:
     raise PatchStackError("운영 파일 목록이 비어 있습니다")
-  return patterns
+  # Migrated documentation remains present in the channel branch, but is no
+  # longer part of the generated upstream product tree.
+  return list(dict.fromkeys([*patterns, *OPERATIONAL_MIGRATION_MANIFEST]))
+
+
+def _validate_operational_migration_manifest(
+  entries: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, str]]:
+  manifest: dict[str, dict[str, str]] = {}
+  for path, artifacts in OPERATIONAL_MIGRATION_MANIFEST.items():
+    if not isinstance(path, str):
+      raise PatchStackError("운영 문서 migration manifest의 경로는 문자열이어야 합니다")
+    pure = PurePosixPath(path)
+    if (pure.is_absolute() or ".." in pure.parts or not pure.parts
+        or any(char in path for char in "*?[]\\")):
+      raise PatchStackError(f"운영 문서 migration manifest의 경로는 정확한 상대 경로여야 합니다: {path}")
+    if not isinstance(artifacts, dict) or not artifacts:
+      raise PatchStackError(f"운영 문서 migration manifest 항목이 비어 있거나 잘못되었습니다: {path}")
+    manifest[path] = {}
+    for ref, pinned_digest in artifacts.items():
+      match = PATCH_REF.fullmatch(ref) if isinstance(ref, str) else None
+      if not match or not isinstance(pinned_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", pinned_digest):
+        raise PatchStackError(f"운영 문서 migration manifest의 패치 참조 또는 SHA-256이 잘못되었습니다: {path} -> {ref}")
+      patch_id, version_number = match.groups()
+      version = entries.get(patch_id, {}).get(version_number)
+      if not isinstance(version, dict):
+        raise PatchStackError(f"운영 문서 migration manifest가 등록되지 않은 불변 패치를 참조합니다: {ref}")
+      if version.get("sha256") != pinned_digest:
+        raise PatchStackError(f"운영 문서 migration manifest의 불변 패치 SHA가 카탈로그와 다릅니다: {ref}")
+      relfile = version.get("file")
+      if not isinstance(relfile, str):
+        raise PatchStackError(f"운영 문서 migration manifest의 패치 파일 경로가 없습니다: {ref}")
+      patch_path = PurePosixPath(relfile)
+      if patch_path.is_absolute() or ".." in patch_path.parts:
+        raise PatchStackError(f"운영 문서 migration manifest의 안전하지 않은 패치 경로입니다: {ref}")
+      artifact = PATCH_ROOT.joinpath(*patch_path.parts)
+      if not artifact.is_file() or hashlib.sha256(artifact.read_bytes()).hexdigest() != pinned_digest:
+        raise PatchStackError(f"운영 문서 migration manifest의 불변 패치 파일이 pin과 다릅니다: {ref}")
+      manifest[path][ref] = pinned_digest
+  return manifest
 
 
 def _matches(path: str, patterns: Sequence[str]) -> bool:
@@ -166,6 +234,7 @@ def _read_series(
   if not path.is_file():
     raise PatchStackError(f"채널 series가 없습니다: {path}")
   selected: list[tuple[str, str, dict[str, Any], Path]] = []
+  migration_manifest = _validate_operational_migration_manifest(entries)
   selected_ids: set[str] = set()
   selected_refs: set[str] = set()
   for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -215,8 +284,14 @@ def _read_series(
       fields = line.split("\t", 2)
       if len(fields) == 3:
         path = fields[2]
-        if path in suppressed_paths or _matches(path, patterns):
+        if path in suppressed_paths:
           raise PatchStackError(f"패치가 운영/억제 워크플로 경로를 변경합니다: {value} -> {path}")
+        if _matches(path, patterns):
+          pinned_digest = migration_manifest.get(path, {}).get(value)
+          if pinned_digest is None or actual_hash != pinned_digest:
+            raise PatchStackError(
+              f"패치가 운영 파일을 변경합니다. 허용된 불변 migration 패치가 아닙니다: {value} -> {path}"
+            )
 
     dependencies = version.get("depends_on", [])
     if not isinstance(dependencies, list) or any(not isinstance(dep, str) for dep in dependencies):
@@ -347,7 +422,11 @@ def _validate_suppressed_workflows(
   # Operation globs are allowed to overlap base paths only through explicit,
   # individually reviewed suppressions. This prevents a broad glob from
   # silently hiding future upstream source or workflow files.
-  collisions = sorted(path for path in base_tree if _matches(path, patterns) and path not in suppressed_paths)
+  migrated_paths = set(OPERATIONAL_MIGRATION_MANIFEST)
+  collisions = sorted(
+    path for path in base_tree
+    if _matches(path, patterns) and path not in suppressed_paths and path not in migrated_paths
+  )
   if collisions:
     raise PatchStackError("운영 파일 glob이 검토되지 않은 upstream 경로와 충돌합니다: " + ", ".join(collisions[:20]))
   return suppressed_paths
