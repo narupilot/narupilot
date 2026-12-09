@@ -103,7 +103,7 @@ with OpenpilotPrefix():
       "first_position": [samples[0]["x"], samples[0]["y"]],
       "last_position": [samples[-1]["x"], samples[-1]["y"]],
     }
-    REPORT_PATH.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    REPORT_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
   finally:
     gui_app.close()

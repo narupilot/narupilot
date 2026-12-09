@@ -65,17 +65,21 @@ jobs:
           render=false
           if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             render=true
-          elif ! git diff --quiet "$BASE_SHA" "$CANDIDATE_SHA" -- \\
-            narupilot/patches/versions/0001-branding/ \\
-            narupilot/patches/dev.series \\
-            scripts/narupilot/capture_branding_ui.py \\
-            tests/narupilot/render_screensaver.py \\
-            openpilot/selfdrive/ui/mici/ \\
-            openpilot/selfdrive/ui/sunnypilot/mici/ \\
-            openpilot/system/ui/ \\
-            openpilot/selfdrive/ui/tests/diff/replay.py \\
-            .github/workflows/narupilot-dev-ci.yml; then
-            render=true
+          else
+            paths=(
+              "narupilot/patches/versions/0001-branding/"
+              "narupilot/patches/dev.series"
+              "scripts/narupilot/capture_branding_ui.py"
+              "tests/narupilot/render_screensaver.py"
+              "openpilot/selfdrive/ui/mici/"
+              "openpilot/selfdrive/ui/sunnypilot/mici/"
+              "openpilot/system/ui/"
+              "openpilot/selfdrive/ui/tests/diff/replay.py"
+              ".github/workflows/narupilot-dev-ci.yml"
+            )
+            if ! git diff --quiet "$BASE_SHA" "$CANDIDATE_SHA" -- "${paths[@]}"; then
+              render=true
+            fi
           fi
           echo "render=$render" >> "$GITHUB_OUTPUT"
           echo "Branded UI capture required: $render"

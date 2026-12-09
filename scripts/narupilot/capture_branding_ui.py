@@ -105,7 +105,7 @@ REPLAY_BOOTSTRAP = textwrap.dedent("""
       "rendered_class": class_name,
       "class_verified": True,
     }
-    Path(os.environ["NARUPILOT_HOME_REPORT"]).write_text(json.dumps(report, indent=2) + "\\n")
+    Path(os.environ["NARUPILOT_HOME_REPORT"]).write_text(json.dumps(report, indent=2) + "\n")
     return [(0, Event()), (90, Event())]
 
   replay_script.build_script = build_script
@@ -227,7 +227,7 @@ def main() -> None:
     },
   }
   manifest_path = OUT / "manifest.json"
-  manifest_path.write_text(json.dumps(manifest, indent=2) + "\\n", encoding="utf-8")
+  manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
   print(json.dumps(manifest, indent=2))
 
 
