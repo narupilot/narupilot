@@ -46,24 +46,19 @@ jobs:
             .github/workflows/narupilot-rebuild.yml \
             .github/workflows/narupilot-staging.yml \
             .github/workflows/narupilot-main-ops-pr.yml
-          python3 - <<'PY'
-          import subprocess
-          import yaml
-
-          paths = [
-            ".github/workflows/narupilot-channel.yml",
-            ".github/workflows/narupilot-rebuild.yml",
-            ".github/workflows/narupilot-staging.yml",
-            ".github/workflows/narupilot-main-ops-pr.yml",
-          ]
-          for path in paths:
-            data = yaml.safe_load(open(path, encoding="utf-8"))
-            for job in data.get("jobs", {}).values():
-              for step in job.get("steps", []):
-                script = step.get("run")
-                if isinstance(script, str):
-                  subprocess.run(["bash", "-n"], input=script, text=True, check=True)
-          PY
+          ruby -ryaml -ropen3 -e '
+            ARGV.each do |path|
+              workflow = YAML.load_file(path, aliases: true)
+              (workflow["jobs"] || {}).each_value do |job|
+                (job["steps"] || []).each do |step|
+                  next unless step["run"].is_a?(String)
+                  output, status = Open3.capture2e("bash", "-n", stdin_data: step["run"])
+                  abort("#{path}: bash syntax failed: #{output}") unless status.success?
+                end
+              end
+            end
+          ' .github/workflows/narupilot-channel.yml .github/workflows/narupilot-rebuild.yml \
+            .github/workflows/narupilot-staging.yml .github/workflows/narupilot-main-ops-pr.yml
 
       - name: Run narupilot policy and automation regression tests
         run: python3 -m unittest discover -s tests/narupilot -v
