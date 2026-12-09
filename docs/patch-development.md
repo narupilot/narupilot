@@ -293,3 +293,24 @@ PY
 ```sh
 git worktree remove "$PRODUCT_TREE"
 ```
+
+
+## PR 자동 병합
+
+개발 PR과 운영 PR은 검증을 자동 대기열에 연결합니다. PR은 같은 narupilot 저장소의 브랜치에서 열고, 개발 변경은 반드시 `dev`를 대상으로 합니다. `main` PR은 사용자가 stable 편입을 명시적으로 지시했거나 운영 파일의 main 동기화가 필요한 경우에만 만듭니다.
+
+- dev PR의 필수 체크는 `Linux build, patch replay and regression tests`입니다. 최신 `dev` 대상 커밋으로 통합 검증이 성공한 뒤 일반 merge commit으로 자동 병합됩니다.
+- stable 편입과 main 운영 파일 PR은 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 통과해야 합니다. stable 체크는 stable 카탈로그 변경이 없으면 적용 가능 여부만 검사하고, stable 변경 PR에서는 현재 dev의 정확한 성공 push, 불변 patch 바이트·해시·의존성, 승인 정책과 전체 재생을 검사합니다.
+- main PR의 자동 병합은 신뢰된 maintainer 작성자만 자동 등록합니다. stable 편입 요청을 담은 main PR이 그 명시적 요청의 감사 기록이며, 검증 통과 후 별도의 GitHub 승인 클릭은 필요하지 않습니다. 목록을 바꿀 때는 [.github/workflows/narupilot-pr-automerge.yml](../.github/workflows/narupilot-pr-automerge.yml)의 `TRUSTED_MAIN_PR_AUTHORS`를 함께 검토합니다.
+- 운영 문서만 바꾼 PR도 main 전용 읽기 전용 코드 검증을 받습니다. 변경된 PR head SHA가 바뀌면 새 SHA에 필수 검증이 다시 수행되어야 합니다.
+- PR 자동 등록은 GitHub의 기본 `main` workflow에서 실행되는 제한된 `pull_request_target`입니다. PR 브랜치를 체크아웃하거나 실행하지 않고, 같은 저장소·지원 대상·신뢰된 main 작성자인지 확인한 뒤 `--auto --merge`만 요청합니다. 병합 자체는 GitHub의 필수 ruleset과 체크가 결정합니다.
+- 실패, 누락 체크, 오래된 head, 충돌, draft, 외부 fork 또는 신뢰되지 않은 main 작성자는 자동 병합하지 않습니다. PR을 수정하고 동일 검증을 다시 통과시킵니다. 보호 규칙을 우회하거나 merge method를 바꾸지 않습니다.
+
+병합 상태는 다음 읽기 전용 명령으로 확인할 수 있습니다.
+
+```sh
+gh pr view <PR번호> --repo narupilot/narupilot \
+  --json state,baseRefName,headRefName,headRefOid,autoMergeRequest,mergeStateStatus,statusCheckRollup
+```
+
+`autoMergeRequest`가 설정되면 GitHub가 필요한 체크와 branch 최신성을 기다리는 중입니다. 체크가 실패하거나 main이 갱신되면 자동 병합은 대기 상태로 남습니다. 기존 병합 이후 빌드·게시 workflow가 `GITHUB_TOKEN`으로 발생한 push 이벤트에 의존하지 않으며, 게시 여부는 채널 pipeline 결과로 따로 확인합니다.
