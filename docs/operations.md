@@ -1,0 +1,107 @@
+# 관리자 운영·장애 대응
+
+이 문서는 운영자가 실행 상태를 읽고 실패를 처리하는 runbook입니다. 브랜치, 패치, 기준선 및 안전 정책은 [아키텍처 및 업스트림 정책](upstream-policy.md)을 단일 기준으로 삼습니다. 패치 승인 절차는 [패치 개발 안내](patch-development.md)를 봅니다.
+
+## 신뢰 경계와 현재 차단
+
+- staging 수용, 기준선 재빌드와 쓰기 권한을 가진 workflow는 GitHub의 `main`에서만 실행합니다. `narupilot-automation` environment의 `NARUPILOT_AUTOMATION_TOKEN`은 신뢰된 main job에서 필요한 ref/tag 쓰기에만 사용합니다.
+- 예약·수동 staging intake는 같은 workflow 경로를 사용합니다. 수동 실행은 현재 staging SHA 일치만 확인합니다. 임의 source SHA, 패치 집합, 채널·대상 ref 또는 검증 생략 값을 입력할 수 없습니다.
+- 실패, 취소, 필수 검증 누락, 입력 경쟁 변경은 게시 실패로 처리합니다. 기존 정상 source ref와 artifact를 유지하고, 보호 규칙 완화나 force push를 사용하지 않습니다.
+- comma four 설치·업데이트와 실기기 배포 적격성은 차단 상태입니다. Linux 또는 ARM64/AGNOS 빌드 통과만으로 이 게이트를 열지 않습니다.
+
+2026-12-09에 확인된 운영 hold는 [관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`](https://github.com/narupilot/narupilot/blob/main/narupilot/deployment/staging-baseline.json)입니다. ledger의 마지막 승인 source는 `7892ef827a7be3f86205ee77cd4599aae2d72d63`이고, 관측된 staging은 `1fabc6d385224166e7b0541a147b02f034be1d66`에서 이전 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킵니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향이 해소됐다고 보기는 부족합니다. 이 hold는 안전 검토와 명시적 승인 전까지 유지합니다.
+
+## 운영 workflow
+
+| Workflow | 목적과 트리거 | 쓰기·검증 경계 |
+| --- | --- | --- |
+| [narupilot stable patch approval (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-stable-approval.yml) | stable 변경 파일을 포함한 `main` 대상 PR | 권한 없는 읽기 전용 job이 현재 dev의 exact version, patch hash, 의존성, 승인 불변성 및 stable 전체 replay를 검사합니다. 승인 PR 병합은 채널 산출물 게시를 뜻하지 않습니다. |
+| [narupilot staging intake (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging.yml) | 매시 예약 실행 또는 `main` 전용 수동 실행으로 현재 sunnypilot staging을 확인하고 기준선을 수용 | staging 원본 매핑, master 도달 가능성, upstream 역행, ledger/hold와 경쟁 상태를 확인합니다. trusted main job만 source ref/ledger 태그를 기록합니다. |
+| [narupilot accepted-baseline rebuild (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-rebuild.yml) | 패치 카탈로그·series 변경, `main` 수동 실행, 성공한 동일 저장소 `dev` push Linux CI 이후 실행 | 새 staging을 수용하지 않고 마지막 승인 baseline을 다시 검증합니다. intake와 같은 ledger hold 정책을 적용합니다. |
+| [narupilot staging mapping dry run (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging-dry-run.yml) | 수동 read-only 출처/계보 확인 | ref, ledger, artifact 및 기기를 변경하지 않습니다. |
+| [narupilot channel candidate (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-channel.yml) | trusted caller가 dev·stable을 각각 호출 | 패치 재생, Linux/ARM64·AGNOS 검증, provenance 생성 및 채널별 artifact 업로드를 권한 없는 job에서 수행합니다. publisher가 게시 전 SHA/ref를 다시 확인합니다. |
+| [narupilot dev Linux CI (`dev`)](https://github.com/narupilot/narupilot/blob/dev/.github/workflows/narupilot-dev-ci.yml) | dev push 및 PR | `contents: read` 권한만 사용하고 PR base가 `dev`인지 확인합니다. 제품 코드와 패치 결과를 검사하며 배포 권한이 없습니다. |
+
+패치 편입·버전 갱신·복원·제거 절차와 승인 PR 자료는 [패치 개발 안내](patch-development.md)를 따릅니다. 승인 PR 병합 후에는 stable 승인 카탈로그와 마지막 게시 제품 트리가 다를 수 있으며, 이 구간은 **게시 대기**입니다. accepted-baseline rebuild에서 stable 후보의 전체 검증과 trusted `main` fast-forward 게시가 성공하기 전까지 이전 정상 제품 소스와 산출물을 유지하고, 승인 버전을 게시 완료로 표시하지 않습니다.
+
+staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecycle 잠금을 공유합니다. `workflow_run` 경로는 고정된 workflow ID/event/branch/repository를 확인하고 정확히 현재 `origin/dev`인 성공 push만 처리합니다.
+
+## staging 수용 점검
+
+**현재 hold가 해소되지 않은 동안에는 staging intake나 accepted-baseline rebuild를 dispatch하지 않습니다.** 실행할 수 있는 경우 아래 순서를 지킵니다.
+
+1. GitHub Actions의 staging mapping dry run 결과에서 staging SHA, 버전, source SHA, 공식 master tip 및 `origin/upstream`을 대조합니다.
+2. `narupilot-staging.yml`의 최신 run이 `main`에서 시작되었고 workflow ref가 trusted main을 가리키는지 확인합니다.
+3. `accept-staging-source`와 ledger job의 결과를 먼저 읽습니다. staging 역행·분기, ledger snapshot 오류 또는 원장 승인 누락이면 모든 채널 처리는 중단된 상태로 둡니다.
+4. 정상적인 신규 staging 수용이 승인된 경우에만 UI에서 workflow **Run workflow**를 선택하고 branch/ref `main`을 고릅니다. `expected_staging_sha`에 공식 sunnypilot staging의 현재 전체 SHA를 넣습니다. 예약 실행에는 이 입력이 없습니다.
+5. 수동 실행이 예상 SHA 불일치, 경쟁 변경, 출처 검증 실패 또는 hold로 실패하면 입력을 바꾸어 재실행하지 않습니다. 새로 관측한 값을 기록하고 원인을 조사합니다.
+
+예약 실행이 보이지 않으면 workflow 활성 상태, 기본 브랜치 `main`, 최신 예약 run 기록과 GitHub Actions 서비스 상태를 확인합니다. 예약을 기다리는 동안 임의 입력으로 우회하지 않습니다.
+
+## 기준선 ledger와 안전 hold
+
+지속 ledger는 `narupilot/staging-ledger/<run>-<attempt>-accepted|regression` 형식의 보호된 annotated tag 계보에 저장됩니다. trusted workflow가 snapshot의 대상 commit, SHA-256, append-only 부모 체인을 검증하고 새 승인 또는 역행 관측만 tag로 추가합니다. 같은 관측 재시도는 중복 기록을 만들지 않습니다.
+
+안전 검토가 필요한 경우:
+
+1. Actions run/job URL, staging/source/accepted SHA, official master SHA, workflow SHA, UTC 시각과 원본 로그를 보존합니다.
+2. 검토 자료에 원문 snapshot과 정확한 UTF-8 텍스트 SHA-256을 함께 기록합니다. 관측 사실, 안전상 롤백 가능성, 영향받는 차량·제어 동작 및 후속 결함/revert 여부를 구분합니다.
+3. 권한 있는 안전 검토자만 명시적으로 `reviewed_not_safety_rollback` 또는 `keep_hold`를 선택합니다. 미해결 위험은 `keep_hold`로 남깁니다.
+4. 승인 결정을 [`narupilot/deployment/staging-baseline.json` on `main`](https://github.com/narupilot/narupilot/blob/main/narupilot/deployment/staging-baseline.json)의 `regression_resolutions`에 아래 필드로 추가합니다. `evidence_text`는 실제 검토 snapshot이며 `evidence_sha256`은 그 정확한 UTF-8 텍스트의 SHA-256입니다.
+
+   ```json
+   {
+     "observation_id": "<기존 관측 ID>",
+     "reviewed_by": "<검토자 식별자>",
+     "evidence_url": "https://<근거 원문>",
+     "evidence_text": "<검토한 원문 snapshot>",
+     "evidence_sha256": "<evidence_text의 64자리 SHA-256>",
+     "disposition": "keep_hold",
+     "reviewed_at": "<YYYY-MM-DDTHH:MM:SSZ>"
+   }
+   ```
+
+   snapshot을 UTF-8 파일로 보관한 뒤 해시를 계산합니다. 이 명령은 파일이나 원장을 바꾸지 않습니다.
+
+   ```sh
+   python3 -c 'import hashlib,pathlib,sys;print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' /path/to/review-evidence.txt
+   ```
+
+   `reviewed_not_safety_rollback`은 검토자가 이 정확한 관측에 대해 안전상 롤백이 아님을 확인한 뒤에만 사용합니다. 이 문서의 현재 hold는 검토 증거가 부족하므로 해당 값을 추정해 쓰지 않습니다. 변경은 `main` PR로 리뷰받고 기존 accepted baseline·관측·해결을 수정하거나 재정렬하지 않습니다.
+5. trusted `main`에서 accepted-baseline rebuild를 수동 실행해 resolution import, ledger snapshot의 append-only/SHA/tag 검증과 hold preflight를 통과시킵니다. 승인 전에는 실행하지 않습니다. 승인 후에도 현재 공식 staging이 추가로 역행·변경되지 않았는지 확인하며, 독립 channel 검증이 성공해야 해당 채널만 갱신됩니다.
+
+관측을 없애거나 `staging-baseline.json`만 직접 바꾸어 원장을 해제하지 않습니다. GitHub tag ruleset이 ledger tag 삭제·갱신을 막는지 유지합니다. 현재 staging hold를 해소할 권한은 본 문서나 자동화 성공이 대신하지 않습니다.
+
+## 채널별 결과 및 artifact 확인
+
+공통 기준선 검증이 성공한 뒤 `dev-channel`과 `stable-channel`은 독립 후보를 만듭니다. 각 채널은 순서대로 패치 재생/트리 일치, Linux 정적·빌드·단위·통합·안전 회귀, Linux ARM64/AGNOS 사전 빌드, 후보 계보·산출물 provenance/checksum 검사를 통과해야 합니다. 한 채널의 실패는 다른 채널 결과를 대신하거나 숨기지 않습니다.
+
+각 Actions run에서 다음을 기록합니다.
+
+- workflow run URL, event/ref, workflow SHA 및 실행 결론
+- accepted staging/source SHA와 채널 후보 SHA, patchset fingerprint
+- 채널별 필수 job의 성공/실패/취소/미실행 상태
+- 최종 run-scoped artifact 이름, `provenance.json`, `SHA256SUMS` 및 검증된 SHA-256
+- 게시 후 target source ref와 candidate SHA의 일치 여부
+
+실패·취소·미실행 검증이 있으면 해당 채널 publisher가 도달하지 않았는지 확인하고 마지막 정상 산출물을 유지합니다. ARM64 job 내부 임시 archive와 최종 artifact를 혼동하지 않습니다. 최종 artifact의 `SHA256SUMS`를 내려받은 바이트와 대조하고, provenance의 채널·candidate·source·staging·patchset 값을 같은 run과 비교합니다. 불일치 artifact는 설치하지 않고 Actions run과 파일을 보존합니다.
+
+[`device-eligibility.json` on `main`](https://github.com/narupilot/narupilot/blob/main/narupilot/deployment/device-eligibility.json) 게이트가 false인 동안 `dev-prebuilt`/`main-prebuilt` 기기 배포 ref는 만들어지지 않아야 합니다. 어떤 artifact도 comma four에 설치하지 않습니다.
+
+## 장애 대응
+
+| 실패 | 대응 |
+| --- | --- |
+| staging 매핑·master 계보 불일치 | 두 채널을 중단하고 metadata, master/staging/upstream SHA를 보존합니다. 소스 SHA를 수동 지정하지 않습니다. |
+| staging 역행 또는 분기 | regression observation과 workflow 로그를 확인하고 hold를 유지합니다. 공식 staging이 다시 앞으로 움직였다는 사실만으로 기존 관측의 해결 처리하지 않습니다. |
+| ledger tag·해시·부모 오류 | 어떤 tag도 갱신/삭제하지 않습니다. Actions 로그, 원장 파일 SHA, ref/tag 결과를 보존하고 원장 보호 담당자에게 전달합니다. |
+| patch hash/dependency/replay 충돌 | source SHA, 충돌 경로, patch ID/version을 패치 담당자에게 전달합니다. 승인본을 수정하지 않으며 dev에서 새 버전으로 검증합니다. |
+| Linux 또는 ARM64/AGNOS 실패 | 실패 채널 게시를 유지하고 실패 단계의 정확한 run SHA를 보존합니다. 반대 채널은 독립 결과를 따릅니다. |
+| 게시 경쟁 또는 branch protection 거부 | 자동 재검증 결과를 확인하고 최신 ref를 다시 읽습니다. force push나 보호 규칙 해제 없이 원인만 수정해 새 검증을 수행합니다. |
+| 산출물 체크섬/provenance 불일치 | 해당 artifact를 부적격으로 처리하고 이전 정상본을 보존합니다. 새 artifact를 검증 없이 대체하지 않습니다. |
+
+## 로컬 격리 검증과 운영 실행의 구분
+
+개발자가 안전한 temporary Git fixture 검증을 수행할 때는 [패치 개발 안내](patch-development.md)의 fixture 명령을 사용합니다. `tests/narupilot` 테스트는 격리 저장소와 임시 파일을 사용하며 원격 브랜치, 운영 ledger, GitHub artifact, Actions publisher 또는 실기기를 수정하지 않습니다.
+
+fixture 또는 dry-run의 성공은 staging 수용, 채널 게시, 실제 ARM64/AGNOS 원격 산출물 혹은 실기기 적격성 성공을 의미하지 않습니다. 각 범위는 실제 신뢰된 Actions 실행과 별도 승인 증거로 확인합니다.
