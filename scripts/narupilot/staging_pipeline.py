@@ -1,7 +1,8 @@
 """Trust-boundary and provenance helpers for narupilot's staging pipeline.
 
-This module intentionally does not mutate refs or execute product code. The
-workflow owns authenticated, non-force ref updates after validation succeeds.
+This module intentionally does not mutate protected source refs or execute product code.
+The trusted workflow owns temporary candidate refs and normal PR merges after all
+required checks and final provenance validation succeed.
 """
 
 from __future__ import annotations
