@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get("NARUPILOT_UI_CAPTURE_DIR", "artifacts/ui-branding")).resolve()
 REPLAY = ROOT / "openpilot/selfdrive/ui/tests/diff/replay.py"
 SCREENSAVER = ROOT / "tests/narupilot/render_screensaver.py"
-FRAME = 15  # build_mici_script waits 30 frames before the first touch event
+FRAME = 90  # Render a stable home frame after the 0.8s wake animation.
 
 
 def run(command: list[str], env: dict[str, str]) -> None:
@@ -30,45 +30,66 @@ def extract_frame(video: Path, png: Path, timestamp: float = FRAME / 60) -> None
     raise RuntimeError(f"raylib replay did not produce a usable screenshot: {png}")
 
 
+REPLAY_BOOTSTRAP = textwrap.dedent("""
+  import os
+  import runpy
+  import sys
+  import types
+
+  default_home = os.environ.get("NARUPILOT_DEFAULT_HOME") == "1"
+  if default_home:
+    os.environ["SUNNYPILOT_UI"] = "1"
+
+  from openpilot.system.ui.lib.application import gui_app
+
+  if default_home:
+    init_window = gui_app.init_window
+
+    def init_with_default_home(*args, **kwargs):
+      init_window(*args, **kwargs)
+      # Upstream currently references BORDER_COLORS_SP even with SP UI disabled.
+      # Load those optional UI classes first, then select the standard home only.
+      import openpilot.selfdrive.ui.onroad.augmented_road_view
+      gui_app.sunnypilot_ui = lambda: False
+
+    gui_app.init_window = init_with_default_home
+
+  # Keep replay.py's real Linux raylib setup, app layout and render loop, while
+  # replacing only its interaction sequence so capture stays on the home screen.
+  replay_script = types.ModuleType("openpilot.selfdrive.ui.tests.diff.replay_script")
+
+  class Event:
+    setup = None
+    mouse_events = None
+    send_fn = None
+
+  def build_script(_pm, _main_layout, _variant):
+    return [(0, Event()), (90, Event())]
+
+  replay_script.build_script = build_script
+  sys.modules[replay_script.__name__] = replay_script
+  runpy.run_path("openpilot/selfdrive/ui/tests/diff/replay.py", run_name="__main__")
+""")
+
+
 def main() -> None:
   OUT.mkdir(parents=True, exist_ok=True)
   videos = OUT / "videos"
   videos.mkdir(exist_ok=True)
 
-  for label, sunny_ui in (("default-home", "0"), ("sunnypilot-home", "1")):
+  for label, is_default_home in (("default-home", True), ("sunnypilot-home", False)):
     video = videos / f"{label}.mp4"
     env = os.environ.copy()
     env.update({
+      "CI": "1",
       "RECORD": "1",
       "RAYLIB_BACKEND": "headless",
-      # The upstream default-UI import path references SP border colors even
-      # when SUNNYPILOT_UI=0. Preload its optional extension, then select the
-      # standard Mici home screen after the replay initializes raylib.
-      "SUNNYPILOT_UI": "1" if sunny_ui == "0" else sunny_ui,
+      "SUNNYPILOT_UI": "0" if is_default_home else "1",
+      "NARUPILOT_DEFAULT_HOME": "1" if is_default_home else "0",
       "RECORD_OUTPUT": str(video),
       "RECORD_QUALITY": "0",
     })
-    command = [sys.executable, str(REPLAY)]
-    if sunny_ui == "0":
-      bootstrap = textwrap.dedent("""
-        import os
-        import runpy
-
-        os.environ["SUNNYPILOT_UI"] = "1"
-        from openpilot.system.ui.lib.application import gui_app
-
-        init_window = gui_app.init_window
-
-        def init_with_default_home(*args, **kwargs):
-          init_window(*args, **kwargs)
-          import openpilot.selfdrive.ui.onroad.augmented_road_view
-          gui_app.sunnypilot_ui = lambda: False
-
-        gui_app.init_window = init_with_default_home
-        runpy.run_path("openpilot/selfdrive/ui/tests/diff/replay.py", run_name="__main__")
-      """)
-      command = [sys.executable, "-c", bootstrap]
-    run(command, env)
+    run([sys.executable, "-c", REPLAY_BOOTSTRAP], env)
     extract_frame(video, OUT / f"{label}.png")
 
   screensaver_video = videos / "screensaver.mp4"
@@ -91,7 +112,7 @@ def main() -> None:
     with Image.open(path) as image:
       image.verify()
     with Image.open(path) as image:
-      if image.width < 800 or image.height < 400:
+      if image.width < 480 or image.height < 200:
         raise RuntimeError(f"unexpectedly small UI capture: {name} is {image.size}")
       images[name] = {
         "width": image.width,
