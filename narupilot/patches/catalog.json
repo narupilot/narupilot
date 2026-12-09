@@ -164,8 +164,10 @@
           "source_commit": "7892ef827a7be3f86205ee77cd4599aae2d72d63",
           "depends_on": [],
           "approval": {
-            "status": "experimental",
-            "evidence": "신규 제품 패치; 사용자가 dev.series 편입을 요청했으며 stable 편입은 승인하지 않음."
+            "status": "approved",
+            "approved_by": "dltkddnr04",
+            "approved_at": "2026-12-09",
+            "evidence": "사용자가 0001-branding@1.0.0의 stable 편입을 명시 승인함. PR #3 및 GitHub Actions Linux 렌더링 검증(run 48253936720) 통과. 승인된 패치 파일과 SHA-256은 변경하지 않음."
           }
         }
       ]
