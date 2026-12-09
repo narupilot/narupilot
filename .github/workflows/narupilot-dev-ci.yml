@@ -65,8 +65,6 @@ jobs:
           fi
           export GIT_LFS_SKIP_PUSH=1
           ./lfs.py pull --exclude=''
-          # Verify every fetched LFS object without rejecting upstream's five
-          # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
           git lfs fsck --objects
 
       - name: Install Linux build dependencies
@@ -77,6 +75,26 @@ jobs:
 
       - name: Build Linux targets
         run: tools/op.sh build
+
+      - name: Install headless raylib and screenshot dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgles2 libegl1 ffmpeg
+
+      - name: Render Mici branding screens with upstream replay
+        env:
+          CI: 1
+          PYTHONPATH: ${{ github.workspace }}
+          RAYLIB_BACKEND: headless
+          NARUPILOT_UI_CAPTURE_DIR: ${{ github.workspace }}/artifacts/ui-branding
+        run: python3 scripts/narupilot/capture_branding_ui.py
+
+      - name: Upload Linux UI screenshots
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: narupilot-branding-ui-${{ github.sha }}
+          path: artifacts/ui-branding/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Run unit and integration tests
         env:
