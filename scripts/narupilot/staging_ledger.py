@@ -349,9 +349,9 @@ def _ledger_snapshot_entries(repo: Path) -> list[dict[str, Any]]:
       raise LedgerError(f"ledger ref is not an annotated immutable tag: {ref}")
     commit = _git(repo, "rev-parse", f"{ref}^{{commit}}")
     raw = _git(repo, "cat-file", "-p", ref)
-    if "\\n\\n" not in raw:
+    if "\n\n" not in raw:
       raise LedgerError(f"ledger tag annotation is malformed: {ref}")
-    annotation = json.loads(raw.split("\\n\\n", 1)[1])
+    annotation = json.loads(raw.split("\n\n", 1)[1])
     if annotation.get("ledger_commit") != commit:
       raise LedgerError(f"ledger tag target does not match its annotation: {ref}")
     payload = subprocess.check_output(["git", "show", f"{commit}:{ledger_path}"], cwd=repo)
