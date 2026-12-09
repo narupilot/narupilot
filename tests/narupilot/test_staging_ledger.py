@@ -88,7 +88,7 @@ class LedgerTests(unittest.TestCase):
     m.resolve_regression(self.path, obs["observation_id"], "maintainer",
                          "https://github.com/narupilot/narupilot/issues/43",
                          hashlib.sha256(b"reviewed clear").hexdigest(), m.SAFE_REVIEW,
-                         "2026-12-09T00:03:00Z")
+                         "2026-12-09T00:03:00Z", "reviewed clear")
     self.assertEqual(m.latest_rebuild_baseline(self.path)["source_sha"], self.b)
     self.assertEqual([r["disposition"] for r in m.load_ledger(self.path)["regression_resolutions"]],
                      ["keep_hold", m.SAFE_REVIEW])
@@ -145,10 +145,10 @@ class LedgerTests(unittest.TestCase):
     obs = m.observe_current_staging(self.path, self.repo, PROV, T1)
     with self.assertRaises(m.LedgerError):
       m.resolve_regression(self.path, obs["observation_id"], "", "https://github.com/x/y",
-                           "0" * 64, "clear", T2)
+                           "0" * 64, m.SAFE_REVIEW, T2, "invalid evidence")
     with self.assertRaises(m.LedgerError):
       m.resolve_regression(self.path, obs["observation_id"], "reviewer", "http://example.com",
-                           "0" * 64, "clear", T2)
+                           "0" * 64, m.SAFE_REVIEW, T2, "invalid evidence")
 
   def test_reviewed_non_safety_rollback_allows_only_accepted_baseline_rebuild(self):
     accepted = m.accept_current_staging(self.path, self.repo, PROV, T0)
@@ -160,7 +160,7 @@ class LedgerTests(unittest.TestCase):
     m.resolve_regression(self.path, obs["observation_id"], "reviewer",
                          "https://github.com/narupilot/narupilot/issues/43",
                          hashlib.sha256(b"reviewed safe rollback").hexdigest(),
-                         m.SAFE_REVIEW, "2026-12-09T00:03:00Z")
+                         m.SAFE_REVIEW, "2026-12-09T00:03:00Z", "reviewed safe rollback")
     baseline = m.latest_rebuild_baseline(self.path, self.repo, PROV)
     self.assertEqual(baseline["source_sha"], accepted["source_sha"])
     self.assertEqual(git(self.repo, m.STAGING_REF), old_stage)
