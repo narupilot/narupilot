@@ -12,7 +12,6 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
-  administration: read
 
 jobs:
   queue-eligible-pr:
@@ -31,6 +30,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
+          TRUSTED_MAIN_PR_AUTHORS: dltkddnr04
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -47,11 +47,11 @@ jobs:
           }
 
           if [[ "$PR_BASE" == main ]]; then
-            permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$PR_AUTHOR/permission" --jq '.permission')
-            [[ "$permission" == admin || "$permission" == maintain ]] || {
-              echo "Main PR auto-merge requires an admin or maintainer author; actual permission: $permission."
-              exit 0
-            }
+            case " $TRUSTED_MAIN_PR_AUTHORS " in
+              *" $PR_AUTHOR "*) ;;
+              *) echo "Main PR auto-merge is limited to the trusted maintainer allowlist."
+                 exit 0 ;;
+            esac
           fi
 
           pr=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
