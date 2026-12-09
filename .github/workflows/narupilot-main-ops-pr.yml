@@ -3,17 +3,6 @@ name: narupilot main operations PR validation
 on:
   pull_request:
     branches: [main]
-    paths:
-      - ".github/workflows/narupilot-*.yml"
-      - "scripts/narupilot/**"
-      - "tests/narupilot/**"
-      - "narupilot/deployment/staging-baseline.json"
-      - "narupilot/patches/**"
-      - "AGENTS.md"
-      - "docs/operations.md"
-      - "docs/patch-development.md"
-      - "docs/upstream-policy.md"
-      - "README.md"
 
 permissions:
   contents: read
@@ -49,7 +38,8 @@ jobs:
             .github/workflows/narupilot-rebuild.yml \
             .github/workflows/narupilot-staging.yml \
             .github/workflows/narupilot-main-ops-pr.yml \
-            .github/workflows/narupilot-stable-approval.yml
+            .github/workflows/narupilot-stable-approval.yml \
+            .github/workflows/narupilot-pr-automerge.yml
           ruby -ryaml -ropen3 -e '
             ARGV.each do |path|
               workflow = YAML.load_file(path, aliases: true)
@@ -63,7 +53,8 @@ jobs:
             end
           ' .github/workflows/narupilot-channel.yml .github/workflows/narupilot-rebuild.yml \
             .github/workflows/narupilot-staging.yml .github/workflows/narupilot-main-ops-pr.yml \
-            .github/workflows/narupilot-stable-approval.yml
+            .github/workflows/narupilot-stable-approval.yml \
+            .github/workflows/narupilot-pr-automerge.yml
 
       - name: Run narupilot policy and automation regression tests
         run: python3 -m unittest discover -s tests/narupilot -v

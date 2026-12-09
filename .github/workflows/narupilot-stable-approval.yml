@@ -3,13 +3,6 @@ name: narupilot stable patch approval CI
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "narupilot/patches/catalog.json"
-      - "narupilot/patches/stable.series"
-      - "narupilot/patches/versions/**"
-      - ".github/workflows/narupilot-dev-ci.yml"
-      - ".github/workflows/narupilot-stable-approval.yml"
-      - "scripts/narupilot/stable_approval.py"
 
 concurrency:
   group: narupilot-stable-approval-${{ github.event.pull_request.number }}

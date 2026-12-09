@@ -36,6 +36,14 @@
 
 장기 소스 브랜치의 이력, 커밋 SHA와 작성자 정보를 보존합니다. 강제 push, squash/rebase로 장기 브랜치 계보를 재작성하거나 기여도 집계 목적으로 작성자를 바꾸지 않습니다.
 
+`narupilot-automation-write-boundary`의 직접 ref update 제한은 자동 source mirror 기록이 필요한 `upstream`에만 적용합니다. `main`과 `dev`는 각각의 활성 ruleset으로 직접 push와 강제 갱신을 차단하고, PR·정확한 필수 체크·최신 기준선·merge commit만 허용합니다. 두 규칙은 함께 유지되어 PR 병합은 허용하면서 보호된 ref의 직접 쓰기는 허용하지 않습니다.
+
+### PR 필수 검증과 병합
+
+`main`은 GitHub 기본 브랜치이자 stable 제품 채널이고 `dev`는 개발 통합 브랜치입니다. 두 영구 브랜치 모두 PR을 통해서만 변경하며, PR head는 병합 직전의 최신 대상 브랜치와 동기화되고 규칙에 등록된 필수 검사를 통과해야 합니다. dev는 `Linux build, patch replay and regression tests`를 요구합니다. main은 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 요구합니다. main 운영 문서 변경에도 같은 검증을 수행하며, stable 검사는 stable 카탈로그 변경이 없는 경우에만 변경 없음으로 성공 처리합니다.
+
+신뢰된 자동화는 동일 저장소의 dev PR과 허용된 maintainer 작성 main PR에만 native auto-merge를 `merge` 방식으로 등록합니다. 등록 workflow는 PR 코드를 실행하지 않고 직접 브랜치 ref를 쓰지 않습니다. 실제 병합은 성공한 필수 체크, 최신성 및 기존 ruleset이 모두 만족된 뒤 GitHub가 수행합니다. 보호 규칙 bypass, squash/rebase, 강제 갱신은 허용하지 않습니다. Stable 편입은 명시 지시가 main 대상 stable PR로 기록되고, stable 검증이 통과한 뒤 자동 병합됩니다. 승인된 catalog 상태와 채널 게시 완료는 구분됩니다.
+
 ## 패치 카탈로그와 안정 승인
 
 자체 변경은 `narupilot/patches/catalog.json`의 불변 버전과 순서가 고정된 `dev.series`, `stable.series`로 관리합니다. 각 패치 버전은 고유 ID, semver, git-format-patch 파일, 파일 SHA-256, 원본 커밋, 먼저 적용될 의존 패치 및 승인 상태를 가집니다.

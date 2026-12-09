@@ -1,0 +1,75 @@
+name: narupilot trusted PR auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [dev, main]
+
+concurrency:
+  group: narupilot-pr-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  queue-eligible-pr:
+    name: Queue eligible PR for native auto-merge
+    if: >-
+      github.event.pull_request.base.ref == 'dev' ||
+      github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Enroll only trusted same-repository PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          TRUSTED_MAIN_PR_AUTHORS: dltkddnr04
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+
+          [[ "$PR_BASE" == dev || "$PR_BASE" == main ]] || fail "Unsupported PR target: $PR_BASE."
+          [[ "$PR_HEAD_REPO" == "$GITHUB_REPOSITORY" ]] || {
+            echo "External-fork PR is not enrolled in auto-merge."
+            exit 0
+          }
+          [[ "$PR_DRAFT" == false ]] || {
+            echo "Draft PR is not enrolled until it is marked ready for review."
+            exit 0
+          }
+
+          if [[ "$PR_BASE" == main ]]; then
+            case " $TRUSTED_MAIN_PR_AUTHORS " in
+              *" $PR_AUTHOR "*) ;;
+              *) echo "Main PR auto-merge is limited to the trusted maintainer allowlist."
+                 exit 0 ;;
+            esac
+          fi
+
+          pr=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --json state,baseRefName,isDraft,autoMergeRequest)
+          state=$(jq -r '.state' <<<"$pr")
+          base=$(jq -r '.baseRefName' <<<"$pr")
+          draft=$(jq -r '.isDraft' <<<"$pr")
+          [[ "$state" == OPEN && "$base" == "$PR_BASE" && "$draft" == false ]] || {
+            echo "PR state changed while eligibility was checked; refusing to queue."
+            exit 0
+          }
+
+          method=$(jq -r '.autoMergeRequest.mergeMethod // empty' <<<"$pr")
+          if [[ -n "$method" ]]; then
+            [[ "$method" == MERGE ]] || fail "Auto-merge is already queued with non-merge method $method."
+            echo "PR is already queued for the required merge-commit method."
+            exit 0
+          fi
+
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --merge
+          echo "Native auto-merge queued with merge commits; GitHub will wait for all required rules and checks."
