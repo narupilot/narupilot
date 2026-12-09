@@ -269,3 +269,25 @@ class ChannelPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class DevCITrustTests(unittest.TestCase):
+  def test_accepts_only_the_actual_dev_ci_workflow_id_and_exact_head(self) -> None:
+    head = "a" * 40
+    event = {"workflow_run": {
+      "name": "narupilot dev Linux CI", "workflow_id": 445609327,
+      "event": "push", "head_branch": "dev", "conclusion": "success",
+      "head_repository": {"full_name": "narupilot/narupilot"}, "head_sha": head,
+    }}
+    self.assertEqual(pipeline.validate_dev_ci_event(event, "narupilot/narupilot", head), head)
+    for changed in (
+      {**event["workflow_run"], "workflow_id": 445609330},
+      {**event["workflow_run"], "event": "pull_request"},
+      {**event["workflow_run"], "conclusion": "failure"},
+      {**event["workflow_run"], "head_repository": {"full_name": "attacker/fork"}},
+    ):
+      with self.subTest(changed=changed), self.assertRaises(PipelineError):
+        pipeline.validate_dev_ci_event({"workflow_run": changed}, "narupilot/narupilot", head)
+    with self.assertRaisesRegex(PipelineError, "stale"):
+      pipeline.validate_dev_ci_event(event, "narupilot/narupilot", "b" * 40)
+
