@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get("NARUPILOT_UI_CAPTURE_DIR", "artifacts/ui-branding")).resolve()
 REPLAY = ROOT / "openpilot/selfdrive/ui/tests/diff/replay.py"
 SCREENSAVER = ROOT / "tests/narupilot/render_screensaver.py"
-FRAME = 90  # Render a stable home frame after the 0.8s wake animation.
+FRAME = 30  # Capture well inside the replay after forcing the home title fully visible.
 
 
 def run(command: list[str], env: dict[str, str]) -> None:
