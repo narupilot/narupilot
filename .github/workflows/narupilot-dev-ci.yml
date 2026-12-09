@@ -65,6 +65,8 @@ jobs:
           fi
           export GIT_LFS_SKIP_PUSH=1
           ./lfs.py pull --exclude=''
+          # Verify fetched LFS objects without rejecting legacy .npz fixtures
+          # that are regular Git blobs despite LFS attributes.
           git lfs fsck --objects
 
       - name: Install Linux build dependencies
@@ -92,7 +94,9 @@ jobs:
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: narupilot-branding-ui-${{ github.sha }}
-          path: artifacts/ui-branding/
+          path: |
+            artifacts/ui-branding/*.png
+            artifacts/ui-branding/manifest.json
           if-no-files-found: error
           retention-days: 30
 
