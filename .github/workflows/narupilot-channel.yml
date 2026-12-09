@@ -256,7 +256,9 @@ jobs:
             index_file="$RUNNER_TEMP/narupilot-$CHANNEL.index"
             rm -f "$index_file"
             GIT_INDEX_FILE="$index_file" git -c core.hooksPath="$hooks" read-tree "$patched_sha"
-            export NARUPILOT_OLD_BRANCH="refs/remotes/origin/$target_branch" NARUPILOT_PATCHED_SHA="$patched_sha"
+            operational_branch=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/staging_pipeline.py" operational-source-branch --channel "$CHANNEL") || fail "Channel operational source is invalid."
+            [[ "$operational_branch" == "$target_branch" ]] || fail "Channel operational files do not match the target branch."
+            export NARUPILOT_OLD_BRANCH="refs/remotes/origin/$operational_branch" NARUPILOT_PATCHED_SHA="$patched_sha"
             export NARUPILOT_INDEX="$index_file" NARUPILOT_ROOT="$GITHUB_WORKSPACE" NARUPILOT_TEMP="$RUNNER_TEMP"
             python3 - <<'PY'
           import fnmatch, os, subprocess
@@ -660,6 +662,8 @@ jobs:
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
         run: |
           set -euo pipefail
+          python3 scripts/narupilot/staging_pipeline.py validate-channel-patch-source \
+            --channel "$CHANNEL" --dev-patch-sha "$DEV_PATCH_COMMIT_SHA" || { echo "::error::Channel patch snapshot policy failed."; exit 1; }
           if [[ -n "$DEV_PATCH_COMMIT_SHA" ]]; then
             [[ "$CHANNEL" == dev ]] || { echo "::error::Only the dev channel accepts a dev patch snapshot."; exit 1; }
             git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
