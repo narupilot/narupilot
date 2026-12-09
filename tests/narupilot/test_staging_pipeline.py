@@ -307,7 +307,7 @@ class StagingRaceTests(unittest.TestCase):
       source = git("rev-parse", "HEAD")
       git("update-ref", "refs/heads/master", source)
       def stage(version: str) -> str:
-        message = f"version: sunnypilot {version} (staging)\\nmaster commit: {source}\\n"
+        message = f"version: sunnypilot {version} (staging)\nmaster commit: {source}\n"
         return git("commit-tree", f"{source}^{{tree}}", "-m", message)
       first = stage("v2026.003.000")
       second = stage("v2026.004.000")
