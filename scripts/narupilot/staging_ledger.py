@@ -104,7 +104,7 @@ def _validate(ledger: Any) -> dict[str, Any]:
       raise LedgerError("regression resolution has an invalid shape or unknown observation")
     if not isinstance(item["reviewed_by"], str) or not item["reviewed_by"].strip():
       raise LedgerError("resolution reviewer is required")
-    if not isinstance(item["evidence_url"], str) or not re.fullmatch(r"https://\\S+", item["evidence_url"]):
+    if not isinstance(item["evidence_url"], str) or not re.fullmatch(r"https://\S+", item["evidence_url"]):
       raise LedgerError("resolution evidence URL is malformed")
     if not isinstance(item["evidence_text"], str) or not item["evidence_text"].strip():
       raise LedgerError("resolution evidence snapshot is missing")
