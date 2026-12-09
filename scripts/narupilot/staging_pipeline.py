@@ -76,6 +76,21 @@ def inspect_staging(staging_sha: str, master_ref: str, mirror_ref: str, cwd: Pat
   }
 
 
+def verify_current_staging(expected_staging_sha: str, expected_source_sha: str,
+                           expected_version: str, staging_ref: str,
+                           master_ref: str, cwd: Path | None = None) -> dict[str, str]:
+  """Fail if the official staging snapshot or its mapped source changed during a build."""
+  if not SHA_RE.fullmatch(expected_staging_sha) or not SHA_RE.fullmatch(expected_source_sha):
+    raise PipelineError("expected staging/source SHA is malformed")
+  current_stage = _git("rev-parse", f"{staging_ref}^{{commit}}", cwd=cwd)
+  if current_stage != expected_staging_sha:
+    raise PipelineError(f"official staging moved during the build ({expected_staging_sha} -> {current_stage})")
+  current = inspect_staging(current_stage, master_ref, expected_source_sha, cwd)
+  if current["source_sha"] != expected_source_sha or current["staging_version"] != expected_version:
+    raise PipelineError("official staging metadata changed after candidate validation")
+  return current
+
+
 def patchset_fingerprint(root: Path, channel: str) -> str:
   if channel not in {"dev", "stable"}:
     raise PipelineError(f"unknown channel: {channel}")
@@ -331,13 +346,22 @@ def main(argv: list[str] | None = None) -> int:
   verify_dev.add_argument("--event-file", type=Path, required=True)
   verify_dev.add_argument("--repository", required=True)
   verify_dev.add_argument("--current-dev-sha", required=True)
+  recheck = sub.add_parser("verify-current-staging")
+  recheck.add_argument("--expected-staging-sha", required=True)
+  recheck.add_argument("--expected-source-sha", required=True)
+  recheck.add_argument("--expected-version", required=True)
+  recheck.add_argument("--staging-ref", required=True)
+  recheck.add_argument("--master-ref", required=True)
   artifact = sub.add_parser("verify-build-provenance")
   artifact.add_argument("--artifact-dir", type=Path, required=True)
   for key in ("channel", "candidate-sha", "source-sha", "staging-sha", "patchset-sha"):
     artifact.add_argument(f"--{key}", required=True)
   args = parser.parse_args(argv)
   try:
-    if args.command == "verify-dev-ci-event":
+    if args.command == "verify-current-staging":
+      print(json.dumps(verify_current_staging(args.expected_staging_sha, args.expected_source_sha,
+                                              args.expected_version, args.staging_ref, args.master_ref), sort_keys=True))
+    elif args.command == "verify-dev-ci-event":
       event = json.loads(args.event_file.read_text(encoding="utf-8"))
       print(validate_dev_ci_event(event, args.repository, args.current_dev_sha))
     elif args.command == "inspect-staging":
