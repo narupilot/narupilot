@@ -267,7 +267,6 @@ PY
 ```sh
 .venv/bin/python -m unittest discover -s tests/narupilot -p 'test_patch_lifecycle.py' -v
 .venv/bin/python -m unittest discover -s tests/narupilot -p 'test_stable_approval.py' -v
-.venv/bin/python -m unittest discover -s tests/narupilot -p 'test_dev_patch_persistence.py' -v
 ```
 
 ## 충돌, 실패, 제거 및 복구
