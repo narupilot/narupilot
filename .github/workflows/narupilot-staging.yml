@@ -2,10 +2,16 @@ name: narupilot staging intake
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      expected_staging_sha:
+        description: "현재 검증된 sunnypilot staging 배포 SHA (일치 확인용)"
+        required: true
+        type: string
 
-# The default branch is main. This schedule runs its trusted definition from
-# main and explicitly calls the two isolated channel pipelines.
+# Scheduled and manual intake use this same path. Manual input is an assertion
+# only; source, patch set, targets, and validation gates remain fixed.
 concurrency:
   group: narupilot-staging-intake
   cancel-in-progress: false
@@ -16,6 +22,9 @@ permissions:
 jobs:
   accept-staging-source:
     name: Validate staging metadata and fast-forward upstream mirror
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -41,10 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_STAGING_SHA: ${{ inputs.expected_staging_sha || '' }}
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "This scheduled intake must run from the trusted main default branch."
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "Privileged staging intake is restricted to refs/heads/main."
+          [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]] || fail "Unsupported staging intake event: $EVENT_NAME."
+          [[ "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Workflow definition is not the trusted main copy: $GITHUB_WORKFLOW_REF."
           export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
           hooks="$RUNNER_TEMP/narupilot-no-git-hooks"
           mkdir -p "$hooks"
@@ -59,6 +73,12 @@ jobs:
             +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not fetch official sunnypilot master and staging refs."
 
           staging_sha=$(git rev-parse refs/remotes/sunnypilot/staging)
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$EXPECTED_STAGING_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Manual intake requires a full 40-character expected staging SHA."
+            [[ "$EXPECTED_STAGING_SHA" == "$staging_sha" ]] || fail "Expected staging SHA $EXPECTED_STAGING_SHA does not match current official staging deployment $staging_sha. No source mirror or channel ref was changed."
+          elif [[ -n "$EXPECTED_STAGING_SHA" ]]; then
+            fail "Scheduled intake must not receive manual expected_staging_sha input."
+          fi
           metadata=$(python3 scripts/narupilot/staging_pipeline.py inspect-staging \
             --staging-sha "$staging_sha" --master-ref refs/remotes/sunnypilot/master \
             --mirror-ref refs/remotes/origin/upstream) || fail "Staging metadata/source ancestry validation failed."
@@ -110,7 +130,11 @@ jobs:
   dev-channel:
     name: Independently validate and publish dev channel
     needs: [accept-staging-source]
-    if: needs.accept-staging-source.result == 'success' && needs.accept-staging-source.outputs.do_publish == 'true'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.result == 'success' &&
+      needs.accept-staging-source.outputs.do_publish == 'true'
     uses: ./.github/workflows/narupilot-channel.yml
     with:
       channel: dev
@@ -125,7 +149,11 @@ jobs:
   stable-channel:
     name: Independently validate and publish stable channel
     needs: [accept-staging-source]
-    if: needs.accept-staging-source.result == 'success' && needs.accept-staging-source.outputs.do_publish == 'true'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.result == 'success' &&
+      needs.accept-staging-source.outputs.do_publish == 'true'
     uses: ./.github/workflows/narupilot-channel.yml
     with:
       channel: stable

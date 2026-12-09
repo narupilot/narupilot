@@ -32,6 +32,10 @@ permissions:
 jobs:
   candidate:
     name: Prepare immutable ${{ inputs.channel }} candidate
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -293,7 +297,11 @@ jobs:
   linux-validation:
     name: Linux checks for ${{ inputs.channel }}
     needs: [candidate]
-    if: needs.candidate.outputs.needs_build == 'true'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.candidate.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -362,7 +370,11 @@ jobs:
   arm64-agnos-build:
     name: ARM64 AGNOS prebuild for ${{ inputs.channel }}
     needs: [candidate]
-    if: needs.candidate.outputs.needs_build == 'true'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.candidate.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     steps:
@@ -511,6 +523,8 @@ jobs:
     if: >-
       needs.candidate.outputs.needs_build == 'true' &&
       inputs.publish == true && github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.candidate.result == 'success' &&
       needs.linux-validation.result == 'success' &&
       needs.arm64-agnos-build.result == 'success'
@@ -636,8 +650,14 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
           PARENT_SHA: ${{ needs.candidate.outputs.parent_sha }}
+          TRUSTED_CALLER_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+          TRUSTED_JOB_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-channel.yml@refs/heads/main
+          JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || { echo "::error::Ref publication is restricted to main-triggered workflow runs."; exit 1; }
+          [[ "$GITHUB_WORKFLOW_REF" == "$TRUSTED_CALLER_WORKFLOW_REF" ]] || { echo "::error::Caller is not the trusted main staging intake workflow."; exit 1; }
+          [[ "$JOB_WORKFLOW_REF" == "$TRUSTED_JOB_WORKFLOW_REF" ]] || { echo "::error::Publisher definition is not the trusted main reusable workflow."; exit 1; }
           case "$CHANNEL" in dev) branch=dev ;; stable) branch=main ;; *) exit 1 ;; esac
           git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
           current=$(git rev-parse "refs/remotes/origin/$branch")
