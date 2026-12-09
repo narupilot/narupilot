@@ -21,9 +21,9 @@ def run(command: list[str], env: dict[str, str]) -> None:
   subprocess.run(command, cwd=ROOT, env=env, check=True)
 
 
-def extract_frame(video: Path, png: Path) -> None:
+def extract_frame(video: Path, png: Path, timestamp: float = FRAME / 60) -> None:
   run([
-    "ffmpeg", "-v", "error", "-y", "-ss", f"{FRAME / 60:.3f}", "-i", str(video),
+    "ffmpeg", "-v", "error", "-y", "-ss", f"{timestamp:.3f}", "-i", str(video),
     "-frames:v", "1", str(png),
   ], os.environ.copy())
   if not png.is_file() or png.stat().st_size < 1024:
@@ -81,7 +81,7 @@ def main() -> None:
     "RECORD_QUALITY": "0",
   })
   run([sys.executable, str(SCREENSAVER)], env)
-  extract_frame(screensaver_video, OUT / "screensaver.png")
+  extract_frame(screensaver_video, OUT / "screensaver.png", timestamp=0.0)
 
   from PIL import Image
 
