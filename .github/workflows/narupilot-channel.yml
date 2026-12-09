@@ -24,6 +24,11 @@ on:
         required: false
         default: false
         type: boolean
+      dev_patch_commit_sha:
+        description: Exact dev push commit accepted by the trusted workflow_run caller; empty uses main patch catalog
+        required: false
+        default: ''
+        type: string
     outputs:
       candidate_sha:
         description: Exact candidate commit that passed channel validation
@@ -43,6 +48,9 @@ on:
       needs_build:
         description: Whether this input requires a new channel candidate build
         value: ${{ jobs.candidate.outputs.needs_build }}
+      patch_snapshot_artifact:
+        description: Data-only dev patch snapshot used to revalidate the candidate
+        value: ${{ jobs.candidate.outputs.patch_snapshot_artifact }}
 
 permissions:
   contents: read
@@ -53,8 +61,8 @@ jobs:
     name: Prepare immutable ${{ inputs.channel }} candidate
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -67,6 +75,7 @@ jobs:
       already_current: ${{ steps.prepare.outputs.already_current }}
       bundle_required: ${{ steps.prepare.outputs.bundle_required }}
       bundle_artifact: ${{ steps.prepare.outputs.bundle_artifact }}
+      patch_snapshot_artifact: ${{ steps.prepare.outputs.patch_snapshot_artifact }}
       target_branch: ${{ steps.prepare.outputs.target_branch }}
     steps:
       - name: Check out trusted workflow source
@@ -86,6 +95,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
           STAGING_SHA: ${{ inputs.staging_sha }}
           STAGING_VERSION: ${{ inputs.staging_version }}
+          DEV_PATCH_COMMIT_SHA: ${{ inputs.dev_patch_commit_sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
@@ -102,6 +112,20 @@ jobs:
             +refs/heads/dev:refs/remotes/origin/dev \
             +refs/heads/main:refs/remotes/origin/main || fail "Could not fetch permanent source branches."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "origin/upstream moved from accepted source $SOURCE_SHA before channel candidate generation."
+          if [[ "$CHANNEL" == dev && -n "$DEV_PATCH_COMMIT_SHA" ]]; then
+            [[ "$DEV_PATCH_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Dev patch source must be a full commit SHA."
+            [[ "$(git rev-parse refs/remotes/origin/dev)" == "$DEV_PATCH_COMMIT_SHA" ]] || fail "Dev patch commit is stale; current dev changed after successful CI."
+            patch_snapshot="$RUNNER_TEMP/patch-snapshot"
+            python3 scripts/narupilot/patch_snapshot.py export --repo "$GITHUB_WORKSPACE" \
+              --commit-sha "$DEV_PATCH_COMMIT_SHA" --destination "$patch_snapshot" || fail "Could not safely export dev patch files as data."
+            export NARUPILOT_PATCH_ROOT="$patch_snapshot/narupilot/patches"
+            patch_snapshot_artifact="narupilot-patch-snapshot-dev-$GITHUB_RUN_ID"
+          elif [[ "$CHANNEL" == stable && -n "$DEV_PATCH_COMMIT_SHA" ]]; then
+            fail "A dev-only patch snapshot cannot be used for the stable channel."
+          else
+            export NARUPILOT_PATCH_ROOT="$GITHUB_WORKSPACE/narupilot/patches"
+          fi
+          patch_root="$NARUPILOT_PATCH_ROOT"
 
           parent_sha=$(git rev-parse "refs/remotes/origin/$target_branch") || fail "origin/$target_branch does not exist."
           candidate_tree="$RUNNER_TEMP/narupilot-$CHANNEL-candidate"
@@ -116,9 +140,9 @@ jobs:
           trap cleanup EXIT
 
           python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" list --channel "$CHANNEL" || fail "$CHANNEL patch catalog/series is invalid, unapproved, incomplete, or has a hash/dependency error."
-          series_path="$GITHUB_WORKSPACE/narupilot/patches/${CHANNEL}.series"
-          catalog_path="$GITHUB_WORKSPACE/narupilot/patches/catalog.json"
-          operational_path="$GITHUB_WORKSPACE/narupilot/patches/operational-files.txt"
+          series_path="$patch_root/${CHANNEL}.series"
+          catalog_path="$patch_root/catalog.json"
+          operational_path="$patch_root/operational-files.txt"
           [[ -s "$series_path" && -s "$catalog_path" && -s "$operational_path" ]] || fail "$CHANNEL patch inputs are missing."
           patchset_sha=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/staging_pipeline.py" \
             patchset-fingerprint --root "$GITHUB_WORKSPACE" --channel "$CHANNEL") || fail "$CHANNEL patch-set fingerprint validation failed."
@@ -201,9 +225,9 @@ jobs:
             ((${#patch_files[@]} > 0)) || fail "$CHANNEL patch series contains no patches."
             patch_count=0
             for patch in "${patch_files[@]}"; do
-              [[ "$patch" != /* && "$patch" != *".."* && -f "$GITHUB_WORKSPACE/narupilot/patches/$patch" ]] || fail "Unsafe or missing patch file in $CHANNEL series: $patch"
+              [[ "$patch" != /* && "$patch" != *".."* && -f "$patch_root/$patch" ]] || fail "Unsafe or missing patch file in $CHANNEL series: $patch"
               patch_count=$((patch_count + 1))
-              git -C "$candidate_tree" -c core.hooksPath="$hooks" am --no-gpg-sign "$GITHUB_WORKSPACE/narupilot/patches/$patch" || {
+              git -C "$candidate_tree" -c core.hooksPath="$hooks" am --no-gpg-sign "$patch_root/$patch" || {
                 git -C "$candidate_tree" -c core.hooksPath="$hooks" am --abort >/dev/null 2>&1 || true
                 fail "$CHANNEL patch conflict at $patch ($patch_count); channel publication is blocked."
               }
@@ -291,6 +315,7 @@ jobs:
           echo "already_current=$already_current" >> "$GITHUB_OUTPUT"
           echo "bundle_required=$bundle_required" >> "$GITHUB_OUTPUT"
           echo "bundle_artifact=${bundle_artifact:-}" >> "$GITHUB_OUTPUT"
+          echo "patch_snapshot_artifact=${patch_snapshot_artifact:-}" >> "$GITHUB_OUTPUT"
           echo "target_branch=$target_branch" >> "$GITHUB_OUTPUT"
           {
             echo "## $CHANNEL candidate"
@@ -302,6 +327,15 @@ jobs:
             echo "- patch set SHA: \`$patchset_sha\`"
             echo "- build required: \`$needs_build\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Transfer exact dev patch data as a non-executable artifact
+        if: inputs.dev_patch_commit_sha != '' && steps.prepare.outputs.bundle_required == 'true'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: ${{ steps.prepare.outputs.patch_snapshot_artifact }}
+          path: ${{ runner.temp }}/patch-snapshot/
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Transfer candidate bundle to isolated build jobs
         if: steps.prepare.outputs.bundle_required == 'true'
@@ -317,8 +351,8 @@ jobs:
     needs: [candidate]
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main')) &&
       needs.candidate.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -390,8 +424,8 @@ jobs:
     needs: [candidate]
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main')) &&
       needs.candidate.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
@@ -542,8 +576,8 @@ jobs:
     if: >-
       needs.candidate.outputs.needs_build == 'true' &&
       inputs.publish == true && github.ref == 'refs/heads/main' &&
-      github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main')) &&
       needs.candidate.result == 'success' &&
       needs.linux-validation.result == 'success' &&
       needs.arm64-agnos-build.result == 'success'
@@ -553,6 +587,7 @@ jobs:
       candidate_base_sha: ${{ needs.candidate.outputs.candidate_base_sha }}
       patchset_sha: ${{ needs.candidate.outputs.patchset_sha }}
       bundle_artifact: ${{ needs.candidate.outputs.bundle_artifact }}
+      patch_snapshot_artifact: ${{ needs.candidate.outputs.patch_snapshot_artifact }}
       needs_build: ${{ needs.candidate.outputs.needs_build }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -585,6 +620,13 @@ jobs:
           name: narupilot-candidate-prebuilt-${{ inputs.channel }}-${{ github.run_id }}
           path: ${{ runner.temp }}/prebuilt
 
+      - name: Fetch exact dev patch snapshot
+        if: inputs.dev_patch_commit_sha != '' && needs.candidate.outputs.patch_snapshot_artifact != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ needs.candidate.outputs.patch_snapshot_artifact }}
+          path: ${{ runner.temp }}/patch-snapshot
+
       - name: Revalidate exact candidate and patch input without running it
         id: verify
         env:
@@ -595,9 +637,18 @@ jobs:
           CANDIDATE_BASE_SHA: ${{ needs.candidate.outputs.candidate_base_sha }}
           PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
           TARGET_BRANCH: ${{ needs.candidate.outputs.target_branch }}
+          DEV_PATCH_COMMIT_SHA: ${{ inputs.dev_patch_commit_sha }}
+          PATCH_SNAPSHOT: ${{ runner.temp }}/patch-snapshot
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
         run: |
           set -euo pipefail
+          if [[ -n "$DEV_PATCH_COMMIT_SHA" ]]; then
+            [[ "$CHANNEL" == dev ]] || { echo "::error::Only the dev channel accepts a dev patch snapshot."; exit 1; }
+            git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
+            [[ "$(git rev-parse refs/remotes/origin/dev)" == "$DEV_PATCH_COMMIT_SHA" ]] || { echo "::error::Dev patch source changed before candidate revalidation."; exit 1; }
+            python3 scripts/narupilot/patch_snapshot.py verify --destination "$PATCH_SNAPSHOT" --commit-sha "$DEV_PATCH_COMMIT_SHA"
+            export NARUPILOT_PATCH_ROOT="$PATCH_SNAPSHOT/narupilot/patches"
+          fi
           case "$CHANNEL" in dev) branch=dev ;; stable) branch=main ;; *) exit 1 ;; esac
           git fetch --no-tags origin \
             +refs/heads/upstream:refs/remotes/origin/upstream \

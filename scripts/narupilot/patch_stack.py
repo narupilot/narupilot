@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Sequence
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH_ROOT = ROOT / "narupilot" / "patches"
+PATCH_ROOT = Path(os.environ.get("NARUPILOT_PATCH_ROOT", str(ROOT / "narupilot" / "patches"))).resolve()
 CATALOG = PATCH_ROOT / "catalog.json"
 OPERATIONS = PATCH_ROOT / "operational-files.txt"
 SUPPRESSED_WORKFLOWS = PATCH_ROOT / "suppressed-upstream-workflows.json"

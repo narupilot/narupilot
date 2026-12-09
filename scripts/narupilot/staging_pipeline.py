@@ -6,6 +6,7 @@ workflow owns authenticated, non-force ref updates after validation succeeds.
 
 from __future__ import annotations
 
+import os
 import argparse
 from datetime import UTC, datetime
 import hashlib
@@ -82,7 +83,7 @@ def patchset_fingerprint(root: Path, channel: str) -> str:
   result = subprocess.run([sys.executable, str(checker), "list", "--channel", channel], cwd=root, text=True, capture_output=True)
   if result.returncode:
     raise PipelineError(f"{channel} patch catalog is invalid: {result.stderr.strip() or result.stdout.strip()}")
-  patch_root = root / "narupilot/patches"
+  patch_root = Path(os.environ.get("NARUPILOT_PATCH_ROOT", str(root / "narupilot/patches"))).resolve()
   catalog: dict[str, Any] = json.loads((patch_root / "catalog.json").read_text(encoding="utf-8"))
   versions = {item["id"]: {v["version"]: v for v in item["versions"]} for item in catalog["patches"]}
   series = (patch_root / f"{channel}.series").read_bytes()
