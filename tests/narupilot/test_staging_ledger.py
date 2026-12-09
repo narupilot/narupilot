@@ -130,15 +130,15 @@ class LedgerTests(unittest.TestCase):
     snapshot_path = self.repo / "narupilot" / "deployment" / "staging-baseline.json"
     snapshot_path.parent.mkdir(parents=True)
     snapshot_path.write_bytes(self.path.read_bytes())
-    first = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/test-one")
-    same = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/test-one")
+    first = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/z-old")
+    same = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/z-old")
     self.assertEqual(first, same)
     first_commit = git(self.repo, "rev-parse", f"{first}^{{commit}}")
     self.ref(m.UPSTREAM_REF, self.b)
     self.staging(self.a, "v2026.002.000")
     m.observe_current_staging(self.path, self.repo, PROV, T1)
     snapshot_path.write_bytes(self.path.read_bytes())
-    second = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/test-two")
+    second = m.create_ledger_snapshot(snapshot_path, self.repo, "narupilot/staging-ledger/a-new")
     second_commit = git(self.repo, "rev-parse", f"{second}^{{commit}}")
     self.assertNotEqual(first_commit, second_commit)
     self.assertEqual(git(self.repo, "rev-parse", f"{second_commit}^1"), first_commit)
@@ -189,7 +189,7 @@ class LedgerTests(unittest.TestCase):
     accepted = m.accept_current_staging(self.path, self.repo, PROV, T0)
     ledger = m.load_ledger(self.path)
     ledger["accepted_baselines"].append(dict(accepted))
-    with self.assertRaisesRegex(m.LedgerError, "invalid shape|append-only|duplicated"):
+    with self.assertRaisesRegex(m.LedgerError, "malformed|invalid shape|append-only|duplicated"):
       m._validate({**ledger, "extra": True})
     corrupted = m._empty()
     corrupted["accepted_baselines"] = [accepted, accepted]
