@@ -133,6 +133,43 @@ def patchset_fingerprint(root: Path, channel: str, patch_root_override: Path | N
   return digest.hexdigest()
 
 
+def merged_candidate_from_tip(tip_sha: str, cwd: Path) -> dict[str, str] | None:
+  """Return the exact candidate represented by a protected GitHub merge tip.
+
+  GitHub's merge commit does not carry the candidate trailers. Its second
+  parent does, and the published tree must still be byte-identical.
+  """
+  if not SHA_RE.fullmatch(tip_sha):
+    raise PipelineError("channel tip is not a full commit SHA")
+  parents = _git("rev-list", "--parents", "-n", "1", tip_sha, cwd=cwd).split()[1:]
+  if len(parents) != 2:
+    return None
+  candidate_sha = parents[1]
+  if _git("rev-parse", f"{tip_sha}^{{tree}}", cwd=cwd) != _git(
+      "rev-parse", f"{candidate_sha}^{{tree}}", cwd=cwd):
+    return None
+  message = _git("show", "-s", "--format=%B", candidate_sha, cwd=cwd)
+  values: dict[str, str] = {}
+  for key in ("Source-SHA", "Staging-SHA", "Patchset-SHA", "Artifact-Built-At"):
+    matches = re.findall(rf"^Narupilot-{re.escape(key)}: (.+)$", message, re.MULTILINE)
+    if len(matches) != 1:
+      return None
+    values[key] = matches[0]
+  if not SHA_RE.fullmatch(values["Source-SHA"]) or not SHA_RE.fullmatch(values["Staging-SHA"]):
+    return None
+  if not re.fullmatch(r"[0-9a-f]{64}", values["Patchset-SHA"]):
+    return None
+  if not values["Artifact-Built-At"].isdigit():
+    return None
+  return {
+    "candidate_sha": candidate_sha,
+    "source_sha": values["Source-SHA"],
+    "staging_sha": values["Staging-SHA"],
+    "patchset_sha": values["Patchset-SHA"],
+    "artifact_built_at": values["Artifact-Built-At"],
+  }
+
+
 def candidate_is_idempotent(parent_message: str, source_sha: str, staging_sha: str,
                             patchset_sha: str, source_is_ancestor: bool,
                             product_tree_matches: bool) -> bool:
@@ -451,6 +488,9 @@ def main(argv: list[str] | None = None) -> int:
   decision.add_argument("--now-epoch", type=int)
   decision.add_argument("--device-ref-matches", choices=("true", "false"), default="true")
   decision.add_argument("--artifact-exists", choices=("true", "false"), default="true")
+  channel_tip = sub.add_parser("channel-tip-candidate")
+  channel_tip.add_argument("--repo", type=Path, required=True)
+  channel_tip.add_argument("--tip-sha", required=True)
   verify_dev = sub.add_parser("verify-dev-ci-event")
   verify_dev.add_argument("--event-file", type=Path, required=True)
   verify_dev.add_argument("--repository", required=True)
@@ -480,6 +520,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "verify-current-staging":
       print(json.dumps(verify_current_staging(args.expected_staging_sha, args.expected_source_sha,
                                               args.expected_version, args.staging_ref, args.master_ref), sort_keys=True))
+    elif args.command == "channel-tip-candidate":
+      print(json.dumps(merged_candidate_from_tip(args.tip_sha, args.repo), sort_keys=True))
     elif args.command == "verify-dev-ci-event":
       event = json.loads(args.event_file.read_text(encoding="utf-8"))
       print(validate_dev_ci_event(event, args.repository, args.current_dev_sha))
