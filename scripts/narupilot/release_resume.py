@@ -84,10 +84,9 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   if not merged:
     return None
   candidate_sha = merged["candidate_sha"]
-  message = git("show", "-s", "--format=%B", candidate_sha)
-  staging_versions = re.findall(r"^Narupilot-Staging-Version: (sunnypilot v[^\n]+ \(staging\))$", message, re.MULTILINE)
-  if len(staging_versions) != 1:
-    fail(f"{channel} candidate must bind exactly one staging version")
+  baseline = latest_ledger_baseline()
+  if merged["staging_sha"] != baseline["staging_sha"] or merged["source_sha"] != baseline["source_sha"]:
+    fail(f"{channel} candidate does not match the latest accepted staging baseline")
   metadata = {
     "channel": channel,
     "branch": branch,
@@ -96,7 +95,7 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
     "source_sha": merged["source_sha"],
     "staging_sha": merged["staging_sha"],
     "patchset_sha": merged["patchset_sha"],
-    "staging_version": staging_versions[0],
+    "staging_version": baseline["staging_version"],
   }
   if not SHA_RE.fullmatch(metadata["source_sha"]) or not SHA_RE.fullmatch(metadata["staging_sha"]):
     fail(f"{channel} candidate source/staging metadata is malformed")
