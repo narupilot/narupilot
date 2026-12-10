@@ -298,39 +298,51 @@ def validate(root: Path = ROOT, stable_ref: str | None = None, dev_ref: str | No
   return errors
 
 
-def render_readme(root: Path = ROOT) -> None:
+def render_readme(
+  root: Path = ROOT,
+  stable_ref: str | None = None,
+  dev_ref: str | None = None,
+  stable_branch: str = "main",
+  dev_branch: str = "dev",
+) -> None:
   readme = root / "README.md"
   content = readme.read_text(encoding="utf-8")
   if content.count(START) != 1 or content.count(END) != 1:
     raise ValueError("README.md must contain one patch catalog marker pair")
   before, remainder = content.split(START, 1)
   _, after = remainder.split(END, 1)
-  block = render_catalog_block(root)
-  readme.write_text(f"{before}{START}\n\n{block}\n\n{END}{after}", encoding="utf-8")
+  block = render_catalog_block(root, stable_ref, dev_ref, stable_branch, dev_branch)
+  readme.write_text(f"{before}{START}\\n\\n{block}\\n\\n{END}{after}", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
-  args = argv if argv is not None else sys.argv[1:]
-  if args == ["render"]:
+  parser = argparse.ArgumentParser()
+  parser.add_argument("command", choices=("render", "validate"))
+  parser.add_argument("--stable-ref")
+  parser.add_argument("--dev-ref")
+  parser.add_argument("--stable-branch", default="main")
+  parser.add_argument("--dev-branch", default="dev")
+  args = parser.parse_args(argv)
+  if args.command == "render":
     try:
-      render_readme()
-    except (OSError, ValueError) as exc:
+      render_readme(ROOT, args.stable_ref, args.dev_ref, args.stable_branch, args.dev_branch)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
       print(f"patch-docs: {exc}", file=sys.stderr)
       return 1
-    print("patch-docs: README patch catalog rendered from this branch's catalog and series")
+    print("patch-docs: README patch catalog rendered from supplied channel refs")
     return 0
-  if args != ["validate"]:
-    print("usage: patch_docs.py render|validate", file=sys.stderr)
-    return 2
-  errors = validate()
+  errors = validate(ROOT, args.stable_ref, args.dev_ref, args.stable_branch, args.dev_branch)
   if errors:
-    print("\n".join(f"patch-docs: {error}" for error in errors), file=sys.stderr)
+    print("\\n".join(f"patch-docs: {error}" for error in errors), file=sys.stderr)
     return 1
   entries, _ = _catalog(ROOT)
   count = sum(len(versions) for versions in entries.values())
   print(f"patch-docs: passed: {len(entries)} patch IDs and {count} immutable versions")
   return 0
 
+
+if __name__ == "__main__":
+  raise SystemExit(main())
 
 if __name__ == "__main__":
   raise SystemExit(main())
