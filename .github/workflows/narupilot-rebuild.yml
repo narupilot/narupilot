@@ -25,10 +25,65 @@ permissions:
   actions: read
 
 jobs:
-  load-baseline:
-    name: Load and validate the last accepted staging baseline
+  classify-dev-push:
+    name: Skip rebuild for non-product dev pushes
     if: >-
       github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      product_change: ${{ steps.scope.outputs.product_change }}
+    steps:
+      - name: Check out trusted main and full history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Classify the exact dev push; keep other triggers enabled
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DEV_HEAD_SHA: ${{ github.event.workflow_run.head_sha || '' }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$EVENT_NAME" != workflow_run ]]; then
+            echo "product_change=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$DEV_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "product_change=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Dev CI head is unavailable; fail closed and run baseline validation."
+            exit 0
+          }
+          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
+          if [[ "$(git rev-parse refs/remotes/origin/dev)" != "$DEV_HEAD_SHA" ]]; then
+            echo "product_change=true" >> "$GITHUB_OUTPUT"
+            echo "Dev moved after this CI run; let baseline preflight reject the stale run."
+            exit 0
+          fi
+          base=$(git rev-parse "$DEV_HEAD_SHA^1" 2>/dev/null || true)
+          if [[ -z "$base" ]]; then
+            echo "product_change=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Dev push parent is unavailable; fail closed."
+            exit 0
+          fi
+          python3 scripts/narupilot/change_scope.py classify --base "$base" --head "$DEV_HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  load-baseline:
+    name: Load and validate the last accepted staging baseline
+    needs: [classify-dev-push]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      needs.classify-dev-push.result == 'success' &&
+      needs.classify-dev-push.outputs.product_change == 'true' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' &&
         github.event.workflow_run.event == 'push' &&
