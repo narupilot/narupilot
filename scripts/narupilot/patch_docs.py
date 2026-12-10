@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Validate patch detail pages and the README catalog against the immutable catalog."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+PATCH_ROOT = Path("narupilot/patches")
+DOC_ROOT = Path("docs/patches")
+START = "<!-- narupilot-patch-catalog:start -->"
+END = "<!-- narupilot-patch-catalog:end -->"
+PATCH_REF = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([0-9]+\.[0-9]+\.[0-9]+)$")
+DOC_META = re.compile(r"<!-- patch-doc\n(.*?)\n-->", re.DOTALL)
+VERSION_HEADING = re.compile(r"^## 버전 ([0-9]+\.[0-9]+\.[0-9]+)\s*$", re.MULTILINE)
+LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+REQUIRED_GLOBAL = ("## 개발 목적", "## 작동 원리", "## 변경 범위")
+REQUIRED_VERSION = (
+  "### 변경 사항", "### 의존성", "### 안전 영향", "### 검증 결과", "### 실제 패치 파일",
+)
+
+
+def _metadata(path: Path) -> dict[str, str]:
+  match = DOC_META.search(path.read_text(encoding="utf-8"))
+  if not match:
+    raise ValueError(f"{path}: patch-doc metadata is missing")
+  values = {}
+  for line in match.group(1).splitlines():
+    if ":" not in line:
+      continue
+    key, value = line.split(":", 1)
+    values[key.strip()] = value.strip()
+  for key in ("id", "category", "name", "summary"):
+    if not values.get(key):
+      raise ValueError(f"{path}: metadata field {key!r} is missing")
+  if values["category"] not in {"product", "operations"}:
+    raise ValueError(f"{path}: category must be product or operations")
+  return values
+
+
+def _catalog(root: Path) -> tuple[dict[str, list[dict]], dict[str, dict[str, str]]]:
+  value = json.loads((root / PATCH_ROOT / "catalog.json").read_text(encoding="utf-8"))
+  if value.get("schema_version") != 1 or not isinstance(value.get("patches"), list):
+    raise ValueError("catalog.json schema is invalid")
+  entries = {}
+  for item in value["patches"]:
+    patch_id = item.get("id")
+    versions = item.get("versions")
+    if not isinstance(patch_id, str) or patch_id in entries or not isinstance(versions, list):
+      raise ValueError(f"catalog patch entry is invalid or duplicated: {patch_id!r}")
+    by_version = {}
+    for version in versions:
+      number = version.get("version")
+      if not isinstance(number, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", number) or number in by_version:
+        raise ValueError(f"catalog version is invalid or duplicated: {patch_id}@{number}")
+      by_version[number] = version
+    entries[patch_id] = by_version
+  selected = {}
+  for channel in ("stable", "dev"):
+    selected[channel] = {}
+    series = root / PATCH_ROOT / f"{channel}.series"
+    if not series.is_file():
+      raise ValueError(f"missing channel series: {series}")
+    for raw in series.read_text(encoding="utf-8").splitlines():
+      ref = raw.strip()
+      if not ref or ref.startswith("#"):
+        continue
+      match = PATCH_REF.fullmatch(ref)
+      if not match:
+        raise ValueError(f"{series}: malformed patch reference {ref!r}")
+      patch_id, version = match.groups()
+      if patch_id in selected[channel]:
+        raise ValueError(f"{series}: multiple versions selected for {patch_id}")
+      if patch_id not in entries or version not in entries[patch_id]:
+        raise ValueError(f"{series}: selection is absent from catalog: {ref}")
+      selected[channel][patch_id] = version
+  return entries, selected
+
+
+def _version_link(patch_id: str, version: str | None) -> str:
+  if version is None:
+    return "—"
+  anchor = version.replace(".", "-")
+  return f"[{version}](docs/patches/{patch_id}.md#version-{anchor})"
+
+
+def render_catalog_block(root: Path) -> str:
+  entries, selected = _catalog(root)
+  rows: dict[str, list[str]] = {"product": [], "operations": []}
+  for patch_id in entries:
+    path = root / DOC_ROOT / f"{patch_id}.md"
+    metadata = _metadata(path)
+    if metadata["id"] != patch_id:
+      raise ValueError(f"{path}: metadata ID does not match catalog ID {patch_id}")
+    category = metadata["category"]
+    stable = _version_link(patch_id, selected["stable"].get(patch_id))
+    dev = _version_link(patch_id, selected["dev"].get(patch_id))
+    detail = f"[{metadata['name']}](docs/patches/{patch_id}.md)"
+    rows[category].append(f"| `{patch_id}` | {detail} | {metadata['summary']} | {stable} | {dev} |")
+  sections = []
+  labels = (("product", "### 제품 패치"), ("operations", "### 내부 인프라·운영 정책 패치"))
+  for category, heading in labels:
+    sections.extend([
+      heading,
+      "",
+      "| ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |",
+      "| --- | --- | --- | --- | --- |",
+      *rows[category],
+      "",
+    ])
+  return "\n".join(sections).rstrip()
+
+
+def _check_links(root: Path, paths: list[Path]) -> list[str]:
+  errors = []
+  for path in paths:
+    source = path.read_text(encoding="utf-8")
+    for destination in LINK.findall(source):
+      destination = destination.strip()
+      parsed = urlsplit(destination)
+      if parsed.scheme or destination.startswith("//"):
+        continue
+      target_path = parsed.path
+      target = (path.parent / target_path).resolve() if target_path else path.resolve()
+      if not target.exists():
+        errors.append(f"{path.relative_to(root)}: broken link {destination}")
+        continue
+      if parsed.fragment:
+        try:
+          target_text = target.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+          continue
+        if f'id="{parsed.fragment}"' not in target_text:
+          errors.append(f"{path.relative_to(root)}: missing link anchor {destination}")
+  return errors
+
+
+def validate(root: Path = ROOT) -> list[str]:
+  errors = []
+  try:
+    entries, _ = _catalog(root)
+  except (OSError, ValueError, json.JSONDecodeError) as exc:
+    return [str(exc)]
+  doc_dir = root / DOC_ROOT
+  expected_docs = {f"{patch_id}.md" for patch_id in entries}
+  actual_docs = {path.name for path in doc_dir.glob("*.md") if path.name != "README.md"}
+  for missing in sorted(expected_docs - actual_docs):
+    errors.append(f"missing patch detail document: {DOC_ROOT / missing}")
+  for extra in sorted(actual_docs - expected_docs):
+    errors.append(f"detail document has no catalog patch: {DOC_ROOT / extra}")
+
+  for patch_id, versions in entries.items():
+    path = doc_dir / f"{patch_id}.md"
+    if not path.is_file():
+      continue
+    try:
+      metadata = _metadata(path)
+    except (OSError, ValueError) as exc:
+      errors.append(str(exc))
+      continue
+    if metadata["id"] != patch_id:
+      errors.append(f"{path.relative_to(root)}: metadata ID {metadata['id']} != {patch_id}")
+    text = path.read_text(encoding="utf-8")
+    for heading in REQUIRED_GLOBAL:
+      if heading not in text:
+        errors.append(f"{path.relative_to(root)}: missing section {heading}")
+    blocks = list(VERSION_HEADING.finditer(text))
+    documented = {match.group(1) for match in blocks}
+    if documented != set(versions):
+      errors.append(
+        f"{path.relative_to(root)}: version mismatch; docs={sorted(documented)}, catalog={sorted(versions)}"
+      )
+    for index, match in enumerate(blocks):
+      version_number = match.group(1)
+      if version_number not in versions:
+        continue
+      end = blocks[index + 1].start() if index + 1 < len(blocks) else len(text)
+      block = text[match.start():end]
+      for heading in REQUIRED_VERSION:
+        if heading not in block:
+          errors.append(f"{path.relative_to(root)} {version_number}: missing section {heading}")
+      record = versions[version_number]
+      deps = record.get("depends_on", [])
+      expected_deps = ", ".join(f"`{dep}`" for dep in deps) if deps else "없음"
+      dependency_section = block.split("### 의존성", 1)[-1].split("### ", 1)[0]
+      if expected_deps not in dependency_section:
+        errors.append(f"{path.relative_to(root)} {version_number}: dependency list differs from catalog")
+      patch_section = block.split("### 실제 패치 파일", 1)[-1]
+      patch_links = LINK.findall(patch_section)
+      expected_path = str((root / PATCH_ROOT / record["file"]).resolve())
+      if not patch_links:
+        errors.append(f"{path.relative_to(root)} {version_number}: patch file link is missing")
+      else:
+        linked_path = (path.parent / urlsplit(patch_links[0]).path).resolve()
+        if str(linked_path) != expected_path:
+          errors.append(f"{path.relative_to(root)} {version_number}: patch file link differs from catalog")
+      digest = record.get("sha256")
+      if not isinstance(digest, str) or f"`{digest}`" not in block:
+        errors.append(f"{path.relative_to(root)} {version_number}: SHA-256 differs from catalog")
+      source_commit = record.get("source_commit")
+      if not isinstance(source_commit, str) or f"`{source_commit}`" not in block:
+        errors.append(f"{path.relative_to(root)} {version_number}: source commit differs from catalog")
+
+  readme = root / "README.md"
+  if not readme.is_file():
+    errors.append("README.md is missing")
+  else:
+    content = readme.read_text(encoding="utf-8")
+    if content.count(START) != 1 or content.count(END) != 1:
+      errors.append("README.md must contain one patch catalog marker pair")
+    else:
+      actual = content.split(START, 1)[1].split(END, 1)[0].strip()
+      try:
+        expected = render_catalog_block(root)
+        if actual != expected:
+          errors.append("README.md patch catalog is stale or differs from catalog/series")
+      except (OSError, ValueError) as exc:
+        errors.append(str(exc))
+  if doc_dir.is_dir():
+    paths = [readme] if readme.is_file() else []
+    paths.extend(doc_dir.glob("*.md"))
+    errors.extend(_check_links(root, paths))
+  return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+  args = argv if argv is not None else sys.argv[1:]
+  if args != ["validate"]:
+    print("usage: patch_docs.py validate", file=sys.stderr)
+    return 2
+  errors = validate()
+  if errors:
+    print("\n".join(f"patch-docs: {error}" for error in errors), file=sys.stderr)
+    return 1
+  entries, _ = _catalog(ROOT)
+  count = sum(len(versions) for versions in entries.values())
+  print(f"patch-docs: passed: {len(entries)} patch IDs and {count} immutable versions")
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
