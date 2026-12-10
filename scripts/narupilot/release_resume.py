@@ -14,7 +14,7 @@ from argparse import Namespace
 from pathlib import Path
 from typing import Any
 
-from staging_pipeline import merged_candidate_from_tip, verify_current_staging
+from staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
 from publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
 
 REPO = "narupilot/narupilot"
@@ -79,10 +79,17 @@ def latest_ledger_baseline() -> dict[str, str]:
 
 def candidate_for(channel: str) -> dict[str, Any] | None:
   branch = "dev" if channel == "dev" else "main"
-  target = ref_sha(branch)
-  merged = merged_candidate_from_tip(target, Path.cwd())
-  if not merged:
+  branch_tip = ref_sha(branch)
+  merges = git("rev-list", "--first-parent", branch_tip).splitlines()
+  match: tuple[str, dict[str, str]] | None = None
+  for merge_sha in merges:
+    candidate = merged_candidate_from_tip(merge_sha, Path.cwd())
+    if candidate:
+      match = (merge_sha, candidate)
+      break
+  if match is None:
     return None
+  merge_sha, merged = match
   candidate_sha = merged["candidate_sha"]
   baseline = latest_ledger_baseline()
   if merged["staging_sha"] != baseline["staging_sha"] or merged["source_sha"] != baseline["source_sha"]:
@@ -90,7 +97,8 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   metadata = {
     "channel": channel,
     "branch": branch,
-    "merge_sha": target,
+    "branch_tip_sha": branch_tip,
+    "merge_sha": merge_sha,
     "candidate_sha": candidate_sha,
     "source_sha": merged["source_sha"],
     "staging_sha": merged["staging_sha"],
@@ -101,11 +109,33 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
     fail(f"{channel} candidate source/staging metadata is malformed")
   if not PATCHSET_RE.fullmatch(metadata["patchset_sha"]):
     fail(f"{channel} candidate patch-set metadata is malformed")
-  parents = git("show", "-s", "--format=%P", target).split()
+  parents = git("show", "-s", "--format=%P", merge_sha).split()
   if len(parents) != 2 or parents[1] != candidate_sha:
-    fail(f"{channel} protected branch tip no longer merges the exact candidate")
-  if git("rev-parse", f"{target}^{{tree}}") != git("rev-parse", f"{candidate_sha}^{{tree}}"):
+    fail(f"{channel} protected merge does not retain the exact candidate as its second parent")
+  if git("rev-parse", f"{merge_sha}^{{tree}}") != git("rev-parse", f"{candidate_sha}^{{tree}}"):
     fail(f"{channel} merge tree differs from its tested candidate")
+
+  worktree = Path(os.environ["RUNNER_TEMP"]) / f"release-channel-tip-{channel}"
+  hooks = Path(os.environ["RUNNER_TEMP"]) / "release-resume-no-hooks"
+  hooks.mkdir(exist_ok=True)
+  subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "add", "--quiet",
+                  "--detach", str(worktree), branch_tip], check=True)
+  try:
+    env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_LFS_SKIP_PUSH": "1"}
+    checker = worktree / "scripts/narupilot/patch_stack.py"
+    verify = subprocess.run(
+      [sys.executable, str(checker), "verify", "--channel", channel,
+       "--base", metadata["source_sha"], "--expected", branch_tip],
+      cwd=worktree, env=env, text=True, capture_output=True,
+    )
+    if verify.returncode:
+      fail(f"{channel} current protected source no longer matches its patch replay: {verify.stderr.strip()}")
+    current_patchset = patchset_fingerprint(worktree, channel)
+    if current_patchset != metadata["patchset_sha"]:
+      fail(f"{channel} accepted candidate patch-set differs from the current protected source")
+  finally:
+    subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
+                    str(worktree)], check=True)
   return metadata
 
 
@@ -202,7 +232,7 @@ def discover() -> list[dict[str, Any]]:
 def verify_download(target: dict[str, Any], directory: Path) -> None:
   target_now = candidate_for(target["channel"])
   if not target_now or any(target_now.get(key) != target.get(key) for key in
-                           ("merge_sha", "candidate_sha", "source_sha", "staging_sha", "patchset_sha")):
+                           ("branch_tip_sha", "merge_sha", "candidate_sha", "source_sha", "staging_sha", "patchset_sha")):
     fail(f"{target['channel']} protected branch moved after release discovery")
   verify_accepted_staging(target)
   pr_number = verify_merged_pr_and_checks(target)
