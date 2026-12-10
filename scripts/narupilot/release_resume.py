@@ -216,8 +216,15 @@ def verify_download(target: dict[str, Any], directory: Path) -> None:
     "device_distribution_eligible": False,
   }
   for key, value in expected.items():
-    if provenance.get(key) != value:
+    if key != "device_distribution_eligible" and provenance.get(key) != value:
       fail(f"artifact provenance mismatch for field {key}")
+  eligibility = provenance.get("device_distribution_eligible")
+  if eligibility is not False and eligibility != "false":
+    fail("artifact provenance says device distribution is eligible or omits the blocked state")
+  if provenance.get("device_installation") != "disabled_pending_eligibility":
+    fail("artifact provenance does not keep device installation blocked")
+  if provenance.get("linux_ci") != "passed" or provenance.get("arm64_agnos_build") != "passed":
+    fail("artifact provenance does not record both required channel builds as passed")
   candidate_worktree = Path(os.environ["RUNNER_TEMP"]) / f"release-check-{target['channel']}"
   hooks = Path(os.environ["RUNNER_TEMP"]) / "release-resume-no-hooks"
   hooks.mkdir(exist_ok=True)
