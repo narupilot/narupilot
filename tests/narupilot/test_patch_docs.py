@@ -46,6 +46,24 @@ class PatchDocumentationTests(unittest.TestCase):
     errors = validate(root)
     self.assertTrue(any("README.md patch catalog is stale" in error for error in errors), repr(errors))
 
+  def test_catalog_patch_bytes_must_match_recorded_hash(self) -> None:
+    temporary, root = self.copy_fixture()
+    self.addCleanup(temporary.cleanup)
+    patch = root / "narupilot/patches/versions/0001-branding/1.0.0.patch"
+    patch.write_bytes(patch.read_bytes() + b"\\n")
+    errors = validate(root)
+    self.assertTrue(any("patch file SHA-256 differs from catalog" in error for error in errors), repr(errors))
+
+  def test_patch_index_cannot_omit_catalog_id(self) -> None:
+    temporary, root = self.copy_fixture()
+    self.addCleanup(temporary.cleanup)
+    path = root / "docs/patches/README.md"
+    content = path.read_text()
+    content = content.replace("- [0001-branding — narupilot UI 워드마크](0001-branding.md)\\n", "", 1)
+    path.write_text(content, encoding="utf-8")
+    errors = validate(root)
+    self.assertTrue(any("patch ID links differ from catalog" in error for error in errors), repr(errors))
+
   def test_broken_local_patch_link_is_reported(self) -> None:
     temporary, root = self.copy_fixture()
     self.addCleanup(temporary.cleanup)
