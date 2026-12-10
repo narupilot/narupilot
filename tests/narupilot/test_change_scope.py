@@ -10,16 +10,31 @@ from change_scope import docs_patch_ownership_only, is_operational_path, product
 
 
 class ChangeScopeTests(unittest.TestCase):
-  def test_docs_and_automation_changes_do_not_require_product_build(self) -> None:
+  def test_only_documentation_and_documentation_tools_skip_product_build(self) -> None:
     paths = [
       "README.md",
       "AGENTS.md",
       "docs/patches/0001-branding.md",
       "scripts/narupilot/patch_docs.py",
       "tests/narupilot/test_patch_docs.py",
-      ".github/workflows/narupilot-dev-ci.yml",
     ]
     self.assertFalse(product_change(paths))
+
+  def test_core_automation_verification_safety_and_mixed_changes_require_product_build(self) -> None:
+    paths = [
+      "scripts/narupilot/patch_stack.py",
+      "scripts/narupilot/change_scope.py",
+      "tests/narupilot/test_staging_pipeline.py",
+      "tests/narupilot/test_change_scope.py",
+      ".github/workflows/narupilot-dev-ci.yml",
+      ".github/workflows/narupilot-rebuild.yml",
+      "openpilot/selfdrive/controls/lib/drive_helpers.py",
+      "README.md",
+    ]
+    for path in paths:
+      with self.subTest(path=path):
+        self.assertTrue(product_change([path]))
+    self.assertTrue(product_change(["docs/patches/0001-branding.md", "scripts/narupilot/patch_stack.py"]))
 
   def test_product_patch_and_filter_changes_require_product_build(self) -> None:
     self.assertTrue(product_change(["narupilot/patches/versions/example/1.0.0.patch"]))
