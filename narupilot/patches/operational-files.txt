@@ -7,6 +7,7 @@ README.md
 docs/upstream-policy.md
 docs/patch-development.md
 docs/operations.md
+docs/patches/**
 scripts/narupilot/**
 scripts/narupilot/prebuilt_ref.py
 tests/narupilot/**
@@ -16,3 +17,4 @@ tests/narupilot/**
 .github/workflows/narupilot-staging-dry-run.yml
 .github/pull_request_template.md
 .github/workflows/inherited-disabled/**
+narupilot/deployment/staging-baseline.json
