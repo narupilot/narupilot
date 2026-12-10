@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "narupilot"))
-from patch_docs import END, START, render_readme, validate  # noqa: E402
+from patch_docs import END, START, render_catalog_block, render_readme, validate  # noqa: E402
 
 
 class PatchDocumentationTests(unittest.TestCase):
@@ -38,6 +39,23 @@ class PatchDocumentationTests(unittest.TestCase):
     path.write_text(content[:start] + START + "\\n\\nold table\\n\\n" + content[end:], encoding="utf-8")
     render_readme(root)
     self.assertEqual(validate(root), [])
+
+  def test_readme_uses_each_channels_exact_branch_series(self) -> None:
+    temporary, root = self.copy_fixture()
+    self.addCleanup(temporary.cleanup)
+    subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "narupilot test"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.email", "narupilot-test@example.invalid"], cwd=root, check=True)
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "fixture base"], cwd=root, check=True)
+    subprocess.run(["git", "branch", "stable-fixture"], cwd=root, check=True)
+    series = root / "narupilot/patches/dev.series"
+    series.write_text(series.read_text().replace("0001-branding@1.0.0\\n", ""), encoding="utf-8")
+    subprocess.run(["git", "add", str(series.relative_to(root))], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "dev selection"], cwd=root, check=True)
+    block = render_catalog_block(root, "stable-fixture", "HEAD")
+    row = next(line for line in block.splitlines() if "`0001-branding`" in line)
+    self.assertIn("| [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | — |", row)
 
   def test_missing_version_section_is_reported(self) -> None:
     temporary, root = self.copy_fixture()
