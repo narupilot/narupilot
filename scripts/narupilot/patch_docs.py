@@ -120,7 +120,7 @@ def render_catalog_block(
   local_entries, _ = _catalog(root)
   stable_entries, stable_selection = _catalog(root, stable_ref)
   dev_entries, dev_selection = _catalog(root, dev_ref)
-  patch_ids = sorted(set(stable_entries) | set(dev_entries))
+  patch_ids = list(dict.fromkeys([*stable_entries, *dev_entries]))
   rows: dict[str, list[str]] = {"product": [], "operations": []}
   for patch_id in patch_ids:
     path = root / DOC_ROOT / f"{patch_id}.md"
