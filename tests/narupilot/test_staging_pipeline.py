@@ -123,26 +123,6 @@ class GitPipelineTests(unittest.TestCase):
       pipeline.verify_candidate_graph(candidate, branch_parent, unrelated_patch_parent, source, self.repo)
 
 
-class ChannelPolicyTests(unittest.TestCase):
-  def test_patchset_fingerprint_binds_order_catalog_and_patch_bytes(self) -> None:
-    with tempfile.TemporaryDirectory(prefix="narupilot-patchset-test-") as tmp:
-      root = Path(tmp)
-      patch = root / "narupilot/patches/versions/sample/1.0.0.patch"
-      patch.parent.mkdir(parents=True)
-      patch.write_bytes(b"immutable patch bytes")
-      (root / "narupilot/patches/catalog.json").write_text(json.dumps({"schema_version": 1, "patches": [{
-        "id": "sample", "versions": [{"version": "1.0.0", "file": "versions/sample/1.0.0.patch",
-        "sha256": __import__("hashlib").sha256(patch.read_bytes()).hexdigest(), "depends_on": [],
-        "approval": {"status": "approved"}}]}]}), encoding="utf-8")
-      (root / "narupilot/patches/dev.series").write_text("sample@1.0.0\n", encoding="utf-8")
-      (root / "narupilot/patches/operational-files.txt").write_text("narupilot/patches/**\n", encoding="utf-8")
-      (root / "scripts/narupilot").mkdir(parents=True)
-      (root / "scripts/narupilot/patch_stack.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
-      first = pipeline.patchset_fingerprint(root, "dev")
-      patch.write_bytes(b"changed bytes")
-      second = pipeline.patchset_fingerprint(root, "dev")
-      self.assertNotEqual(first, second)
-
   def test_protected_merge_tip_recovers_candidate_metadata_and_tree_identity(self) -> None:
     base = self.commit("product", "verified tree\n", "base")
     tree = self.git("rev-parse", "HEAD^{tree}")
@@ -166,6 +146,26 @@ class ChannelPolicyTests(unittest.TestCase):
       "artifact_built_at": "1000",
     })
     self.assertIsNone(pipeline.merged_candidate_from_tip(candidate, self.repo))
+
+class ChannelPolicyTests(unittest.TestCase):
+  def test_patchset_fingerprint_binds_order_catalog_and_patch_bytes(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-patchset-test-") as tmp:
+      root = Path(tmp)
+      patch = root / "narupilot/patches/versions/sample/1.0.0.patch"
+      patch.parent.mkdir(parents=True)
+      patch.write_bytes(b"immutable patch bytes")
+      (root / "narupilot/patches/catalog.json").write_text(json.dumps({"schema_version": 1, "patches": [{
+        "id": "sample", "versions": [{"version": "1.0.0", "file": "versions/sample/1.0.0.patch",
+        "sha256": __import__("hashlib").sha256(patch.read_bytes()).hexdigest(), "depends_on": [],
+        "approval": {"status": "approved"}}]}]}), encoding="utf-8")
+      (root / "narupilot/patches/dev.series").write_text("sample@1.0.0\n", encoding="utf-8")
+      (root / "narupilot/patches/operational-files.txt").write_text("narupilot/patches/**\n", encoding="utf-8")
+      (root / "scripts/narupilot").mkdir(parents=True)
+      (root / "scripts/narupilot/patch_stack.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+      first = pipeline.patchset_fingerprint(root, "dev")
+      patch.write_bytes(b"changed bytes")
+      second = pipeline.patchset_fingerprint(root, "dev")
+      self.assertNotEqual(first, second)
 
   def test_idempotency_requires_exact_input_ancestry_and_tree(self) -> None:
     message = "\n".join((
