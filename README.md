@@ -22,7 +22,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 
 | ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |
 | --- | --- | --- | --- | --- |
-| `0001-branding` | [narupilot UI 워드마크](docs/patches/0001-branding.md) | 기본·sunnypilot 홈, 화면 보호기와 소프트웨어 삭제 메뉴의 표시명을 narupilot으로 통일합니다. | — | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) |
+| `0001-branding` | [narupilot UI 워드마크](docs/patches/0001-branding.md) | 기본·sunnypilot 홈, 화면 보호기와 소프트웨어 삭제 메뉴의 표시명을 narupilot으로 통일합니다. | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) |
 
 ### 내부 인프라·운영 정책 패치
 
