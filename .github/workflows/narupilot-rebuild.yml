@@ -9,7 +9,6 @@ on:
       - narupilot/patches/stable.series
       - narupilot/patches/versions/**
       - narupilot/patches/approvals/**
-      - .github/workflows/narupilot-rebuild.yml
   workflow_dispatch:
   workflow_run:
     workflows: ["narupilot dev Linux CI"]
