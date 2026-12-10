@@ -13,15 +13,18 @@ from pathlib import PurePosixPath
 OWNERSHIP_FILE = "narupilot/patches/operational-files.txt"
 
 
+DOC_ONLY_FILES = {
+  "README.md",
+  "AGENTS.md",
+  ".github/pull_request_template.md",
+  "scripts/narupilot/patch_docs.py",
+  "tests/narupilot/test_patch_docs.py",
+}
+
+
 def is_operational_path(path: str) -> bool:
   normalized = PurePosixPath(path).as_posix()
-  return (
-    normalized in {"README.md", "AGENTS.md", ".github/pull_request_template.md"}
-    or normalized.startswith("docs/")
-    or normalized.startswith("scripts/narupilot/")
-    or normalized.startswith("tests/narupilot/")
-    or normalized.startswith(".github/workflows/narupilot-")
-  )
+  return normalized in DOC_ONLY_FILES or normalized.startswith("docs/")
 
 
 def docs_patch_ownership_only(diff: str) -> bool:
