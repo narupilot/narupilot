@@ -51,6 +51,13 @@ def ref_sha(branch: str) -> str:
 
 
 def latest_ledger_baseline() -> dict[str, str]:
+  verified = subprocess.run(
+    [sys.executable, "scripts/narupilot/staging_ledger.py", "load-latest-snapshot",
+     "--path", str(LEDGER), "--repo", str(Path.cwd())],
+    text=True, capture_output=True,
+  )
+  if verified.returncode:
+    fail(f"persistent staging ledger snapshot validation failed: {verified.stderr.strip()}")
   ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
   accepted = ledger.get("accepted_baselines")
   if not isinstance(accepted, list) or not accepted:
@@ -79,8 +86,6 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   candidate_sha = merged["candidate_sha"]
   message = git("show", "-s", "--format=%B", candidate_sha)
   staging_versions = re.findall(r"^Narupilot-Staging-Version: (sunnypilot v[^\n]+ \(staging\))$", message, re.MULTILINE)
-  if staging_versions != [staging_versions[0]] if staging_versions else True:
-    fail(f"{channel} merged candidate has invalid staging-version metadata")
   if len(staging_versions) != 1:
     fail(f"{channel} candidate must bind exactly one staging version")
   metadata = {
