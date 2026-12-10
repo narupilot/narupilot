@@ -50,7 +50,7 @@ class PatchDocumentationTests(unittest.TestCase):
     temporary, root = self.copy_fixture()
     self.addCleanup(temporary.cleanup)
     path = root / "docs/patches/0001-branding.md"
-    content = path.read_text().replace("1.0.0.patch", "missing.patch", 1)
+    content = path.read_text().replace("../../narupilot/patches/versions/0001-branding/1.0.0.patch", "../../narupilot/patches/versions/0001-branding/missing.patch")
     path.write_text(content, encoding="utf-8")
     errors = validate(root)
     self.assertTrue(any("patch file link differs from catalog" in error for error in errors), repr(errors))
