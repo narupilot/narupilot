@@ -225,14 +225,17 @@ GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패�
 
 새 패치 ID를 등록하거나 기존 패치 ID에 새 버전을 추가할 때는 `docs/patches/<패치-id>.md`를 함께 갱신합니다. 명세에는 분류(제품 또는 내부 인프라·운영), 이름, 간략 설명, 개발 목적, 작동 원리, 변경 범위, 카탈로그에 등록된 각 버전의 변경 내용·의존성·안전 영향·검증 결과·실제 `.patch` 파일 링크를 기록합니다. 버전 선택과 승인 상태를 설명 문서에 독립적으로 복제하지 않습니다. `catalog.json`과 해당 채널 `series`가 선택 버전의 기준이며, README 표는 문서 메타데이터와 채널 선택을 연결한 검토용 목록입니다. 공개 릴리스 반영 여부는 GitHub Releases에서 따로 확인합니다.
 
-문서 명세는 모든 카탈로그 patch ID와 버전을 빠짐없이 포함해야 합니다. 상세 문서나 카탈로그/series를 수정한 PR에서는 README의 `narupilot-patch-catalog` 구간을 갱신하고 다음 검사를 통과시킵니다.
+문서 명세는 해당 브랜치의 모든 카탈로그 patch ID와 버전을 빠짐없이 포함해야 합니다. `main`에서는 `stable.series`, `dev`에서는 `dev.series`가 그 채널의 선택 기준입니다. 안정 승인, 채널 선택 및 실제 공개 릴리스는 서로 다른 상태이므로 문서에 합쳐 표시하지 않습니다.
+
+새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. 작업 브랜치에서 다음 명령을 실행합니다.
 
 ```sh
+.venv/bin/python scripts/narupilot/patch_docs.py render
 .venv/bin/python scripts/narupilot/patch_docs.py validate
 .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
 ```
 
-첫 명령은 문서 누락, catalog/series/문서 간 버전 불일치, 패치 파일 해시·링크 및 README 목록을 확인합니다. 두 번째는 누락·불일치·깨진 링크를 탐지하는 회귀 테스트를 실행합니다. `docs/patches/**`는 운영 문서 소유 경로이므로 제품 patch에 넣지 않으며, 기존 승인 patch 바이트·해시는 수정하지 않습니다.
+`render`는 현재 브랜치의 catalog와 두 series를 읽어 README의 패치 목록 구간을 갱신합니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 이 회귀 검증을 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main과 dev 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
 
 ## Stable 승인 PR
 
