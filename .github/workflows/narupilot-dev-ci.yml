@@ -90,8 +90,7 @@ jobs:
               "openpilot/selfdrive/ui/sunnypilot/mici/"
               "openpilot/system/ui/"
               "openpilot/selfdrive/ui/tests/diff/replay.py"
-              ".github/workflows/narupilot-dev-ci.yml"
-            )
+                      )
             if ! git diff --quiet "$BASE_SHA" "$CANDIDATE_SHA" -- "${paths[@]}"; then
               render=true
             fi
@@ -181,6 +180,6 @@ jobs:
             end
           ' .github/workflows/narupilot-*.yml
           python3 -m compileall -q scripts/narupilot tests/narupilot
-          git fetch --no-tags narupilot +refs/heads/main:refs/remotes/narupilot/main
+          git fetch --no-tags https://github.com/narupilot/narupilot.git +refs/heads/main:refs/remotes/narupilot/main
           python3 scripts/narupilot/patch_docs.py validate --stable-ref refs/remotes/narupilot/main --dev-ref HEAD
           NARUPILOT_STABLE_REF=refs/remotes/narupilot/main NARUPILOT_DEV_REF=HEAD python3 -m unittest discover -s tests/narupilot -v
