@@ -318,6 +318,12 @@ class ChannelSourceIsolationTests(unittest.TestCase):
 
 
 class PrebuiltDistributionRefTests(unittest.TestCase):
+  def test_channel_branch_names_are_fixed(self) -> None:
+    self.assertEqual(prebuilt_ref.deployment_branch("dev"), "dev-prebuilt")
+    self.assertEqual(prebuilt_ref.deployment_branch("stable"), "main-prebuilt")
+    with self.assertRaisesRegex(ValueError, "unsupported deployment channel"):
+      prebuilt_ref.deployment_branch("arbitrary")
+
   def test_channel_ref_creation_fast_forward_and_idempotency(self) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-deployment-ref-test-") as tmp:
       root = Path(tmp)
