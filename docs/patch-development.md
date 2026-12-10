@@ -34,7 +34,7 @@ Python은 `pyproject.toml`이 요구하는 3.12 버전을 사용합니다. LFS s
 
 ## 작업 브랜치와 제품 트리 준비
 
-PR 기준 브랜치는 `dev`입니다. 동일 저장소의 ready-for-review PR은 dev Linux CI 통과 후 trusted main `workflow_run` 컨트롤러가 현재 검증된 head SHA를 확인해 일반 merge 기반 auto-merge에 등록합니다. 운영 문서 PR도 main 대상 필수 검증과 같은 컨트롤러 경로를 따르며, main 대상 stable 편입은 명시 지시가 기록된 경우에만 허용 maintainer 목록에 의해 등록됩니다. 실패한 검사, 오래된 SHA, fork PR은 등록되지 않습니다. CI workflow, 자동 병합 컨트롤러, `scripts/narupilot/**`, `tests/narupilot/**` 같은 검증 신뢰 경로를 변경하는 PR은 자동 등록되지 않으며 독립 관리 검토가 필요합니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
+PR 기준 브랜치는 `dev`입니다. 동일 저장소의 ready-for-review PR은 dev Linux CI 통과 후 trusted main `workflow_run` 컨트롤러가 현재 검증된 head SHA를 확인해 일반 merge 기반 auto-merge에 등록합니다. 운영 문서 PR도 main 대상 필수 검증과 같은 컨트롤러 경로를 따르며, main 대상 stable 편입은 명시 지시가 기록된 경우에만 허용 maintainer 목록에 의해 등록됩니다. 실패한 검사, 오래된 SHA, fork PR은 등록되지 않습니다. dev CI, main 운영 검증, stable 승인, 자동 병합, staging intake·dry-run, channel publisher, release-resume 등 `.github/workflows/narupilot-*.yml` 신뢰 워크플로와 `scripts/narupilot/**`, `tests/narupilot/**`를 변경하는 PR은 자동 등록되지 않으며 독립 관리 검토가 필요합니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
 
 ```sh
 git fetch origin --prune
@@ -328,7 +328,7 @@ git worktree remove "$PRODUCT_TREE"
 - stable 편입과 main 운영 파일 PR은 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 통과해야 합니다. stable 체크는 stable 카탈로그 변경이 없으면 적용 가능 여부만 검사하고, stable 변경 PR에서는 현재 dev의 정확한 성공 push, 불변 patch 바이트·해시·의존성, 승인 정책과 전체 재생을 검사합니다.
 - main PR의 자동 병합은 신뢰된 maintainer 작성자만 자동 등록합니다. stable 편입 요청을 담은 main PR이 그 명시적 요청의 감사 기록이며, 검증 통과 후 별도의 GitHub 승인 클릭은 필요하지 않습니다. 목록을 바꿀 때는 [.github/workflows/narupilot-pr-automerge.yml](../.github/workflows/narupilot-pr-automerge.yml)의 `TRUSTED_MAIN_PR_AUTHORS`를 함께 검토합니다.
 - 운영 문서만 바꾼 PR도 main 전용 읽기 전용 코드 검증을 받습니다. 변경된 PR head SHA가 바뀌면 새 SHA에 필수 검증이 다시 수행되어야 합니다.
-- PR 자동 등록은 GitHub의 기본 `main` workflow에서 실행되는 제한된 `pull_request_target`입니다. PR 브랜치를 체크아웃하거나 실행하지 않고, 같은 저장소·지원 대상·신뢰된 main 작성자인지 확인한 뒤 `--auto --merge`만 요청합니다. 병합 자체는 GitHub의 필수 ruleset과 체크가 결정합니다.
+- PR 자동 등록은 GitHub 기본 `main`에서 실행되는 제한된 `workflow_run`입니다. PR 브랜치를 체크아웃하거나 실행하지 않고, 같은 저장소·지원 대상·신뢰된 main 작성자인지 확인한 뒤 `--auto --merge`만 요청합니다. 병합 자체는 GitHub의 필수 ruleset과 체크가 결정합니다.
 - 실패, 누락 체크, 오래된 head, 충돌, draft, 외부 fork 또는 신뢰되지 않은 main 작성자는 자동 병합하지 않습니다. PR을 수정하고 동일 검증을 다시 통과시킵니다. 보호 규칙을 우회하거나 merge method를 바꾸지 않습니다.
 
 병합 상태는 다음 읽기 전용 명령으로 확인할 수 있습니다.
