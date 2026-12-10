@@ -56,6 +56,12 @@ jobs:
             .github/workflows/narupilot-stable-approval.yml \
             .github/workflows/narupilot-pr-automerge.yml
 
+      - name: Fetch the current dev series for README version verification
+        run: git fetch --no-tags https://github.com/narupilot/narupilot.git +refs/heads/dev:refs/remotes/narupilot/dev
+
+      - name: Validate README against stable main and current dev series
+        run: python3 scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref refs/remotes/narupilot/dev
+
       - name: Run narupilot policy and automation regression tests
         run: python3 -m unittest discover -s tests/narupilot -v
 
