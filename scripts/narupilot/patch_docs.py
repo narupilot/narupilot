@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import sys
+import subprocess
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -43,8 +44,17 @@ def _metadata(path: Path) -> dict[str, str]:
   return values
 
 
-def _catalog(root: Path) -> tuple[dict[str, list[dict]], dict[str, dict[str, str]]]:
-  value = json.loads((root / PATCH_ROOT / "catalog.json").read_text(encoding="utf-8"))
+def _catalog(root: Path, ref: str | None = None) -> tuple[dict[str, list[dict]], dict[str, dict[str, str]]]:
+  def read(relative: Path) -> str:
+    if ref is None:
+      return (root / relative).read_text(encoding="utf-8")
+    result = subprocess.run(
+      ["git", "show", f"{ref}:{relative.as_posix()}"],
+      cwd=root, check=True, text=True, capture_output=True,
+    )
+    return result.stdout
+
+  value = json.loads(read(PATCH_ROOT / "catalog.json"))
   if value.get("schema_version") != 1 or not isinstance(value.get("patches"), list):
     raise ValueError("catalog.json schema is invalid")
   entries = {}
@@ -63,10 +73,12 @@ def _catalog(root: Path) -> tuple[dict[str, list[dict]], dict[str, dict[str, str
   selected = {}
   for channel in ("stable", "dev"):
     selected[channel] = {}
-    series = root / PATCH_ROOT / f"{channel}.series"
-    if not series.is_file():
-      raise ValueError(f"missing channel series: {series}")
-    for raw in series.read_text(encoding="utf-8").splitlines():
+    series_path = PATCH_ROOT / f"{channel}.series"
+    try:
+      series_text = read(series_path)
+    except (OSError, subprocess.CalledProcessError) as exc:
+      raise ValueError(f"missing channel series: {series_path} at {ref or 'working tree'}") from exc
+    for raw in series_text.splitlines():
       ref = raw.strip()
       if not ref or ref.startswith("#"):
         continue
