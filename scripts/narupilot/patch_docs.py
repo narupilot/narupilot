@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
 import sys
+import subprocess
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -43,8 +45,17 @@ def _metadata(path: Path) -> dict[str, str]:
   return values
 
 
-def _catalog(root: Path) -> tuple[dict[str, list[dict]], dict[str, dict[str, str]]]:
-  value = json.loads((root / PATCH_ROOT / "catalog.json").read_text(encoding="utf-8"))
+def _catalog(root: Path, ref: str | None = None) -> tuple[dict[str, list[dict]], dict[str, dict[str, str]]]:
+  def read(relative: Path) -> str:
+    if ref is None:
+      return (root / relative).read_text(encoding="utf-8")
+    result = subprocess.run(
+      ["git", "show", f"{ref}:{relative.as_posix()}"],
+      cwd=root, check=True, text=True, capture_output=True,
+    )
+    return result.stdout
+
+  value = json.loads(read(PATCH_ROOT / "catalog.json"))
   if value.get("schema_version") != 1 or not isinstance(value.get("patches"), list):
     raise ValueError("catalog.json schema is invalid")
   entries = {}
@@ -63,10 +74,12 @@ def _catalog(root: Path) -> tuple[dict[str, list[dict]], dict[str, dict[str, str
   selected = {}
   for channel in ("stable", "dev"):
     selected[channel] = {}
-    series = root / PATCH_ROOT / f"{channel}.series"
-    if not series.is_file():
-      raise ValueError(f"missing channel series: {series}")
-    for raw in series.read_text(encoding="utf-8").splitlines():
+    series_path = PATCH_ROOT / f"{channel}.series"
+    try:
+      series_text = read(series_path)
+    except (OSError, subprocess.CalledProcessError) as exc:
+      raise ValueError(f"missing channel series: {series_path} at {ref or 'working tree'}") from exc
+    for raw in series_text.splitlines():
       ref = raw.strip()
       if not ref or ref.startswith("#"):
         continue
@@ -82,15 +95,27 @@ def _catalog(root: Path) -> tuple[dict[str, list[dict]], dict[str, dict[str, str
   return entries, selected
 
 
-def _version_link(patch_id: str, version: str | None) -> str:
+def _version_link(patch_id: str, version: str | None, local_versions: set[str], branch: str) -> str:
   if version is None:
     return "—"
   anchor = version.replace(".", "-")
-  return f"[{version}](docs/patches/{patch_id}.md#version-{anchor})"
+  if version in local_versions:
+    link = f"docs/patches/{patch_id}.md#version-{anchor}"
+  else:
+    link = f"https://github.com/narupilot/narupilot/blob/{branch}/docs/patches/{patch_id}.md#version-{anchor}"
+  return f"[{version}]({link})"
 
 
-def render_catalog_block(root: Path) -> str:
-  entries, selected = _catalog(root)
+def render_catalog_block(
+  root: Path,
+  stable_ref: str | None = None,
+  dev_ref: str | None = None,
+  stable_branch: str = "main",
+  dev_branch: str = "dev",
+) -> str:
+  entries, _ = _catalog(root)
+  _, stable_selection = _catalog(root, stable_ref)
+  _, dev_selection = _catalog(root, dev_ref)
   rows: dict[str, list[str]] = {"product": [], "operations": []}
   for patch_id in entries:
     path = root / DOC_ROOT / f"{patch_id}.md"
@@ -98,8 +123,12 @@ def render_catalog_block(root: Path) -> str:
     if metadata["id"] != patch_id:
       raise ValueError(f"{path}: metadata ID does not match catalog ID {patch_id}")
     category = metadata["category"]
-    stable = _version_link(patch_id, selected["stable"].get(patch_id))
-    dev = _version_link(patch_id, selected["dev"].get(patch_id))
+    stable = _version_link(
+      patch_id, stable_selection["stable"].get(patch_id), set(entries[patch_id]), stable_branch
+    )
+    dev = _version_link(
+      patch_id, dev_selection["dev"].get(patch_id), set(entries[patch_id]), dev_branch
+    )
     detail = f"[{metadata['name']}](docs/patches/{patch_id}.md)"
     rows[category].append(f"| `{patch_id}` | {detail} | {metadata['summary']} | {stable} | {dev} |")
   sections = []
@@ -140,7 +169,7 @@ def _check_links(root: Path, paths: list[Path]) -> list[str]:
   return errors
 
 
-def validate(root: Path = ROOT) -> list[str]:
+def validate(root: Path = ROOT, stable_ref: str | None = None, dev_ref: str | None = None, stable_branch: str = "main", dev_branch: str = "dev") -> list[str]:
   errors = []
   try:
     entries, _ = _catalog(root)
@@ -257,10 +286,10 @@ def validate(root: Path = ROOT) -> list[str]:
     else:
       actual = content.split(START, 1)[1].split(END, 1)[0].strip()
       try:
-        expected = render_catalog_block(root)
+        expected = render_catalog_block(root, stable_ref, dev_ref, stable_branch, dev_branch)
         if actual != expected:
           errors.append("README.md patch catalog is stale or differs from catalog/series")
-      except (OSError, ValueError) as exc:
+      except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         errors.append(str(exc))
   if doc_dir.is_dir():
     paths = [readme] if readme.is_file() else []
@@ -269,31 +298,40 @@ def validate(root: Path = ROOT) -> list[str]:
   return errors
 
 
-def render_readme(root: Path = ROOT) -> None:
+def render_readme(
+  root: Path = ROOT,
+  stable_ref: str | None = None,
+  dev_ref: str | None = None,
+  stable_branch: str = "main",
+  dev_branch: str = "dev",
+) -> None:
   readme = root / "README.md"
   content = readme.read_text(encoding="utf-8")
   if content.count(START) != 1 or content.count(END) != 1:
     raise ValueError("README.md must contain one patch catalog marker pair")
   before, remainder = content.split(START, 1)
   _, after = remainder.split(END, 1)
-  block = render_catalog_block(root)
+  block = render_catalog_block(root, stable_ref, dev_ref, stable_branch, dev_branch)
   readme.write_text(f"{before}{START}\n\n{block}\n\n{END}{after}", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
-  args = argv if argv is not None else sys.argv[1:]
-  if args == ["render"]:
+  parser = argparse.ArgumentParser()
+  parser.add_argument("command", choices=("render", "validate"))
+  parser.add_argument("--stable-ref")
+  parser.add_argument("--dev-ref")
+  parser.add_argument("--stable-branch", default="main")
+  parser.add_argument("--dev-branch", default="dev")
+  args = parser.parse_args(argv)
+  if args.command == "render":
     try:
-      render_readme()
-    except (OSError, ValueError) as exc:
+      render_readme(ROOT, args.stable_ref, args.dev_ref, args.stable_branch, args.dev_branch)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
       print(f"patch-docs: {exc}", file=sys.stderr)
       return 1
-    print("patch-docs: README patch catalog rendered from this branch's catalog and series")
+    print("patch-docs: README patch catalog rendered from supplied channel refs")
     return 0
-  if args != ["validate"]:
-    print("usage: patch_docs.py render|validate", file=sys.stderr)
-    return 2
-  errors = validate()
+  errors = validate(ROOT, args.stable_ref, args.dev_ref, args.stable_branch, args.dev_branch)
   if errors:
     print("\n".join(f"patch-docs: {error}" for error in errors), file=sys.stderr)
     return 1
