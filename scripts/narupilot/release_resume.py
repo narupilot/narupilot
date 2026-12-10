@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Resume publication for already merged, independently verified channel candidates."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import zipfile
+from argparse import Namespace
+from pathlib import Path
+from typing import Any
+
+from staging_pipeline import merged_candidate_from_tip, verify_current_staging
+from publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
+
+REPO = "narupilot/narupilot"
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+PATCHSET_RE = re.compile(r"^[0-9a-f]{64}$")
+LEDGER = Path("narupilot/deployment/staging-baseline.json")
+WORKFLOW = ".github/workflows/narupilot-release-resume.yml"
+
+
+def fail(message: str) -> None:
+  raise RuntimeError(message)
+
+
+def gh_json(path: str) -> Any:
+  result = subprocess.run(["gh", "api", path], text=True, capture_output=True)
+  if result.returncode:
+    fail(f"GitHub API read failed for {path}: {result.stderr.strip()}")
+  return json.loads(result.stdout)
+
+
+def git(*args: str) -> str:
+  result = subprocess.run(["git", *args], text=True, capture_output=True)
+  if result.returncode:
+    fail(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+  return result.stdout.strip()
+
+
+def ref_sha(branch: str) -> str:
+  payload = gh_json(f"repos/{REPO}/git/ref/heads/{branch}")
+  sha = payload.get("object", {}).get("sha", "")
+  if not SHA_RE.fullmatch(sha):
+    fail(f"protected branch {branch} did not resolve to a full commit SHA")
+  return sha
+
+
+def latest_ledger_baseline() -> dict[str, str]:
+  verified = subprocess.run(
+    [sys.executable, "scripts/narupilot/staging_ledger.py", "load-latest-snapshot",
+     "--path", str(LEDGER), "--repo", str(Path.cwd())],
+    text=True, capture_output=True,
+  )
+  if verified.returncode:
+    fail(f"persistent staging ledger snapshot validation failed: {verified.stderr.strip()}")
+  ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
+  accepted = ledger.get("accepted_baselines")
+  if not isinstance(accepted, list) or not accepted:
+    fail("accepted staging ledger has no baseline")
+  latest = accepted[-1]
+  resolutions = {item.get("observation_id"): item for item in ledger.get("regression_resolutions", [])}
+  holds = [
+    item for item in ledger.get("regression_observations", [])
+    if item.get("accepted_source_sha") == latest.get("source_sha")
+    and resolutions.get(item.get("observation_id"), {}).get("disposition") != "reviewed_not_safety_rollback"
+  ]
+  if holds:
+    fail("accepted staging baseline remains under an unresolved safety rollback hold")
+  for key in ("staging_sha", "source_sha", "staging_version"):
+    if not isinstance(latest.get(key), str) or not latest[key]:
+      fail(f"latest accepted ledger entry is missing {key}")
+  return {key: latest[key] for key in ("staging_sha", "source_sha", "staging_version")}
+
+
+def candidate_for(channel: str) -> dict[str, Any] | None:
+  branch = "dev" if channel == "dev" else "main"
+  target = ref_sha(branch)
+  merged = merged_candidate_from_tip(target, Path.cwd())
+  if not merged:
+    return None
+  candidate_sha = merged["candidate_sha"]
+  baseline = latest_ledger_baseline()
+  if merged["staging_sha"] != baseline["staging_sha"] or merged["source_sha"] != baseline["source_sha"]:
+    fail(f"{channel} candidate does not match the latest accepted staging baseline")
+  metadata = {
+    "channel": channel,
+    "branch": branch,
+    "merge_sha": target,
+    "candidate_sha": candidate_sha,
+    "source_sha": merged["source_sha"],
+    "staging_sha": merged["staging_sha"],
+    "patchset_sha": merged["patchset_sha"],
+    "staging_version": baseline["staging_version"],
+  }
+  if not SHA_RE.fullmatch(metadata["source_sha"]) or not SHA_RE.fullmatch(metadata["staging_sha"]):
+    fail(f"{channel} candidate source/staging metadata is malformed")
+  if not PATCHSET_RE.fullmatch(metadata["patchset_sha"]):
+    fail(f"{channel} candidate patch-set metadata is malformed")
+  parents = git("show", "-s", "--format=%P", target).split()
+  if len(parents) != 2 or parents[1] != candidate_sha:
+    fail(f"{channel} protected branch tip no longer merges the exact candidate")
+  if git("rev-parse", f"{target}^{{tree}}") != git("rev-parse", f"{candidate_sha}^{{tree}}"):
+    fail(f"{channel} merge tree differs from its tested candidate")
+  return metadata
+
+
+def verify_accepted_staging(target: dict[str, Any]) -> None:
+  latest = latest_ledger_baseline()
+  if any(target[key] != latest[key] for key in latest):
+    fail(f"{target['channel']} candidate does not match the latest accepted staging ledger baseline")
+  git("remote", "add", "sunnypilot", "https://github.com/sunnypilot/sunnypilot.git")
+  git("fetch", "--no-tags", "sunnypilot",
+      "+refs/heads/master:refs/remotes/sunnypilot/master",
+      "+refs/heads/staging:refs/remotes/sunnypilot/staging")
+  observed = verify_current_staging(
+    target["staging_sha"], target["source_sha"], target["staging_version"],
+    "refs/remotes/sunnypilot/staging", "refs/remotes/sunnypilot/master")
+  if observed["source_sha"] != target["source_sha"]:
+    fail(f"{target['channel']} staging source changed since candidate validation")
+  if git("rev-parse", "refs/remotes/origin/upstream") != target["source_sha"]:
+    fail("origin/upstream no longer matches the accepted candidate source")
+
+
+def verify_merged_pr_and_checks(target: dict[str, Any]) -> int:
+  channel, merge_sha, candidate_sha = target["channel"], target["merge_sha"], target["candidate_sha"]
+  prs = gh_json(f"repos/{REPO}/commits/{merge_sha}/pulls")
+  matches = [
+    pr for pr in prs
+    if pr.get("merged_at") and pr.get("merge_commit_sha") == merge_sha
+    and pr.get("base", {}).get("ref") == ("dev" if channel == "dev" else "main")
+    and pr.get("head", {}).get("sha") == candidate_sha
+  ]
+  if len(matches) != 1:
+    fail(f"{channel} merge does not resolve to one merged PR for the exact candidate and target")
+  check_payload = gh_json(f"repos/{REPO}/commits/{candidate_sha}/check-runs?per_page=100")
+  status, reason = classify_required_checks(check_payload.get("check_runs", []), channel)
+  if status != "success":
+    fail(f"{channel} candidate required checks are {status}: {reason}")
+  return int(matches[0]["number"])
+
+
+def artifact_for(target: dict[str, Any]) -> dict[str, Any]:
+  run = target.get("artifact_run_id")
+  if not isinstance(run, str) or not run.isdigit():
+    fail("artifact run ID is invalid")
+  details = gh_json(f"repos/{REPO}/actions/runs/{run}")
+  if details.get("head_branch") != "main" or details.get("event") not in {"workflow_dispatch", "schedule", "workflow_run", "push"}:
+    fail("candidate artifact was not created by a trusted main-channel workflow run")
+  artifacts = gh_json(f"repos/{REPO}/actions/runs/{run}/artifacts?per_page=100").get("artifacts", [])
+  name = f"narupilot-candidate-{target['channel']}-{target['candidate_sha']}"
+  found = [item for item in artifacts if item.get("name") == name and not item.get("expired")]
+  if len(found) != 1:
+    fail(f"exact validated artifact {name} is missing, expired, or ambiguous")
+  jobs = gh_json(f"repos/{REPO}/actions/runs/{run}/jobs?per_page=100").get("jobs", [])
+  required_fragments = [
+    f"Linux checks for {target['channel']}",
+    f"ARM64 AGNOS prebuild for {target['channel']}",
+    f"Publish validated {target['channel']} source and artifact",
+  ]
+  for fragment in required_fragments:
+    if not any(fragment in job.get("name", "") and job.get("conclusion") == "success" for job in jobs):
+      fail(f"artifact run lacks successful required job: {fragment}")
+  return found[0]
+
+
+def discover() -> list[dict[str, Any]]:
+  if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_REPOSITORY") != REPO:
+    fail("release resume discovery is restricted to this repository's trusted main ref")
+  git("fetch", "--no-tags", "origin",
+      "+refs/heads/upstream:refs/remotes/origin/upstream",
+      "+refs/heads/dev:refs/remotes/origin/dev",
+      "+refs/heads/main:refs/remotes/origin/main")
+  targets = []
+  for channel in ("dev", "stable"):
+    item = candidate_for(channel)
+    if item is None:
+      continue
+    verify_accepted_staging(item)
+    pr_number = verify_merged_pr_and_checks(item)
+    item["pr_number"] = pr_number
+    artifact = artifact_for(item)
+    item["artifact_run_id"] = str(artifact["workflow_run"]["id"])
+    item["artifact_name"] = artifact["name"]
+    targets.append(item)
+  return targets
+
+
+def verify_download(target: dict[str, Any], directory: Path) -> None:
+  target_now = candidate_for(target["channel"])
+  if not target_now or any(target_now.get(key) != target.get(key) for key in
+                           ("merge_sha", "candidate_sha", "source_sha", "staging_sha", "patchset_sha")):
+    fail(f"{target['channel']} protected branch moved after release discovery")
+  verify_accepted_staging(target)
+  pr_number = verify_merged_pr_and_checks(target)
+  if pr_number != target["pr_number"]:
+    fail("candidate PR identity changed after release discovery")
+  artifact = artifact_for(target)
+  if str(artifact["workflow_run"]["id"]) != target["artifact_run_id"]:
+    fail("exact candidate artifact run changed after release discovery")
+  expected_files = {"prebuilt.tar.gz", "SHA256SUMS", "provenance.json"}
+  if {path.name for path in directory.iterdir() if path.is_file()} != expected_files:
+    fail("downloaded release artifact has missing or unexpected files")
+  checksum = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=directory, text=True, capture_output=True)
+  if checksum.returncode:
+    fail(f"release artifact SHA256SUMS verification failed: {checksum.stderr.strip()}")
+  provenance = json.loads((directory / "provenance.json").read_text(encoding="utf-8"))
+  expected = {
+    "channel": target["channel"], "candidate_sha": target["candidate_sha"],
+    "source_sha": target["source_sha"], "staging_sha": target["staging_sha"],
+    "patchset_sha": target["patchset_sha"], "staging_version": target["staging_version"],
+    "device_distribution_eligible": False,
+  }
+  for key, value in expected.items():
+    if provenance.get(key) != value:
+      fail(f"artifact provenance mismatch for field {key}")
+  candidate_worktree = Path(os.environ["RUNNER_TEMP"]) / f"release-check-{target['channel']}"
+  hooks = Path(os.environ["RUNNER_TEMP"]) / "release-resume-no-hooks"
+  hooks.mkdir(exist_ok=True)
+  subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "add", "--quiet",
+                  "--detach", str(candidate_worktree), target["candidate_sha"]], check=True)
+  try:
+    subprocess.run([sys.executable, "scripts/narupilot/patch_stack.py", "verify",
+                    "--channel", target["channel"], "--base", target["source_sha"],
+                    "--expected", target["candidate_sha"]], cwd=candidate_worktree,
+                   env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_LFS_SKIP_PUSH": "1"}, check=True)
+  finally:
+    subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
+                    str(candidate_worktree)], check=True)
+  args = Namespace(
+    channel=target["channel"], candidate_sha=target["candidate_sha"],
+    source_sha=target["source_sha"], staging_version=target["staging_version"],
+    patchset_sha=target["patchset_sha"], artifact_dir=str(directory),
+  )
+  publish_release(REPO, args, pr_number, target["merge_sha"])
+
+
+def main() -> int:
+  try:
+    mode = sys.argv[1]
+    if mode == "discover":
+      targets = discover()
+      with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write("targets=" + json.dumps(targets, separators=(",", ":")) + "\n")
+      print(f"Release resume discovered {len(targets)} already-merged verified channel candidate(s).")
+    elif mode == "publish":
+      target = json.loads(os.environ["TARGET_JSON"])
+      verify_download(target, Path(os.environ["ARTIFACT_DIR"]))
+      print(f"Resumed verified {target['channel']} release without rebuilding its product.")
+    else:
+      fail("mode must be discover or publish")
+    return 0
+  except (RuntimeError, OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+    print(f"release-resume: {exc}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
