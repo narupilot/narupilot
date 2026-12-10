@@ -80,12 +80,12 @@ def _catalog(root: Path, ref: str | None = None) -> tuple[dict[str, list[dict]],
     except (OSError, subprocess.CalledProcessError) as exc:
       raise ValueError(f"missing channel series: {series_path} at {ref or 'working tree'}") from exc
     for raw in series_text.splitlines():
-      ref = raw.strip()
-      if not ref or ref.startswith("#"):
+      patch_ref = raw.strip()
+      if not patch_ref or patch_ref.startswith("#"):
         continue
-      match = PATCH_REF.fullmatch(ref)
+      match = PATCH_REF.fullmatch(patch_ref)
       if not match:
-        raise ValueError(f"{series}: malformed patch reference {ref!r}")
+        raise ValueError(f"{series_path}: malformed patch reference {patch_ref!r}")
       patch_id, version = match.groups()
       if patch_id in selected[channel]:
         raise ValueError(f"{series}: multiple versions selected for {patch_id}")
