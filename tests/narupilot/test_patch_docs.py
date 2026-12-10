@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,14 @@ class PatchDocumentationTests(unittest.TestCase):
     return temporary, root
 
   def test_repository_patch_documentation_matches_catalog_and_series(self) -> None:
-    self.assertEqual(validate(ROOT), [])
+    self.assertEqual(
+      validate(
+        ROOT,
+        os.environ.get("NARUPILOT_STABLE_REF"),
+        os.environ.get("NARUPILOT_DEV_REF"),
+      ),
+      [],
+    )
 
   def test_render_rebuilds_readme_from_branch_series(self) -> None:
     temporary, root = self.copy_fixture()
