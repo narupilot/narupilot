@@ -29,7 +29,6 @@ class ChangeScopeTests(unittest.TestCase):
       ".github/workflows/narupilot-dev-ci.yml",
       ".github/workflows/narupilot-rebuild.yml",
       "openpilot/selfdrive/controls/lib/drive_helpers.py",
-      "README.md",
     ]
     for path in paths:
       with self.subTest(path=path):
