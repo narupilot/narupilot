@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -504,10 +505,92 @@ def _parser() -> argparse.ArgumentParser:
   return parser
 
 
+def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha: str) -> None:
+  """Publish only after the protected merge has been verified."""
+  match = re.fullmatch(r"sunnypilot (v[A-Za-z0-9][A-Za-z0-9.+_-]*) \(staging\)", args.staging_version)
+  if not match:
+    raise PublishError("cannot derive the inherited release version from staging provenance")
+  version = match.group(1)
+  tag = f"{version}-{args.channel}-{args.candidate_sha}"
+  title = f"narupilot {version} ({args.channel})"
+  notes = "\n".join([
+    "Verified CI build artifacts. Device installation and distribution remain blocked.",
+    "",
+    f"- Inherited sunnypilot version: `{version}`",
+    f"- Channel: `{args.channel}`",
+    f"- Upstream source: `{args.source_sha}`",
+    f"- Candidate: `{args.candidate_sha}`",
+    f"- Protected merge: `{merge_sha}` (#{number})",
+    f"- Patch set SHA-256: `{args.patchset_sha}`",
+  ])
+  prerelease = args.channel == "dev"
+  directory = Path(args.artifact_dir).resolve()
+  files = [directory / name for name in ("prebuilt.tar.gz", "SHA256SUMS", "provenance.json")]
+  expected = {}
+  for path in files:
+    with path.open("rb") as stream:
+      digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    expected[path.name] = f"sha256:{digest}"
+  provenance = json.loads(files[2].read_text(encoding="utf-8"))
+  if expected[files[0].name] != f"sha256:{provenance['artifact_sha256']}":
+    raise PublishError("release archive digest does not match verified provenance")
+
+  def lookup():
+    result = _run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"])
+    matches = [entry for page in json.loads(result.stdout) for entry in page if entry["tag_name"] == tag]
+    if len(matches) > 1:
+      raise PublishError("multiple releases exist for the candidate")
+    return matches[0] if matches else None
+
+  release = lookup()
+  ref = f"repos/{repo}/git/ref/tags/{tag}"
+  payload, result = _gh_api_json(ref, check=False)
+  if payload is None:
+    if release or "HTTP 404" not in result.stderr:
+      raise PublishError("could not verify the release tag")
+    _run(["gh", "api", "-X", "POST", f"repos/{repo}/git/refs",
+          "-f", f"ref=refs/tags/{tag}", "-f", f"sha={merge_sha}"])
+    payload, _ = _gh_api_json(ref)
+  if payload["object"]["type"] != "commit" or payload["object"]["sha"] != merge_sha:
+    raise PublishError("release tag does not point to the protected merge")
+  if release is None:
+    command = ["gh", "release", "create", tag, "--repo", repo, "--verify-tag",
+               "--draft", "--title", title, "--notes", notes]
+    if prerelease:
+      command.append("--prerelease")
+    _run(command)
+    release = lookup()
+  if not release or release["name"] != title or release["body"] != notes or release["prerelease"] != prerelease:
+    raise PublishError("existing release metadata differs from this verified publication")
+
+  def verified_assets(entry):
+    assets = {}
+    for asset in entry["assets"]:
+      name = asset["name"]
+      if name in assets or name not in expected or asset.get("digest") != expected[name] or asset["state"] != "uploaded":
+        raise PublishError(f"release asset is unexpected or has a different digest: {name}")
+      assets[name] = asset
+    return assets
+
+  assets = verified_assets(release)
+  if release["draft"]:
+    for path in files:
+      if path.name not in assets:
+        _run(["gh", "release", "upload", tag, "--repo", repo, str(path)])
+    if set(verified_assets(lookup())) != set(expected):
+      raise PublishError("release draft is missing verified attachments")
+    _run(["gh", "release", "edit", tag, "--repo", repo, "--draft=false", "--latest=false"])
+  release = lookup()
+  if release["draft"] or set(verified_assets(release)) != set(expected):
+    raise PublishError("release publication could not be verified")
+  print(f"Verified GitHub Release: {release['html_url']}")
+
+
 def main() -> int:
   try:
     args = _parser().parse_args()
     number, merge_sha, _ = publish(args)
+    publish_release(os.environ["GITHUB_REPOSITORY"], args, number, merge_sha)
     print(f"Published {args.channel} candidate through PR #{number} as merge commit {merge_sha}")
     return 0
   except (PublishError, OSError, KeyError, json.JSONDecodeError) as exc:
