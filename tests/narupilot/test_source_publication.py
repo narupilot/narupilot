@@ -6,6 +6,7 @@ from scripts.narupilot.publish_source_pr import (
   GITHUB_ACTIONS_APP_ID,
   PublishError,
   classify_required_checks,
+  release_metadata_mismatches,
   required_contexts,
   validate_merge_graph,
 )
@@ -62,6 +63,19 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
     ], "dev")
     self.assertEqual(state, "pending")
     self.assertIn("Linux build", reason)
+
+  def test_release_metadata_diagnostic_identifies_body_as_stale_field(self) -> None:
+    actual = {
+      "name": "narupilot v2026.003.000 (dev)",
+      "body": "Verified CI build artifacts.\n\n- Protected merge: `old-sha` (#20)",
+      "prerelease": True,
+    }
+    expected = {
+      "name": "narupilot v2026.003.000 (dev)",
+      "body": "Verified CI build artifacts.\n\n- Protected merge: `new-sha` (#21)",
+      "prerelease": True,
+    }
+    self.assertEqual(release_metadata_mismatches(actual, expected), ["body"])
 
   def test_merge_commit_must_preserve_candidate_tree_and_parents(self) -> None:
     validate_merge_graph(
