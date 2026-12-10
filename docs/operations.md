@@ -30,6 +30,17 @@
 
 staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecycle 잠금을 공유합니다. `workflow_run` 경로는 고정된 workflow ID/event/branch/repository를 확인하고 정확히 현재 `origin/dev`인 성공 push만 처리합니다.
 
+## 운영자 터미널에서 워크플로 실행
+
+새 GitHub Actions 실행을 요청할 때는 브라우저를 열기 전에 로컬 GitHub CLI(`gh`)를 우선 사용합니다. 먼저 `gh auth status --hostname github.com`으로 저장된 인증을 확인합니다. 인증이 필요하면 `gh auth login --hostname github.com --web --scopes workflow`로 로그인합니다. macOS에서는 키체인에 저장된 인증을 이후 터미널 세션에서도 재사용합니다.
+
+```bash
+gh workflow run narupilot-rebuild.yml --repo narupilot/narupilot --ref main
+gh run list --repo narupilot/narupilot --workflow narupilot-rebuild.yml --limit 5
+```
+
+staging intake를 수동 실행할 때는 공식 staging의 전체 SHA를 확인한 뒤 `gh workflow run narupilot-staging.yml --repo narupilot/narupilot --ref main -f expected_staging_sha=<공식-staging-SHA>`의 입력에 그 값을 넣습니다. 로컬 `gh` 인증과 Actions 환경의 `NARUPILOT_AUTOMATION_TOKEN`은 별도로 관리합니다.
+
 ## staging 수용 점검
 
 **현재 hold가 해소되지 않은 동안에는 staging intake나 accepted-baseline rebuild를 dispatch하지 않습니다.** 실행할 수 있는 경우 아래 순서를 지킵니다.
