@@ -27,10 +27,10 @@ REQUIRED_VERSION = (
 )
 
 
-def _metadata(path: Path) -> dict[str, str]:
-  match = DOC_META.search(path.read_text(encoding="utf-8"))
+def _metadata_text(source: str, label: str) -> dict[str, str]:
+  match = DOC_META.search(source)
   if not match:
-    raise ValueError(f"{path}: patch-doc metadata is missing")
+    raise ValueError(f"{label}: patch-doc metadata is missing")
   values = {}
   for line in match.group(1).splitlines():
     if ":" not in line:
@@ -39,10 +39,14 @@ def _metadata(path: Path) -> dict[str, str]:
     values[key.strip()] = value.strip()
   for key in ("id", "category", "name", "summary"):
     if not values.get(key):
-      raise ValueError(f"{path}: metadata field {key!r} is missing")
+      raise ValueError(f"{label}: metadata field {key!r} is missing")
   if values["category"] not in {"product", "operations"}:
-    raise ValueError(f"{path}: category must be product or operations")
+    raise ValueError(f"{label}: category must be product or operations")
   return values
+
+
+def _metadata(path: Path) -> dict[str, str]:
+  return _metadata_text(path.read_text(encoding="utf-8"), str(path))
 
 
 def _catalog(root: Path, ref: str | None = None) -> tuple[dict[str, list[dict]], dict[str, dict[str, str]]]:
@@ -88,9 +92,9 @@ def _catalog(root: Path, ref: str | None = None) -> tuple[dict[str, list[dict]],
         raise ValueError(f"{series_path}: malformed patch reference {patch_ref!r}")
       patch_id, version = match.groups()
       if patch_id in selected[channel]:
-        raise ValueError(f"{series}: multiple versions selected for {patch_id}")
+        raise ValueError(f"{series_path}: multiple versions selected for {patch_id}")
       if patch_id not in entries or version not in entries[patch_id]:
-        raise ValueError(f"{series}: selection is absent from catalog: {ref}")
+        raise ValueError(f"{series_path}: selection is absent from catalog: {patch_ref}")
       selected[channel][patch_id] = version
   return entries, selected
 
@@ -113,24 +117,39 @@ def render_catalog_block(
   stable_branch: str = "main",
   dev_branch: str = "dev",
 ) -> str:
-  entries, _ = _catalog(root)
-  _, stable_selection = _catalog(root, stable_ref)
-  _, dev_selection = _catalog(root, dev_ref)
+  local_entries, _ = _catalog(root)
+  stable_entries, stable_selection = _catalog(root, stable_ref)
+  dev_entries, dev_selection = _catalog(root, dev_ref)
+  patch_ids = sorted(set(stable_entries) | set(dev_entries))
   rows: dict[str, list[str]] = {"product": [], "operations": []}
-  for patch_id in entries:
+  for patch_id in patch_ids:
     path = root / DOC_ROOT / f"{patch_id}.md"
-    metadata = _metadata(path)
+    if path.is_file():
+      metadata = _metadata(path)
+      detail = f"[{metadata['name']}](docs/patches/{patch_id}.md)"
+    else:
+      source_ref = dev_ref if patch_id in dev_entries else stable_ref
+      source_branch = dev_branch if patch_id in dev_entries else stable_branch
+      if source_ref is None:
+        raise ValueError(f"missing patch detail document: {path}")
+      result = subprocess.run(
+        ["git", "show", f"{source_ref}:{(DOC_ROOT / f'{patch_id}.md').as_posix()}"],
+        cwd=root, check=True, text=True, capture_output=True,
+      )
+      metadata = _metadata_text(result.stdout, f"{source_branch}:{DOC_ROOT / f'{patch_id}.md'}")
+      detail = f"[{metadata['name']}](https://github.com/narupilot/narupilot/blob/{source_branch}/docs/patches/{patch_id}.md)"
+
     if metadata["id"] != patch_id:
       raise ValueError(f"{path}: metadata ID does not match catalog ID {patch_id}")
     category = metadata["category"]
+    local_versions = set(local_entries.get(patch_id, {}))
     stable = _version_link(
-      patch_id, stable_selection["stable"].get(patch_id), set(entries[patch_id]), stable_branch
+      patch_id, stable_selection["stable"].get(patch_id), local_versions, stable_branch
     )
     dev = _version_link(
-      patch_id, dev_selection["dev"].get(patch_id), set(entries[patch_id]), dev_branch
+      patch_id, dev_selection["dev"].get(patch_id), local_versions, dev_branch
     )
-    detail = f"[{metadata['name']}](docs/patches/{patch_id}.md)"
-    rows[category].append(f"| `{patch_id}` | {detail} | {metadata['summary']} | {stable} | {dev} |")
+    rows[category].append(f"| \`{patch_id}\` | {detail} | {metadata['summary']} | {stable} | {dev} |")
   sections = []
   labels = (("product", "### 제품 패치"), ("operations", "### 내부 인프라·운영 정책 패치"))
   for category, heading in labels:
