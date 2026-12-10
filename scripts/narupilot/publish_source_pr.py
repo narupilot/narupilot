@@ -324,10 +324,13 @@ def _evaluate_pr_checks(repo: str, number: int, args: argparse.Namespace) -> tup
   return classify_required_checks(checks["check_runs"], args.channel)
 
 
-def _verify_deployment_upstream_state(workspace: Path, args: argparse.Namespace) -> None:
+def _verify_deployment_upstream_state(workspace: Path, args: argparse.Namespace, merge_sha: str) -> None:
   """Recheck official staging after the source merge and before the prebuilt ref push."""
-  if _remote_sha(os.environ["GITHUB_REPOSITORY"], "upstream") != args.source_sha:
+  repo = os.environ["GITHUB_REPOSITORY"]
+  if _remote_sha(repo, "upstream") != args.source_sha:
     raise PublishError("accepted origin/upstream changed before deployment-ref publication")
+  if _remote_sha(repo, args.target) != merge_sha:
+    raise PublishError(f"origin/{args.target} moved after the verified merge; stale prebuilt publication is blocked")
   remotes = _git("remote", cwd=workspace).splitlines()
   if "sunnypilot" not in remotes:
     _git("remote", "add", "sunnypilot", args.upstream_url, cwd=workspace)
@@ -644,12 +647,14 @@ def main() -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     number, merge_sha, _ = publish(args)
     publish_release(repo, args, number, merge_sha)
-    _verify_deployment_upstream_state(Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(), args)
     _run(["gh", "auth", "setup-git"])
     provenance = json.loads((Path(args.artifact_dir) / "provenance.json").read_text(encoding="utf-8"))
     deployment = prebuilt_ref.publish_distribution_ref(
       Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(),
       Path(args.artifact_dir) / "prebuilt.tar.gz", provenance, args.channel, merge_sha,
+      before_push=lambda: _verify_deployment_upstream_state(
+        Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(), args, merge_sha
+      ),
     )
     print(f"Published {args.channel} candidate through PR #{number} as merge commit {merge_sha}")
     print(f"Verified distribution ref {deployment['branch']} at {deployment['commit_sha']} ({deployment['status']})")
