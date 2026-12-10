@@ -129,7 +129,6 @@ PY
 CANDIDATE_SHA=$(git -C "$PRODUCT_CANDIDATE" rev-parse HEAD)
 git diff --binary origin/dev "$CANDIDATE_SHA" -- . \
   ':(exclude)narupilot/patches/**' \
-   \
   ':(exclude)narupilot/deployment/staging-baseline.json' \
   ':(exclude)AGENTS.md' ':(exclude)README.md' \
   ':(exclude)docs/upstream-policy.md' \
