@@ -115,5 +115,6 @@ jobs:
       - name: Run narupilot automation regression tests
         run: |
           set -euo pipefail
-          python3 scripts/narupilot/patch_docs.py validate
+          git fetch --no-tags https://github.com/narupilot/narupilot.git +refs/heads/main:refs/remotes/narupilot/main
+          python3 scripts/narupilot/patch_docs.py validate --stable-ref refs/remotes/narupilot/main --dev-ref HEAD
           python3 -m unittest discover -s tests/narupilot -v
