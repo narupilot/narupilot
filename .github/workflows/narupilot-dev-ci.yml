@@ -40,7 +40,22 @@ jobs:
           lfs: false
           persist-credentials: false
 
+      - name: Classify product-impacting changes
+        id: change-scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "product_change=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/narupilot/change_scope.py classify --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch narupilot source mirror and verify patch tree
+        if: steps.change-scope.outputs.product_change == 'true'
         shell: bash
         env:
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -55,7 +70,37 @@ jobs:
           python3 scripts/narupilot/patch_stack.py list --channel dev
           python3 scripts/narupilot/patch_stack.py verify --channel dev --base "$base" --expected "$CANDIDATE_SHA"
 
+      - name: Decide whether branded UI rendering is needed
+        id: ui-scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          render=false
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            render=true
+          else
+            paths=(
+              "narupilot/patches/versions/0001-branding/"
+              "narupilot/patches/dev.series"
+              "scripts/narupilot/capture_branding_ui.py"
+              "tests/narupilot/render_screensaver.py"
+              "openpilot/selfdrive/ui/mici/"
+              "openpilot/selfdrive/ui/sunnypilot/mici/"
+              "openpilot/system/ui/"
+              "openpilot/selfdrive/ui/tests/diff/replay.py"
+                      )
+            if ! git diff --quiet "$BASE_SHA" "$CANDIDATE_SHA" -- "${paths[@]}"; then
+              render=true
+            fi
+          fi
+          echo "render=$render" >> "$GITHUB_OUTPUT"
+          echo "Branded UI capture required: $render"
+
       - name: Check out pinned submodules and read-only LFS assets
+        if: steps.change-scope.outputs.product_change == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -71,24 +116,71 @@ jobs:
           git lfs fsck --objects
 
       - name: Install Linux build dependencies
+        if: steps.change-scope.outputs.product_change == 'true'
         run: ./tools/op.sh setup
 
       - name: Static analysis
+        if: steps.change-scope.outputs.product_change == 'true'
         run: scripts/lint/lint.sh
 
       - name: Build Linux targets
+        if: steps.change-scope.outputs.product_change == 'true'
         run: tools/op.sh build
 
+      - name: Install headless raylib and screenshot dependencies
+        if: steps.change-scope.outputs.product_change == 'true' && steps.ui-scope.outputs.render == 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgles2 libegl1 ffmpeg
+
+      - name: Render Mici branding screens with upstream replay
+        if: steps.change-scope.outputs.product_change == 'true' && steps.ui-scope.outputs.render == 'true'
+        env:
+          CI: 1
+          PYTHONPATH: ${{ github.workspace }}
+          RAYLIB_BACKEND: headless
+          NARUPILOT_UI_CAPTURE_DIR: ${{ github.workspace }}/artifacts/ui-branding
+        run: python3 scripts/narupilot/capture_branding_ui.py
+
+      - name: Upload Linux UI screenshots
+        if: always() && steps.change-scope.outputs.product_change == 'true' && steps.ui-scope.outputs.render == 'true'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: narupilot-branding-ui-${{ github.sha }}
+          path: |
+            artifacts/ui-branding/*.png
+            artifacts/ui-branding/manifest.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Run unit and integration tests
+        if: steps.change-scope.outputs.product_change == 'true'
         env:
           RAYLIB_BACKEND: headless
         run: tools/op.sh test
 
       - name: Install pinned pytest for safety regressions
+        if: steps.change-scope.outputs.product_change == 'true'
         run: uv pip install --python .venv/bin/python pytest==9.2.0
 
       - name: Run safety and vehicle regression tests
+        if: steps.change-scope.outputs.product_change == 'true'
         run: python3 -m pytest openpilot/selfdrive/car/tests openpilot/selfdrive/controls/tests
 
-      - name: Run narupilot automation regression tests
-        run: python3 -m unittest discover -s tests/narupilot -v
+      - name: Run narupilot documentation and automation regression checks
+        run: |
+          set -euo pipefail
+          ruby -ryaml -ropen3 -e '
+            ARGV.each do |path|
+              workflow = YAML.load_file(path, aliases: true)
+              (workflow["jobs"] || {}).each_value do |job|
+                (job["steps"] || []).each do |step|
+                  next unless step["run"].is_a?(String)
+                  output, status = Open3.capture2e("bash", "-n", stdin_data: step["run"])
+                  abort("#{path}: bash syntax failed: #{output}") unless status.success?
+                end
+              end
+            end
+          ' .github/workflows/narupilot-*.yml
+          python3 -m compileall -q scripts/narupilot tests/narupilot
+          git fetch --no-tags https://github.com/narupilot/narupilot.git +refs/heads/main:refs/remotes/narupilot/main
+          python3 scripts/narupilot/patch_docs.py validate --stable-ref refs/remotes/narupilot/main --dev-ref HEAD
+          NARUPILOT_STABLE_REF=refs/remotes/narupilot/main NARUPILOT_DEV_REF=HEAD python3 -m unittest discover -s tests/narupilot -v

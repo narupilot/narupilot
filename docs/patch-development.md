@@ -221,6 +221,32 @@ git push --set-upstream origin "$BRANCH"
 
 GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패치 ID·버전·SHA-256, 변경 요약, 의존성, 제품 기준선 SHA, 실제 로컬 테스트 결과, 안전 영향과 추가 검증 계획을 적습니다. PR의 정확한 head SHA에서 필수 Linux CI가 성공했는지 확인합니다. 채널 빌드는 staging intake 또는 승인된 baseline rebuild 이후 수행되므로 PR CI만으로 ARM64/AGNOS 채널 산출물 검증을 완료했다고 보지 않습니다. 실행이 없거나 실패·취소된 검증은 통과로 간주하지 않습니다. 실패 상세와 충돌한 upstream 경로를 기록하고 수정 버전을 새 버전으로 제출합니다.
 
+## 패치 상세 명세와 README 목록
+
+새 패치 ID를 등록하거나 기존 패치 ID에 새 버전을 추가할 때는 `docs/patches/<패치-id>.md`를 함께 갱신합니다. 명세에는 분류(제품 또는 내부 인프라·운영), 이름, 간략 설명, 개발 목적, 작동 원리, 변경 범위, 카탈로그에 등록된 각 버전의 변경 내용·의존성·안전 영향·검증 결과·실제 `.patch` 파일 링크를 기록합니다. 버전 선택과 승인 상태를 설명 문서에 독립적으로 복제하지 않습니다. `catalog.json`과 해당 채널 `series`가 선택 버전의 기준이며, README 표는 문서 메타데이터와 채널 선택을 연결한 검토용 목록입니다. 공개 릴리스 반영 여부는 GitHub Releases에서 따로 확인합니다.
+
+문서 명세는 현재 브랜치 카탈로그의 모든 patch ID와 버전을 빠짐없이 포함해야 합니다. README는 main과 dev 카탈로그의 ID 합집합으로 행을 만들고, stable 열은 main의 `stable.series`, dev 열은 dev의 `dev.series`를 각각 읽습니다. 작업 브랜치에 상대 채널 전용 패치 명세가 없으면 해당 채널 브랜치의 상세 명세 링크를 사용합니다. 안정 승인, 채널 선택 및 실제 공개 릴리스는 서로 다른 상태이므로 문서에 합쳐 표시하지 않습니다.
+
+새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. README의 두 버전 열은 PR 대상 브랜치와 반대 채널의 실제 기준 브랜치에서 읽습니다. 원격 기준을 먼저 가져온 뒤 대상별 명령을 실행합니다.
+
+```sh
+git fetch origin main dev
+# PR 대상이 main일 때
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref HEAD --dev-ref origin/dev
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref origin/dev
+
+# PR 대상이 dev일 때
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main --dev-ref HEAD
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main --dev-ref HEAD
+
+# main 대상 PR
+NARUPILOT_STABLE_REF=HEAD NARUPILOT_DEV_REF=origin/dev .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+# dev 대상 PR
+NARUPILOT_STABLE_REF=origin/main NARUPILOT_DEV_REF=HEAD .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+```
+
+`render`는 stable은 `main/stable.series`, dev는 `dev/dev.series`에서 읽어 README 목록을 갱신합니다. 반대 채널 값은 같은 로컬 복사본에서 추정하지 않습니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 문서·자동화 회귀 검증만 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main과 dev 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
+
 ## Stable 승인 PR
 
 개발 PR 병합과 dev 채널 검증은 stable 승인이 아닙니다. 패치 개발자는 stable 승인 메타데이터나 `stable.series`를 dev PR에서 직접 변경하지 않습니다. 관리자는 main 대상 PR로 정확히 검증된 버전을 선택하며, 읽기 전용 승인 검증이 현재 dev에서 확인한 패치 바이트·SHA-256·의존성과 일치하는지 확인합니다. 일반적인 편입 절차는 다음과 같습니다.

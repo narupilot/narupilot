@@ -126,6 +126,9 @@ jobs:
             +refs/heads/upstream:refs/remotes/origin/upstream \
             +refs/heads/dev:refs/remotes/origin/dev \
             +refs/heads/main:refs/remotes/origin/main || fail "Could not fetch permanent source branches."
+          python3 scripts/narupilot/patch_docs.py validate \
+            --stable-ref refs/remotes/origin/main \
+            --dev-ref refs/remotes/origin/dev || fail "Patch documentation does not match the exact stable and dev channel refs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "origin/upstream moved from accepted source $SOURCE_SHA before channel candidate generation."
           if [[ "$CHANNEL" == dev && -n "$DEV_PATCH_COMMIT_SHA" ]]; then
             [[ "$DEV_PATCH_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Dev patch source must be a full commit SHA."

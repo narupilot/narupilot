@@ -60,7 +60,7 @@
 
 | 경로 | 소유 체계 | 변경 방법 |
 | --- | --- | --- |
-| `AGENTS.md`, `README.md`, `docs/upstream-policy.md`, `docs/patch-development.md`, `docs/operations.md` | narupilot 운영 파일 | `narupilot/patches/operational-files.txt`에 정확한 경로로 등록하고 dev/main에 같은 내용을 유지합니다. 제품 patch는 이 경로를 새로 변경할 수 없습니다. |
+| `AGENTS.md`, `README.md`, `docs/upstream-policy.md`, `docs/patch-development.md`, `docs/operations.md`, `docs/patches/**` | narupilot 운영 파일 및 패치 명세 | `narupilot/patches/operational-files.txt`에 정확한 경로 또는 문서 디렉터리 패턴으로 등록하고 dev/main에 같은 내용을 유지합니다. 제품 patch는 이 경로를 새로 변경할 수 없습니다. |
 | `scripts/narupilot/**`, `.github/workflows/narupilot-*.yml`, `tests/narupilot/**` | narupilot 자동화·검증 | 명시된 운영 경로로 관리하며, 제품 패치 재생과 채널 후보 생성에서 보존 여부를 회귀 테스트합니다. |
 
 각 경로는 한 관리 체계에서만 소유합니다. 기존 불변 패치에 남아 있는 문서 seed는 정확한 패치 ID·버전·파일 SHA로 고정한 마이그레이션 예외로만 재생할 수 있습니다. 후보 생성은 선택한 dev/main 운영 브랜치의 문서를 제품 트리 위에 덮어씁니다. 새 패치는 이 경로들을 건드릴 수 없고, 기존 승인 패치 파일과 해시는 변경하지 않습니다.
