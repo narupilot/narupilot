@@ -93,16 +93,22 @@ def verify_current_staging(expected_staging_sha: str, expected_source_sha: str,
 
 
 def patchset_fingerprint(root: Path, channel: str, patch_root_override: Path | None = None,
-                         operational_files_override: Path | None = None) -> str:
+                         operational_files_override: Path | None = None,
+                         trusted_checker: Path | None = None) -> str:
   if channel not in {"dev", "stable"}:
     raise PipelineError(f"unknown channel: {channel}")
-  checker = root / "scripts/narupilot/patch_stack.py"
+  checker = trusted_checker or root / "scripts/narupilot/patch_stack.py"
   patch_root = (patch_root_override or Path(os.environ.get(
     "NARUPILOT_PATCH_ROOT", str(root / "narupilot/patches")
   ))).resolve()
   env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_LFS_SKIP_PUSH="1",
              NARUPILOT_PATCH_ROOT=str(patch_root))
-  result = subprocess.run([sys.executable, str(checker), "list", "--channel", channel],
+  python_flags = []
+  if trusted_checker is not None:
+    env = {key: value for key, value in env.items()
+           if key in {"PATH", "HOME", "RUNNER_TEMP"} or key.startswith(("GIT_LFS_", "NARUPILOT_PATCH_ROOT"))}
+    python_flags = ["-I"]
+  result = subprocess.run([sys.executable, *python_flags, str(checker), "list", "--channel", channel],
                           cwd=root, env=env, text=True, capture_output=True)
   if result.returncode:
     raise PipelineError(f"{channel} patch catalog is invalid: {result.stderr.strip() or result.stdout.strip()}")
