@@ -8,7 +8,7 @@
 - 새 기준선은 sunnypilot의 `staging` 신규 배포로만 감지합니다. staging은 컴파일된 배포 결과이므로 소스 트리로 패치하지 않습니다. 배포 메타데이터의 `master` commit SHA가 공식 sunnypilot master 이력에 속하는지 검증한 뒤 원본 소스를 기준선으로 사용합니다. master HEAD를 staging과 무관하게 자동 수용하지 않습니다.
 - 원본 SHA, staging SHA, 버전, master 검증 출처와 Actions 실행 출처를 연결해 기록합니다. staging이 승인 기준선보다 역행하거나 분기하면 수용을 차단하고 관측을 남깁니다.
 
-코드는 `openpilot/`, `selfdrive/`, `system/`, `common/`, `cereal/` 등 순정 openpilot 계층과 sunnypilot 확장으로 구성됩니다. 차량 인터페이스, 메시지 큐, 추정 라이브러리, teleoperation, tinygrad 및 모델 데이터는 고정된 Git submodule을 사용합니다. 현재 수용 `upstream` SHA `7892ef827a7be3f86205ee77cd4599aae2d72d63`에서 확인한 gitlink는 다음과 같습니다.
+코드는 `openpilot/`, `selfdrive/`, `system/`, `common/`, `cereal/` 등 순정 openpilot 계층과 sunnypilot 확장으로 구성됩니다. 차량 인터페이스, 메시지 큐, 추정 라이브러리, teleoperation, tinygrad 및 모델 데이터는 고정된 Git submodule을 사용합니다. 당시 승인된 `upstream` SHA `7892ef827a7be3f86205ee77cd4599aae2d72d63`에서 확인한 gitlink는 다음과 같습니다.
 
 | 경로 | 원격 저장소 | 고정 커밋 |
 | --- | --- | --- |
@@ -83,9 +83,11 @@
 회귀 관측마다 다음 중 하나의 명시적인 검토 결정이 필요합니다.
 
 - `reviewed_not_safety_rollback`: 근거 원문 스냅샷과 SHA-256을 포함한 검토가 안전상 롤백이 아님을 확인한 경우에만 사용합니다. 미해결 hold를 해소합니다.
-- `keep_hold`: 원인이 미해결이거나 안전 우려가 남으면 사용합니다. 게시를 계속 차단합니다.
+- `keep_hold`: 원인이 미해결이거나 안전 우려가 남으면 사용합니다. 해당 관측의 hold를 유지합니다.
 
-재빌드는 새 upstream을 수용하지 않습니다. 마지막 승인 staging/source 기준선에서 각 채널을 다시 빌드하되 현재 공식 staging, ledger 무결성 및 미해결 hold를 동일 정책으로 확인합니다. 공식 staging 역행의 원인이 안전 롤백인지 불명확하면 기존 기준선 재빌드도 보류합니다.
+- **intake**는 현재 공식 staging의 출처와 source 계보를 최신 승인 기준선 및 upstream 미러와 대조합니다. 역행하거나 분기하면 수용을 차단하고 관측을 남깁니다. 같은 source의 유효한 새 staging이나 계보가 검증된 후속 source는 기존 검사를 통과하면 수용할 수 있습니다. 이후 기준선 수용은 기존 관측이나 hold를 해소하지 않습니다.
+- **accepted-baseline rebuild**는 새 upstream을 수용하지 않습니다. 마지막 승인 기준선의 source SHA가 미해결 관측의 `accepted_source_sha`와 일치하면 해당 기준선의 재빌드 및 후속 게시를 차단합니다. 관측 당시 source와 다른 승인 기준선은 이 관측만으로 차단되지 않으며, 현재 공식 staging과 원장에 대한 기존 검사를 통과해야 합니다. 공식 staging이 현재 승인 기준선보다 앞섰다면 검증된 intake가 먼저 필요합니다. 현재 공식 staging에서 역행 또는 분기가 확인되면 해당 관측에 대한 명시적인 안전 검토 없이 재빌드할 수 없습니다.
+- 이 적용 범위는 예약·수동 실행에 공통입니다. 수동 실행은 검증 조건이나 입력 제한을 바꾸지 않습니다.
 
 ## 실기기 검증과 배포 상태
 

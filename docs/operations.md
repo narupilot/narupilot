@@ -9,26 +9,43 @@
 - 실패, 취소, 필수 검증 누락, 입력 경쟁 변경은 게시 실패로 처리합니다. 기존 정상 source ref와 artifact를 유지하고, 보호 규칙 완화나 force push를 사용하지 않습니다.
 - 채널별 자동 검증이 통과하면 해당 `*-prebuilt` 배포 ref와 공개 릴리스를 갱신합니다. provenance는 실기기 검증을 수행하지 않았음을 `device_validation_status: not_performed`로 표시하며, CI 성공을 실기기 시험으로 표현하지 않습니다.
 
-2026-12-09에 확인된 운영 hold는 [관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`](https://github.com/narupilot/narupilot/blob/main/narupilot/deployment/staging-baseline.json)입니다. ledger의 마지막 승인 source는 `7892ef827a7be3f86205ee77cd4599aae2d72d63`이고, 관측된 staging은 `1fabc6d385224166e7b0541a147b02f034be1d66`에서 이전 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킵니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향이 해소됐다고 보기는 부족합니다. 이 hold는 안전 검토와 명시적 승인 전까지 유지합니다.
+2026-12-09 관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`은 staging `1fabc6d385224166e7b0541a147b02f034be1d66`이 이미 승인된 source `7892ef827a7be3f86205ee77cd4599aae2d72d63`보다 뒤인 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킨 사실을 기록합니다. 해당 관측은 ledger에 남아 있고 해결 기록은 없습니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향은 아직 해소되지 않았습니다.
+
+이 관측은 미해결 상태로 보존합니다. 수동 실행 여부와 대상 기준선의 차단 여부는 [업스트림 정책의 hold 적용 범위](upstream-policy.md#기준선-ledger와-staging-역행-hold)를 따릅니다. 현재 승인 기준선은 보호된 ledger 태그에서 확인합니다.
 
 ## 운영 workflow
 
 | Workflow | 목적과 트리거 | 쓰기·검증 경계 |
 | --- | --- | --- |
 | [narupilot stable patch approval (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-stable-approval.yml) | stable 변경 파일을 포함한 `main` 대상 PR | 권한 없는 읽기 전용 job이 현재 dev의 exact version, patch hash, 의존성, 승인 불변성 및 stable 전체 replay를 검사합니다. 승인 PR 병합은 채널 산출물 게시를 뜻하지 않습니다. |
-| [narupilot staging intake (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging.yml) | 매시 예약 실행 또는 `main` 전용 수동 실행으로 현재 sunnypilot staging을 확인하고 기준선을 수용 | staging 원본 매핑, master 도달 가능성, upstream 역행, ledger/hold와 경쟁 상태를 확인합니다. trusted main job만 source ref/ledger 태그를 기록합니다. |
-| [narupilot accepted-baseline rebuild (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-rebuild.yml) | 패치 카탈로그·series 변경, `main` 수동 실행, 성공한 동일 저장소 `dev` push Linux CI 이후 실행 | 새 staging을 수용하지 않고 마지막 승인 baseline을 다시 검증합니다. intake와 같은 ledger hold 정책을 적용합니다. |
+| [narupilot staging intake (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging.yml) | 매시 예약 실행 또는 `main` 전용 수동 실행으로 현재 sunnypilot staging을 확인하고 기준선을 수용 | staging 원본 매핑, master 도달 가능성, upstream 역행, ledger/hold와 경쟁 상태를 확인합니다. trusted main job만 `upstream` source ref/ledger 태그를 기록하고, dev/main channel source는 필수 검증이 걸린 PR로 통합합니다. |
+| [narupilot accepted-baseline rebuild (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-rebuild.yml) | 패치 카탈로그·series 변경, `main` 수동 실행, 성공한 동일 저장소 `dev` push Linux CI 이후 실행 | 새 staging을 수용하지 않고 마지막 승인 baseline을 다시 검증합니다. 대상 기준선에 [hold 적용 범위](upstream-policy.md#기준선-ledger와-staging-역행-hold)를 적용합니다. |
 | [narupilot staging mapping dry run (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging-dry-run.yml) | 수동 read-only 출처/계보 확인 | ref, ledger, artifact 및 기기를 변경하지 않습니다. |
 | [narupilot channel candidate (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-channel.yml) | trusted caller가 dev·stable을 각각 호출 | 패치 재생, Linux/ARM64·AGNOS 검증, provenance 생성 및 채널별 artifact 업로드를 권한 없는 job에서 수행합니다. publisher가 게시 전 SHA/ref를 다시 확인합니다. |
 | [narupilot dev Linux CI (`dev`)](https://github.com/narupilot/narupilot/blob/dev/.github/workflows/narupilot-dev-ci.yml) | dev push 및 PR | `contents: read` 권한만 사용하고 PR base가 `dev`인지 확인합니다. 제품 코드와 패치 결과를 검사하며 배포 권한이 없습니다. |
 
-패치 편입·버전 갱신·복원·제거 절차와 승인 PR 자료는 [패치 개발 안내](patch-development.md)를 따릅니다. 승인 PR 병합 후에는 stable 승인 카탈로그와 마지막 게시 제품 트리가 다를 수 있으며, 이 구간은 **게시 대기**입니다. accepted-baseline rebuild에서 stable 후보의 전체 검증과 trusted `main` fast-forward 게시가 성공하기 전까지 이전 정상 제품 소스와 산출물을 유지하고, 승인 버전을 게시 완료로 표시하지 않습니다.
+## PR 자동 병합
+
+`narupilot trusted PR auto-merge`는 `main`에 존재하는 `workflow_run` 컨트롤러입니다. 성공한 `narupilot dev Linux CI`, `narupilot main operations PR validation`, `narupilot stable patch approval CI`만 받으며, 고정 workflow ID와 완료 결과를 확인하고 검증 실행의 head SHA와 현재 열린 동일 저장소 PR의 head가 정확히 일치하는지 다시 조회합니다. dev CI는 dev 대상만, main 검증은 허용된 maintainer의 main 대상 PR만 native merge-commit auto-merge에 등록합니다. 컨트롤러는 PR 코드를 실행하거나 checkout하지 않으며 ref를 직접 갱신하지 않습니다. GitHub ruleset이 필수 체크와 브랜치 최신성을 확인하고 일반 merge를 수행합니다. workflow_run 실패, 검증 실패, 오래된 head, fork, draft, 대상 브랜치 불일치이면 자동 등록하지 않습니다. `narupilot-publish-*` source PR은 이 controller의 자동 등록 대상에서 제외됩니다. channel publisher가 동일한 필수 checks를 기다리고 마지막 staging/source/target 재검증 후 일반 merge를 실행합니다. ruleset 거부나 경쟁 변경에서는 merge하지 않고 run-scoped artifact만 보존합니다. 동일 SHA에서 여러 체크 완료 이벤트가 겹쳐도 재조회와 GitHub native auto-merge의 멱등 등록으로 처리하며, 이미 `merge` 방식으로 등록된 요청은 그대로 둡니다. auto-merge 권한은 `narupilot-automation` 환경으로 제한된 `NARUPILOT_AUTOMATION_TOKEN`에서만 가져옵니다. dev/main CI workflow, auto-merge controller, `scripts/narupilot/**`, `tests/narupilot/**` 변경은 PR 자동 등록에서 제외됩니다. 이 신뢰 경로 변경은 별도 검토와 관리자의 native auto-merge 등록이 필요합니다. main 대상 stable 편입은 명시적 지시가 PR에 반영된 뒤 필수 검증과 동일 자동 병합 흐름을 따릅니다.
+
+패치 편입·버전 갱신·복원·제거 절차와 승인 PR 자료는 [패치 개발 안내](patch-development.md)를 따릅니다. 승인 PR 병합 후에는 stable 승인 카탈로그와 마지막 게시 제품 트리가 다를 수 있으며, 이 구간은 **게시 대기**입니다. accepted-baseline rebuild에서 stable 후보의 전체 검증과 trusted publisher PR merge가 성공하기 전까지 이전 정상 제품 소스와 산출물을 유지하고, 승인 버전을 게시 완료로 표시하지 않습니다.
 
 staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecycle 잠금을 공유합니다. `workflow_run` 경로는 고정된 workflow ID/event/branch/repository를 확인하고 정확히 현재 `origin/dev`인 성공 push만 처리합니다.
 
+## 운영자 터미널에서 워크플로 실행
+
+새 GitHub Actions 실행을 요청할 때는 브라우저를 열기 전에 로컬 GitHub CLI(`gh`)를 우선 사용합니다. 먼저 `gh auth status --hostname github.com`으로 저장된 인증을 확인합니다. 인증이 필요하면 `gh auth login --hostname github.com --web --scopes workflow`로 로그인합니다. macOS에서는 키체인에 저장된 인증을 이후 터미널 세션에서도 재사용합니다.
+
+```bash
+gh workflow run narupilot-rebuild.yml --repo narupilot/narupilot --ref main
+gh run list --repo narupilot/narupilot --workflow narupilot-rebuild.yml --limit 5
+```
+
+staging intake를 수동 실행할 때는 공식 staging의 전체 SHA를 확인한 뒤 `gh workflow run narupilot-staging.yml --repo narupilot/narupilot --ref main -f expected_staging_sha=<공식-staging-SHA>`의 입력에 그 값을 넣습니다. 로컬 `gh` 인증과 Actions 환경의 `NARUPILOT_AUTOMATION_TOKEN`은 별도로 관리합니다.
+
 ## staging 수용 점검
 
-**현재 hold가 해소되지 않은 동안에는 staging intake나 accepted-baseline rebuild를 dispatch하지 않습니다.** 실행할 수 있는 경우 아래 순서를 지킵니다.
+수동 실행 전에 [hold 적용 범위](upstream-policy.md#기준선-ledger와-staging-역행-hold)와 현재 승인 기준선을 확인합니다. 차단된 기준선의 재빌드나 게시를 시도하지 않습니다. 실행 가능한 경우 아래 순서를 지킵니다.
 
 1. GitHub Actions의 staging mapping dry run 결과에서 staging SHA, 버전, source SHA, 공식 master tip 및 `origin/upstream`을 대조합니다.
 2. `narupilot-staging.yml`의 최신 run이 `main`에서 시작되었고 workflow ref가 trusted main을 가리키는지 확인합니다.
@@ -68,7 +85,7 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
    ```
 
    `reviewed_not_safety_rollback`은 검토자가 이 정확한 관측에 대해 안전상 롤백이 아님을 확인한 뒤에만 사용합니다. 이 문서의 현재 hold는 검토 증거가 부족하므로 해당 값을 추정해 쓰지 않습니다. 변경은 `main` PR로 리뷰받고 기존 accepted baseline·관측·해결을 수정하거나 재정렬하지 않습니다.
-5. trusted `main`에서 accepted-baseline rebuild를 수동 실행해 resolution import, ledger snapshot의 append-only/SHA/tag 검증과 hold preflight를 통과시킵니다. 승인 전에는 실행하지 않습니다. 승인 후에도 현재 공식 staging이 추가로 역행·변경되지 않았는지 확인하며, 독립 channel 검증이 성공해야 해당 채널만 갱신됩니다.
+5. trusted `main`에서 accepted-baseline rebuild를 수동 실행해 resolution import, ledger snapshot의 append-only/SHA/tag 검증과 hold preflight를 통과시킵니다. 이 절차는 해당 관측의 해결 결정이 승인된 뒤 수행합니다. 실행 중에도 현재 공식 staging이 추가로 역행·변경되지 않았는지 확인하며, 독립 channel 검증이 성공해야 해당 채널만 갱신됩니다.
 
 관측을 없애거나 `staging-baseline.json`만 직접 바꾸어 원장을 해제하지 않습니다. GitHub tag ruleset이 ledger tag 삭제·갱신을 막는지 유지합니다. 현재 staging hold를 해소할 권한은 본 문서나 자동화 성공이 대신하지 않습니다.
 
@@ -82,7 +99,7 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 - accepted staging/source SHA와 채널 후보 SHA, patchset fingerprint
 - 채널별 필수 job의 성공/실패/취소/미실행 상태
 - 최종 run-scoped artifact 이름, `provenance.json`, `SHA256SUMS` 및 검증된 SHA-256
-- 게시 후 target source ref와 candidate SHA의 일치 여부
+- target source ref의 merge commit SHA, candidate 두 번째 부모 및 candidate와의 tree 일치 여부
 
 실패·취소·미실행 검증이 있으면 해당 채널 publisher가 도달하지 않았는지 확인하고 마지막 정상 산출물을 유지합니다. ARM64 job 내부 임시 archive와 최종 artifact를 혼동하지 않습니다. 최종 artifact의 `SHA256SUMS`를 내려받은 바이트와 대조하고, provenance의 채널·candidate·source·staging·patchset 값을 같은 run과 비교합니다. 불일치 artifact는 설치하지 않고 Actions run과 파일을 보존합니다.
 
@@ -97,7 +114,7 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 | ledger tag·해시·부모 오류 | 어떤 tag도 갱신/삭제하지 않습니다. Actions 로그, 원장 파일 SHA, ref/tag 결과를 보존하고 원장 보호 담당자에게 전달합니다. |
 | patch hash/dependency/replay 충돌 | source SHA, 충돌 경로, patch ID/version을 패치 담당자에게 전달합니다. 승인본을 수정하지 않으며 dev에서 새 버전으로 검증합니다. |
 | Linux 또는 ARM64/AGNOS 실패 | 실패 채널 게시를 유지하고 실패 단계의 정확한 run SHA를 보존합니다. 반대 채널은 독립 결과를 따릅니다. |
-| 게시 경쟁 또는 branch protection 거부 | 자동 재검증 결과를 확인하고 최신 ref를 다시 읽습니다. force push나 보호 규칙 해제 없이 원인만 수정해 새 검증을 수행합니다. |
+| 게시 경쟁 또는 branch protection 거부 | 생성된 source PR의 필수 checks와 publisher의 최신 ref 재검증 결과를 확인합니다. stale 후보는 merge되지 않으며, force push나 보호 규칙 해제 없이 새 후보를 검증합니다. |
 | 산출물 체크섬/provenance 불일치 | 해당 artifact를 부적격으로 처리하고 이전 정상본을 보존합니다. 새 artifact를 검증 없이 대체하지 않습니다. |
 
 ## 로컬 격리 검증과 운영 실행의 구분
@@ -105,3 +122,12 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 개발자가 안전한 temporary Git fixture 검증을 수행할 때는 [패치 개발 안내](patch-development.md)의 fixture 명령을 사용합니다. `tests/narupilot` 테스트는 격리 저장소와 임시 파일을 사용하며 원격 브랜치, 운영 ledger, GitHub artifact, Actions publisher 또는 실기기를 수정하지 않습니다.
 
 fixture 또는 dry-run의 성공은 staging 수용, 실제 원격 채널 게시 또는 실기기 호환성 검증을 의미하지 않습니다. 배포 ref의 Git 계보·fast-forward·멱등성은 fixture에서 검증하며, 실제 채널 게시만 신뢰된 Actions 실행으로 입증됩니다. 실기기 검증을 수행하지 않은 상태는 artifact provenance에 그대로 기록합니다.
+
+
+## PR 자동 병합 운영
+
+일반적인 dev 개발 PR은 정확한 PR head의 `Linux build, patch replay and regression tests`가 성공하면 GitHub native auto-merge가 merge commit 방식으로 병합합니다. stable 편입과 main 운영 문서·코드 PR은 main ruleset이 요구하는 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 통과해야 합니다. stable 카탈로그가 바뀌지 않은 PR에서는 stable 검사가 변경 불필요를 확인하고, 안정 변경 PR에서는 exact dev CI·patch bytes·해시·의존성·replay를 검증합니다. 명시된 stable 편입 지시는 신뢰된 maintainer가 여는 main PR로 기록되고, 통과 후 추가 GitHub 승인 조작은 필요하지 않습니다.
+
+신뢰된 자동 등록 workflow는 main 기본 브랜치의 `pull_request_target` 정의에서만 PR 메타데이터를 확인합니다. PR 코드나 workflow를 체크아웃하거나 실행하지 않습니다. dev는 같은 narupilot 저장소의 PR만 대상으로 하고, main은 `TRUSTED_MAIN_PR_AUTHORS`에 있는 maintainer만 대상으로 합니다. `gh pr merge --auto --merge` 요청만 보내며 직접 ref를 변경하지 않습니다. Ruleset에는 bypass actor가 없고 main/dev 모두 PR·필수 체크·최신 기준선·merge commit만 허용합니다. 외부 fork, draft, 실패·누락 체크, stale candidate, 충돌, 허용되지 않은 main 작성자는 자동 병합되지 않습니다.
+
+운영자는 PR 화면의 `autoMergeRequest`, check run, base/head SHA를 확인합니다. 자동 등록 workflow 실패는 workflow 로그에서 사유를 확인하고, 검증 원인을 해결해 새 commit으로 다시 실행합니다. 체크를 건너뛰거나 보호 규칙·merge method를 바꾸지 않습니다. `GITHUB_TOKEN`이 만든 push가 후속 workflow를 시작할 것으로 가정하지 않으며, 게시 확인은 trusted main 채널 workflow의 결과와 산출물 provenance로 별도 수행합니다.
