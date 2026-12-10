@@ -4,6 +4,7 @@
 
 - **아키텍처·브랜치·패치 승인·업스트림·배포 불변조건:** [docs/upstream-policy.md](docs/upstream-policy.md). 이 파일만 해당 정책의 기준 문서입니다.
 - **제품 패치 제작·검증·PR:** [docs/patch-development.md](docs/patch-development.md).
+- **패치별 목적·범위·버전 명세:** [docs/patches/README.md](docs/patches/README.md).
 - **관리자 운영·장애 대응·기준선 hold:** [docs/operations.md](docs/operations.md).
 
 ## 모든 작업의 필수 제약
