@@ -133,7 +133,6 @@ jobs:
 
       - name: Render Mici branding screens with upstream replay
         if: steps.change-scope.outputs.product_change == 'true' && steps.ui-scope.outputs.render == 'true'
-        if: steps.ui-scope.outputs.render == 'true'
         env:
           CI: 1
           PYTHONPATH: ${{ github.workspace }}
