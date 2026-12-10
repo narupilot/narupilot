@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import Callable
 
 
 def extract_archive(archive: Path, destination: Path) -> None:
@@ -90,7 +91,8 @@ def deployment_branch(channel: str) -> str:
 
 
 def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, str],
-                             channel: str, published_merge_sha: str) -> dict[str, str]:
+                             channel: str, published_merge_sha: str,
+                             before_push: Callable[[], None] | None = None) -> dict[str, str]:
   """Publish verified product bytes through a non-forced fast-forward deployment ref."""
   import re
 
@@ -154,8 +156,10 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
     commit_args.extend(["-p", parent])
   commit_args.extend(["-m", message])
   commit_sha = git(*commit_args, cwd=repo)
-  # This is intentionally a normal push. A race, non-fast-forward update, or
-  # branch protection rejection fails closed and leaves the last good ref intact.
+  # Re-read mutable source/staging state immediately before the normal push.
+  # A failed callback, race, or branch protection rejection leaves the old ref intact.
+  if before_push is not None:
+    before_push()
   git("push", "origin", f"{commit_sha}:{remote_ref}", cwd=repo)
   observed = git("ls-remote", "--heads", "origin", remote_ref, cwd=repo).split()
   if not observed or observed[0] != commit_sha:
