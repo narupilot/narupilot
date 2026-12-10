@@ -142,7 +142,7 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
       fail(f"{channel} current protected source no longer matches its patch replay: {verify.stderr.strip()}")
     current_patchset = patchset_fingerprint(worktree, channel)
     if current_patchset != metadata["patchset_sha"]:
-      version = re.fullmatch(r"sunnypilot (v[A-Za-z0-9][A-Za-z0-9.+_-]*) \\(staging\\)", metadata["staging_version"])
+      version = re.fullmatch(r"sunnypilot (v[A-Za-z0-9][A-Za-z0-9.+_-]*) \(staging\)", metadata["staging_version"])
       if not version:
         fail(f"{channel} candidate cannot resolve its inherited public release tag")
       tag = f"{version.group(1)}-{channel}-{candidate_sha}"
