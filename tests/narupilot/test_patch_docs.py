@@ -8,14 +8,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "narupilot"))
-from patch_docs import validate  # noqa: E402
+from patch_docs import END, START, validate  # noqa: E402
 
 
 class PatchDocumentationTests(unittest.TestCase):
   def copy_fixture(self) -> tuple[tempfile.TemporaryDirectory, Path]:
     temporary = tempfile.TemporaryDirectory()
     root = Path(temporary.name)
-    for relative in ("README.md", "docs/patches", "narupilot/patches"):
+    for relative in ("README.md", "AGENTS.md", "LICENSE", "docs/patches", "docs/patch-development.md", "docs/upstream-policy.md", "docs/operations.md", "narupilot/patches"):
       source = ROOT / relative
       target = root / relative
       if source.is_dir():
@@ -42,7 +42,7 @@ class PatchDocumentationTests(unittest.TestCase):
     content = path.read_text()
     start = content.index("<!-- narupilot-patch-catalog:start -->")
     end = content.index("<!-- narupilot-patch-catalog:end -->", start)
-    path.write_text(content[:start] + "\n\nold table\n\n" + content[end:], encoding="utf-8")
+    path.write_text(content[:start] + START + "\n\nold table\n\n" + content[end:], encoding="utf-8")
     errors = validate(root)
     self.assertTrue(any("README.md patch catalog is stale" in error for error in errors), repr(errors))
 
