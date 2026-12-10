@@ -14,8 +14,14 @@ from argparse import Namespace
 from pathlib import Path
 from typing import Any
 
-from staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
-from publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
+if __package__:
+  from . import prebuilt_ref
+  from .staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
+  from .publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
+else:
+  from staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
+  from publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
+  import prebuilt_ref
 
 REPO = "narupilot/narupilot"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -77,16 +83,6 @@ def latest_ledger_baseline() -> dict[str, str]:
   return {key: latest[key] for key in ("staging_sha", "source_sha", "staging_version")}
 
 
-def release_already_public(tag: str) -> bool:
-  releases = gh_json(f"repos/{REPO}/releases?per_page=100")
-  if not isinstance(releases, list):
-    fail("GitHub release inventory response is malformed")
-  matches = [release for release in releases if release.get("tag_name") == tag]
-  if len(matches) > 1:
-    fail(f"multiple release records exist for tag {tag}")
-  return bool(matches and matches[0].get("draft") is False)
-
-
 def candidate_for(channel: str) -> dict[str, Any] | None:
   branch = "dev" if channel == "dev" else "main"
   branch_tip = ref_sha(branch)
@@ -140,16 +136,6 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
     )
     if verify.returncode:
       fail(f"{channel} current protected source no longer matches its patch replay: {verify.stderr.strip()}")
-    current_patchset = patchset_fingerprint(worktree, channel)
-    if current_patchset != metadata["patchset_sha"]:
-      version = re.fullmatch(r"sunnypilot (v[A-Za-z0-9][A-Za-z0-9.+_-]*) \(staging\)", metadata["staging_version"])
-      if not version:
-        fail(f"{channel} candidate cannot resolve its inherited public release tag")
-      tag = f"{version.group(1)}-{channel}-{candidate_sha}"
-      if release_already_public(tag):
-        metadata["already_public"] = True
-      else:
-        fail(f"{channel} accepted candidate patch-set differs from the current protected source")
   finally:
     subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
                     str(worktree)], check=True)
@@ -218,10 +204,45 @@ def artifact_for(target: dict[str, Any]) -> dict[str, Any]:
     jobs = gh_json(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
     if all(any(fragment in job.get("name", "") and job.get("conclusion") == "success"
                for job in jobs) for fragment in required_fragments):
+      workflow_sha = details.get("head_sha", "")
+      if not SHA_RE.fullmatch(workflow_sha):
+        continue
+      item["trusted_workflow_sha"] = workflow_sha
       validated.append(item)
   if not validated:
     fail(f"exact validated artifact {name} is missing, expired, or lacks successful build jobs")
   return max(validated, key=lambda item: str(item.get("created_at", "")))
+
+
+def verify_candidate_patchset(target: dict[str, Any], workflow_sha: str) -> None:
+  """Recompute with the exact trusted manifest from the candidate build run."""
+  if not SHA_RE.fullmatch(workflow_sha):
+    fail("candidate artifact is missing its trusted workflow source SHA")
+  manifest = subprocess.run(
+    ["git", "show", f"{workflow_sha}:narupilot/patches/operational-files.txt"],
+    text=True, capture_output=True,
+  )
+  if manifest.returncode:
+    fail("trusted build-run commit does not contain operational-files.txt")
+  temp = Path(os.environ["RUNNER_TEMP"])
+  manifest_path = temp / f"operational-files-{target['channel']}-{target['candidate_sha']}.txt"
+  manifest_path.write_text(manifest.stdout, encoding="utf-8")
+  worktree = temp / f"release-fingerprint-{target['channel']}-{target['candidate_sha']}"
+  hooks = temp / "release-resume-no-hooks"
+  hooks.mkdir(exist_ok=True)
+  subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "add", "--quiet",
+                  "--detach", str(worktree), target["branch_tip_sha"]], check=True)
+  try:
+    fingerprint = patchset_fingerprint(
+      worktree, target["channel"],
+      operational_files_override=manifest_path,
+    )
+    if fingerprint != target["patchset_sha"]:
+      fail(f"{target['channel']} candidate patch-set fingerprint differs from its trusted build-run inputs")
+  finally:
+    subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
+                    str(worktree)], check=True)
+    manifest_path.unlink(missing_ok=True)
 
 
 def discover() -> list[dict[str, Any]]:
@@ -234,12 +255,14 @@ def discover() -> list[dict[str, Any]]:
   targets = []
   for channel in ("dev", "stable"):
     item = candidate_for(channel)
-    if item is None or item.get("already_public"):
+    if item is None:
       continue
     verify_accepted_staging(item)
     pr_number = verify_merged_pr_and_checks(item)
     item["pr_number"] = pr_number
     artifact = artifact_for(item)
+    verify_candidate_patchset(item, artifact["trusted_workflow_sha"])
+    item["trusted_workflow_sha"] = artifact["trusted_workflow_sha"]
     item["artifact_run_id"] = str(artifact["workflow_run"]["id"])
     item["artifact_name"] = artifact["name"]
     targets.append(item)
@@ -258,6 +281,9 @@ def verify_download(target: dict[str, Any], directory: Path) -> None:
   artifact = artifact_for(target)
   if str(artifact["workflow_run"]["id"]) != target["artifact_run_id"]:
     fail("exact candidate artifact run changed after release discovery")
+  if artifact.get("trusted_workflow_sha") != target.get("trusted_workflow_sha"):
+    fail("candidate artifact trusted workflow source changed after release discovery")
+  verify_candidate_patchset(target, target["trusted_workflow_sha"])
   expected_files = {"prebuilt.tar.gz", "SHA256SUMS", "provenance.json"}
   if {path.name for path in directory.iterdir() if path.is_file()} != expected_files:
     fail("downloaded release artifact has missing or unexpected files")
@@ -269,16 +295,11 @@ def verify_download(target: dict[str, Any], directory: Path) -> None:
     "channel": target["channel"], "candidate_sha": target["candidate_sha"],
     "source_sha": target["source_sha"], "staging_sha": target["staging_sha"],
     "patchset_sha": target["patchset_sha"], "staging_version": target["staging_version"],
-    "device_distribution_eligible": False,
+    "device_validation_status": "not_performed",
   }
   for key, value in expected.items():
-    if key != "device_distribution_eligible" and provenance.get(key) != value:
+    if provenance.get(key) != value:
       fail(f"artifact provenance mismatch for field {key}")
-  eligibility = provenance.get("device_distribution_eligible")
-  if eligibility is not False and eligibility != "false":
-    fail("artifact provenance says device distribution is eligible or omits the blocked state")
-  if provenance.get("device_installation") != "disabled_pending_eligibility":
-    fail("artifact provenance does not keep device installation blocked")
   if provenance.get("linux_ci") != "passed" or provenance.get("arm64_agnos_build") != "passed":
     fail("artifact provenance does not record both required channel builds as passed")
   candidate_worktree = Path(os.environ["RUNNER_TEMP"]) / f"release-check-{target['channel']}"
@@ -300,6 +321,18 @@ def verify_download(target: dict[str, Any], directory: Path) -> None:
     patchset_sha=target["patchset_sha"], artifact_dir=str(directory),
   )
   publish_release(REPO, args, pr_number, target["merge_sha"])
+  setup = subprocess.run(["gh", "auth", "setup-git"], text=True, capture_output=True)
+  if setup.returncode:
+    fail(f"could not configure the trusted GitHub credential for deployment-ref publication: {setup.stderr.strip()}")
+  def recheck_before_deploy() -> None:
+    verify_accepted_staging(target)
+    if ref_sha(target["branch"]) != target["branch_tip_sha"]:
+      fail(f"{target['branch']} moved before distribution-ref publication")
+  deployment = prebuilt_ref.publish_distribution_ref(
+    Path.cwd(), directory / "prebuilt.tar.gz", provenance, target["channel"], target["merge_sha"],
+    before_push=recheck_before_deploy,
+  )
+  print(f"Verified distribution ref {deployment['branch']} at {deployment['commit_sha']} ({deployment['status']})")
 
 
 def main() -> int:

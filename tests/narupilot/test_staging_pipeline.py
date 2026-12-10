@@ -167,6 +167,35 @@ class ChannelPolicyTests(unittest.TestCase):
       second = pipeline.patchset_fingerprint(root, "dev")
       self.assertNotEqual(first, second)
 
+  def test_patchset_fingerprint_uses_one_manifest_when_channel_operational_files_differ(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-patchset-authority-") as tmp:
+      root = Path(tmp)
+      (root / "scripts/narupilot").mkdir(parents=True)
+      (root / "scripts/narupilot/patch_stack.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+      main = root / "main-patches"
+      dev = root / "dev-patches"
+      for patch_root, series_name in ((main, "stable.series"), (dev, "dev.series")):
+        (patch_root / "versions/sample").mkdir(parents=True)
+        patch = patch_root / "versions/sample/1.0.0.patch"
+        patch.write_bytes(b"same immutable patch bytes")
+        (patch_root / "catalog.json").write_text(json.dumps({"schema_version": 1, "patches": [{
+          "id": "sample", "versions": [{"version": "1.0.0", "file": "versions/sample/1.0.0.patch",
+          "sha256": __import__("hashlib").sha256(patch.read_bytes()).hexdigest(), "depends_on": [],
+          "approval": {"status": "approved"}}]}]}), encoding="utf-8")
+        (patch_root / series_name).write_text("sample@1.0.0\n", encoding="utf-8")
+      main_manifest = main / "operational-files.txt"
+      dev_manifest = dev / "operational-files.txt"
+      main_manifest.write_text("narupilot/deployment/staging-baseline.json\n", encoding="utf-8")
+      dev_manifest.write_text("docs/**\n", encoding="utf-8")
+
+      # The candidate and recovery contexts intentionally see different
+      # channel trees; both must bind the trusted main manifest bytes.
+      candidate = pipeline.patchset_fingerprint(root, "dev", dev, main_manifest)
+      recovery = pipeline.patchset_fingerprint(root, "dev", dev, main_manifest)
+      wrong_authority = pipeline.patchset_fingerprint(root, "dev", dev, dev_manifest)
+      self.assertEqual(candidate, recovery)
+      self.assertNotEqual(candidate, wrong_authority)
+
   def test_idempotency_requires_exact_input_ancestry_and_tree(self) -> None:
     message = "\n".join((
       "Narupilot-Source-SHA: source",
@@ -174,15 +203,15 @@ class ChannelPolicyTests(unittest.TestCase):
       "Narupilot-Patchset-SHA: patchset",
     ))
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
-                                                 artifact_epoch=1000, now_epoch=2000), "no-op")
+                                                 artifact_exists=True), "no-op")
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
+                                                 artifact_exists=True, deployment_ref_matches=False), "resume")
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "new", True, False), "rebuild")
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", False, True), "rebuild")
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, False,
-                                                 artifact_epoch=1000, now_epoch=2000), "integrity-error")
+                                                 artifact_exists=True), "integrity-error")
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
-                                                 artifact_epoch=1000, now_epoch=1000 + 70 * 86400), "refresh")
-    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
-                                                 artifact_epoch=1000, now_epoch=2000, artifact_exists=False), "refresh")
+                                                 artifact_exists=False), "refresh")
 
   def test_channels_fail_independently_and_common_source_failure_blocks_both(self) -> None:
     dev = pipeline.channel_publishable(True, {"linux": "failure", "agnos": "success"})

@@ -20,7 +20,12 @@ import subprocess
 import sys
 import time
 
-import prebuilt_ref
+if __package__:
+  from . import prebuilt_ref
+  from .staging_pipeline import patchset_fingerprint
+else:
+  import prebuilt_ref
+  from staging_pipeline import patchset_fingerprint
 from urllib.parse import urlencode
 
 
@@ -174,6 +179,15 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
       "--snapshot", str(snapshot),
     ], cwd=workspace)
     patch_env["NARUPILOT_PATCH_ROOT"] = str(snapshot / "narupilot/patches")
+    operational_files = snapshot / "narupilot/patches/operational-files.txt"
+    actual_patchset = patchset_fingerprint(
+      workspace, args.channel, patch_root_override=snapshot / "narupilot/patches",
+      operational_files_override=operational_files,
+    )
+  else:
+    actual_patchset = patchset_fingerprint(workspace, args.channel)
+  if actual_patchset != args.patchset_sha:
+    raise PublishError("candidate patch-set fingerprint differs from the authoritative operational manifest and patch snapshot")
   _run([
     sys.executable, "scripts/narupilot/patch_stack.py", "verify",
     "--channel", args.channel, "--base", args.source_sha, "--expected", args.candidate_sha,
@@ -567,14 +581,46 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
   if expected[files[0].name] != f"sha256:{provenance['artifact_sha256']}":
     raise PublishError("release archive digest does not match verified provenance")
 
-  def lookup():
-    result = _run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"])
-    matches = [entry for page in json.loads(result.stdout) for entry in page if entry["tag_name"] == tag]
-    if len(matches) > 1:
-      raise PublishError("multiple releases exist for the candidate")
-    return matches[0] if matches else None
+  def lookup_by_tag():
+    last_error = "release list unavailable"
+    for attempt, delay in enumerate((0, 1, 2, 4, 8), start=1):
+      if delay:
+        time.sleep(delay)
+      result = _run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"],
+                    check=False)
+      if result.returncode:
+        last_error = result.stderr.strip() or f"GitHub API read failed (attempt {attempt})"
+        continue
+      try:
+        matches = [entry for page in json.loads(result.stdout)
+                   for entry in page if entry.get("tag_name") == tag]
+      except (json.JSONDecodeError, TypeError):
+        last_error = "release list response was malformed"
+        continue
+      if len(matches) > 1:
+        raise PublishError("multiple releases exist for the candidate")
+      return matches[0] if matches else None
+    raise PublishError(f"could not read release by exact tag after bounded retries: {last_error}")
 
-  release = lookup()
+  def lookup_by_id(release_id: int):
+    last_error = "release lookup unavailable"
+    for attempt, delay in enumerate((0, 1, 2, 4, 8), start=1):
+      if delay:
+        time.sleep(delay)
+      result = _run(["gh", "api", f"repos/{repo}/releases/{release_id}"], check=False)
+      if result.returncode == 0:
+        try:
+          entry = json.loads(result.stdout)
+        except json.JSONDecodeError:
+          last_error = "release lookup response was malformed"
+          continue
+        if entry.get("id") != release_id or entry.get("tag_name") != tag:
+          raise PublishError("release ID does not identify the exact candidate tag")
+        return entry
+      last_error = result.stderr.strip() or f"GitHub API read failed (attempt {attempt})"
+    raise PublishError(f"could not read release ID {release_id} after bounded retries: {last_error}")
+
+  release = lookup_by_tag()
   ref = f"repos/{repo}/git/ref/tags/{tag}"
   payload, result = _gh_api_json(ref, check=False)
   if payload is None:
@@ -586,14 +632,31 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
   if payload["object"]["type"] != "commit" or payload["object"]["sha"] != merge_sha:
     raise PublishError("release tag does not point to the protected merge")
   if release is None:
-    command = ["gh", "release", "create", tag, "--repo", repo, "--verify-tag",
-               "--draft", "--title", title, "--notes", notes]
-    if prerelease:
-      command.append("--prerelease")
-    _run(command)
-    release = lookup()
+    created = _run([
+      "gh", "api", "-X", "POST", f"repos/{repo}/releases",
+      "-f", f"tag_name={tag}", "-f", f"target_commitish={merge_sha}",
+      "-f", f"name={title}", "-f", f"body={notes}",
+      "-F", "draft=true", "-F", f"prerelease={'true' if prerelease else 'false'}",
+    ], check=False)
+    if created.returncode == 0:
+      try:
+        created_payload = json.loads(created.stdout)
+        release_id = int(created_payload["id"])
+      except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise PublishError("GitHub created a release without returning its exact ID") from exc
+      release = lookup_by_id(release_id)
+    else:
+      # Another serialized publisher may have created the same exact tag
+      # between lookup and POST. Reconcile it by tag; never issue a second POST.
+      release = lookup_by_tag()
+      if release is None:
+        raise PublishError(f"GitHub release creation failed: {created.stderr.strip()}")
+  if release and release.get("tag_name") != tag:
+    raise PublishError("existing release does not match the verified candidate tag")
+  if release:
+    release = lookup_by_id(int(release["id"]))
   if not release:
-    raise PublishError("release draft could not be read after creation")
+    raise PublishError("release draft is unavailable after creation")
   expected_metadata = {"name": title, "body": notes, "prerelease": prerelease}
   mismatches = release_metadata_mismatches(release, expected_metadata)
   if mismatches and release.get("draft") is True:
@@ -601,12 +664,13 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
     # protected merge above. Reconcile only this verified draft so a partial or
     # eventually consistent create can resume without rebuilding the product.
     print("Reconciling verified release draft metadata fields: " + ", ".join(mismatches))
+    release_id = int(release["id"])
     _run([
-      "gh", "api", "-X", "PATCH", f"repos/{repo}/releases/{release['id']}",
+      "gh", "api", "-X", "PATCH", f"repos/{repo}/releases/{release_id}",
       "-f", f"name={title}", "-f", f"body={notes}",
       "-F", f"prerelease={'true' if prerelease else 'false'}",
     ])
-    release = lookup()
+    release = lookup_by_id(release_id)
     mismatches = release_metadata_mismatches(release or {}, expected_metadata)
   if mismatches:
     raise PublishError(
@@ -628,10 +692,10 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
     for path in files:
       if path.name not in assets:
         _run(["gh", "release", "upload", tag, "--repo", repo, str(path)])
-    if set(verified_assets(lookup())) != set(expected):
+    if set(verified_assets(lookup_by_id(int(release["id"])))) != set(expected):
       raise PublishError("release draft is missing verified attachments")
     _run(["gh", "release", "edit", tag, "--repo", repo, "--draft=false", "--latest=false"])
-  release = lookup()
+  release = lookup_by_id(int(release["id"]))
   mismatches = release_metadata_mismatches(release or {}, expected_metadata)
   if not release or release["draft"] or set(verified_assets(release)) != set(expected) or mismatches:
     raise PublishError(

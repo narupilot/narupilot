@@ -308,7 +308,7 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
       needs.load-baseline.result == 'success' &&
       needs.dev-channel.result == 'success' &&
-      needs.dev-channel.outputs.needs_build == 'true'
+      needs.dev-channel.outputs.source_publish_required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment:
@@ -452,7 +452,7 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       needs.load-baseline.result == 'success' &&
       needs.stable-channel.result == 'success' &&
-      needs.stable-channel.outputs.needs_build == 'true'
+      needs.stable-channel.outputs.source_publish_required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment:

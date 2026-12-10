@@ -1,7 +1,15 @@
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from scripts.narupilot import publish_source_pr
 from scripts.narupilot.publish_source_pr import (
   GITHUB_ACTIONS_APP_ID,
   PublishError,
@@ -76,6 +84,69 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
       "prerelease": True,
     }
     self.assertEqual(release_metadata_mismatches(actual, expected), ["body"])
+
+  def test_release_resume_uses_exact_created_id_and_retries_transient_get(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-release-id-") as tmp:
+      directory = Path(tmp)
+      archive = directory / "prebuilt.tar.gz"
+      archive.write_bytes(b"verified archive")
+      archive_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+      sums = directory / "SHA256SUMS"
+      sums.write_text(f"{archive_sha}  prebuilt.tar.gz\n", encoding="ascii")
+      provenance = directory / "provenance.json"
+      provenance.write_text(json.dumps({"artifact_sha256": archive_sha}), encoding="utf-8")
+      files = [archive, sums, provenance]
+      expected_assets = {
+        item.name: "sha256:" + hashlib.sha256(item.read_bytes()).hexdigest() for item in files
+      }
+      tag = "v2026.003.000-dev-" + "a" * 40
+      merge_sha = "b" * 40
+      candidate_sha = "a" * 40
+      notes = "\n".join([
+        "Verified CI build artifacts. Comma four real-device validation was not performed; no on-device result is claimed.",
+        "", "- Inherited sunnypilot version: `v2026.003.000`", "- Channel: `dev`",
+        f"- Upstream source: `{'c' * 40}`", f"- Candidate: `{candidate_sha}`",
+        f"- Protected merge: `{merge_sha}` (#17)", f"- Patch set SHA-256: `{'d' * 64}`",
+      ])
+      release = {"id": 777, "tag_name": tag, "name": "narupilot v2026.003.000 (dev)",
+                 "body": notes, "prerelease": True, "draft": True, "html_url": "https://example.invalid/release",
+                 "assets": []}
+      attempts = {"id_get": 0, "create": 0}
+
+      def fake_run(argv, *, cwd=None, env=None, check=True):
+        command = " ".join(str(value) for value in argv)
+        if "releases?per_page=100" in command:
+          return subprocess.CompletedProcess(argv, 0, "[[]]", "")
+        if "git/ref/tags/" in command:
+          return subprocess.CompletedProcess(argv, 0, json.dumps({"object": {"type": "commit", "sha": merge_sha}}), "")
+        if "-X POST" in command and "releases" in command:
+          attempts["create"] += 1
+          return subprocess.CompletedProcess(argv, 0, json.dumps({"id": 777, "tag_name": tag}), "")
+        if "releases/777" in command and "-X PATCH" not in command:
+          attempts["id_get"] += 1
+          if attempts["id_get"] == 1:
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 502 temporary")
+          return subprocess.CompletedProcess(argv, 0, json.dumps(release), "")
+        if "release upload" in command:
+          path = Path(str(argv[-1]))
+          release["assets"].append({"name": path.name, "digest": expected_assets[path.name], "state": "uploaded"})
+          return subprocess.CompletedProcess(argv, 0, "", "")
+        if "release edit" in command:
+          release["draft"] = False
+          return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+      args = argparse.Namespace(
+        channel="dev", staging_version="sunnypilot v2026.003.000 (staging)",
+        source_sha="c" * 40, candidate_sha=candidate_sha, patchset_sha="d" * 64,
+        artifact_dir=str(directory),
+      )
+      with patch.object(publish_source_pr, "_run", side_effect=fake_run), patch.object(publish_source_pr.time, "sleep"):
+        publish_source_pr.publish_release("narupilot/narupilot", args, 17, merge_sha)
+      self.assertEqual(attempts["create"], 1)
+      self.assertGreaterEqual(attempts["id_get"], 3)
+      self.assertFalse(release["draft"])
+      self.assertEqual({asset["name"] for asset in release["assets"]}, set(expected_assets))
 
   def test_merge_commit_must_preserve_candidate_tree_and_parents(self) -> None:
     validate_merge_graph(

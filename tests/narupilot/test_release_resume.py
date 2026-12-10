@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from scripts.narupilot import release_resume, staging_pipeline
+
+
+class ReleaseResumeFingerprintTests(unittest.TestCase):
+  def test_recovery_uses_the_exact_main_manifest_when_dev_manifest_differs(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-release-fingerprint-") as tmp:
+      repo = Path(tmp) / "repo"
+      repo.mkdir()
+
+      def git(*args: str) -> str:
+        result = subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True)
+        if result.returncode:
+          raise AssertionError(result.stderr)
+        return result.stdout.strip()
+
+      git("init", "-q", "-b", "main")
+      git("config", "user.name", "fixture")
+      git("config", "user.email", "fixture@example.invalid")
+      (repo / "scripts/narupilot").mkdir(parents=True)
+      (repo / "scripts/narupilot/patch_stack.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+      patch_root = repo / "narupilot/patches"
+      (patch_root / "versions/sample").mkdir(parents=True)
+      patch_bytes = b"fixture patch bytes"
+      (patch_root / "versions/sample/1.0.0.patch").write_bytes(patch_bytes)
+      (patch_root / "catalog.json").write_text(json.dumps({"schema_version": 1, "patches": [{
+        "id": "sample", "versions": [{
+          "version": "1.0.0", "file": "versions/sample/1.0.0.patch",
+          "sha256": hashlib.sha256(patch_bytes).hexdigest(), "depends_on": [],
+          "approval": {"status": "experimental"},
+        }]}]}), encoding="utf-8")
+      (patch_root / "dev.series").write_text("sample@1.0.0\n", encoding="utf-8")
+      (patch_root / "stable.series").write_text("", encoding="utf-8")
+      main_manifest = "narupilot/deployment/staging-baseline.json\n"
+      (patch_root / "operational-files.txt").write_text(main_manifest, encoding="utf-8")
+      main_sha = git("add", "-A") or git("commit", "-qm", "trusted main inputs")
+      main_sha = git("rev-parse", "HEAD")
+
+      git("checkout", "-qb", "dev")
+      dev_manifest = "docs/**\n"
+      (patch_root / "operational-files.txt").write_text(dev_manifest, encoding="utf-8")
+      git("add", "-A")
+      git("commit", "-qm", "dev channel inputs")
+      dev_sha = git("rev-parse", "HEAD")
+      self.assertNotEqual(main_manifest, dev_manifest)
+      manifest_authority = Path(tmp) / "trusted-operational-files.txt"
+      manifest_authority.write_text(main_manifest, encoding="utf-8")
+      expected = staging_pipeline.patchset_fingerprint(
+        repo, "dev", operational_files_override=manifest_authority
+      )
+
+      old_cwd = Path.cwd()
+      old_runner_temp = os.environ.get("RUNNER_TEMP")
+      try:
+        os.chdir(repo)
+        os.environ["RUNNER_TEMP"] = str(Path(tmp) / "runner")
+        Path(os.environ["RUNNER_TEMP"]).mkdir()
+        release_resume.verify_candidate_patchset(
+          {"channel": "dev", "branch_tip_sha": dev_sha, "candidate_sha": "a" * 40,
+           "patchset_sha": expected},
+          main_sha,
+        )
+        with self.assertRaisesRegex(RuntimeError, "fingerprint differs"):
+          release_resume.verify_candidate_patchset(
+            {"channel": "dev", "branch_tip_sha": dev_sha, "candidate_sha": "a" * 40,
+             "patchset_sha": "0" * 64},
+            main_sha,
+          )
+      finally:
+        os.chdir(old_cwd)
+        if old_runner_temp is None:
+          os.environ.pop("RUNNER_TEMP", None)
+        else:
+          os.environ["RUNNER_TEMP"] = old_runner_temp
+
+
+if __name__ == "__main__":
+  unittest.main()

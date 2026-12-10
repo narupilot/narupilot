@@ -392,7 +392,7 @@ jobs:
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
       needs.dev-channel.result == 'success' &&
-      needs.dev-channel.outputs.needs_build == 'true'
+      needs.dev-channel.outputs.source_publish_required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment:
@@ -522,7 +522,7 @@ jobs:
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
       needs.stable-channel.result == 'success' &&
-      needs.stable-channel.outputs.needs_build == 'true'
+      needs.stable-channel.outputs.source_publish_required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment:

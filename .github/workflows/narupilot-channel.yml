@@ -63,6 +63,9 @@ on:
       needs_build:
         description: Whether this input requires a new channel candidate build
         value: ${{ jobs.candidate.outputs.needs_build }}
+      source_publish_required:
+        description: Whether a new source PR is required for this exact candidate
+        value: ${{ jobs.candidate.outputs.source_publish_required }}
       patch_snapshot_artifact:
         description: Data-only dev patch snapshot used to revalidate the candidate
         value: ${{ jobs.candidate.outputs.patch_snapshot_artifact }}
@@ -89,6 +92,7 @@ jobs:
       patched_sha: ${{ steps.prepare.outputs.patched_sha }}
       patchset_sha: ${{ steps.prepare.outputs.patchset_sha }}
       needs_build: ${{ steps.prepare.outputs.needs_build }}
+      source_publish_required: ${{ steps.prepare.outputs.source_publish_required }}
       already_current: ${{ steps.prepare.outputs.already_current }}
       bundle_required: ${{ steps.prepare.outputs.bundle_required }}
       bundle_artifact: ${{ steps.prepare.outputs.bundle_artifact }}
@@ -168,7 +172,8 @@ jobs:
           operational_path="$patch_root/operational-files.txt"
           [[ -s "$series_path" && -s "$catalog_path" && -s "$operational_path" ]] || fail "$CHANNEL patch inputs are missing."
           patchset_sha=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/staging_pipeline.py" \
-            patchset-fingerprint --root "$GITHUB_WORKSPACE" --channel "$CHANNEL") || fail "$CHANNEL patch-set fingerprint validation failed."
+            patchset-fingerprint --root "$GITHUB_WORKSPACE" --channel "$CHANNEL" \
+            --operational-files "$GITHUB_WORKSPACE/narupilot/patches/operational-files.txt") || fail "$CHANNEL patch-set fingerprint validation failed."
 
           current_message=$(git show -s --format=%B "$parent_sha")
           published_candidate_sha="$parent_sha"
@@ -178,21 +183,21 @@ jobs:
           if [[ -n "$inherited_candidate" ]]; then
             published_candidate_sha="$inherited_candidate"
             current_message=$(git show -s --format=%B "$published_candidate_sha")
-            artifact_epoch=$(jq -r '.artifact_built_at' <<<"$merged_candidate")
-          else
-            artifact_epoch=$(git show -s --format=%ct "$parent_sha")
           fi
           message_file="$RUNNER_TEMP/current-channel-message.txt"
           printf '%s\n' "$current_message" > "$message_file"
           source_is_ancestor=false
           git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && source_is_ancestor=true
           artifact_name="narupilot-candidate-$CHANNEL-$published_candidate_sha"
-          artifact_count=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main\") | .id" \
-            | wc -l | tr -d ' ') || fail "Could not verify the retained main-published channel artifact for $parent_sha."
-          [[ "$artifact_count" =~ ^[0-9]+$ ]] || fail "Artifact API returned an invalid count for $parent_sha."
+          artifact_created_at=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main\") | .created_at" \
+            | sort | tail -n 1) || fail "Could not verify the retained main-published channel artifact for $parent_sha."
+          artifact_count=0
+          [[ -n "$artifact_created_at" ]] && artifact_count=1
           artifact_exists=false
-          if (( artifact_count > 0 )); then artifact_exists=true; fi
+          if (( artifact_count > 0 )); then
+            artifact_exists=true
+          fi
           deployment_ref_matches=true
           distribution_sha=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
           if [[ -z "$distribution_sha" ]]; then
@@ -208,7 +213,7 @@ jobs:
             --parent-message-file "$message_file" --source-sha "$SOURCE_SHA" \
             --staging-sha "$STAGING_SHA" --patchset-sha "$patchset_sha" \
             --source-is-ancestor "$source_is_ancestor" --product-tree-matches false \
-            --artifact-epoch "$artifact_epoch" --deployment-ref-matches "$deployment_ref_matches" \
+            --deployment-ref-matches "$deployment_ref_matches" \
             --artifact-exists "$artifact_exists") || fail "Could not evaluate $CHANNEL candidate idempotency."
           if [[ "$decision" == "integrity-error" ]]; then
             python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" verify \
@@ -217,7 +222,7 @@ jobs:
               --parent-message-file "$message_file" --source-sha "$SOURCE_SHA" \
               --staging-sha "$STAGING_SHA" --patchset-sha "$patchset_sha" \
               --source-is-ancestor "$source_is_ancestor" --product-tree-matches true \
-              --artifact-epoch "$artifact_epoch" --deployment-ref-matches "$deployment_ref_matches" \
+              --deployment-ref-matches "$deployment_ref_matches" \
               --artifact-exists "$artifact_exists")
           fi
           if [[ "$decision" == "no-op" ]]; then
@@ -227,11 +232,35 @@ jobs:
             already_current=true
             needs_build=false
             bundle_required=false
+            source_publish_required=false
+          elif [[ "$decision" == "resume" ]]; then
+            candidate_sha="$parent_sha"
+            patched_sha="$(git rev-parse "$parent_sha^2" 2>/dev/null || echo "$parent_sha")"
+            candidate_base_sha="$(git rev-parse "$parent_sha^1" 2>/dev/null || echo "$parent_sha")"
+            already_current=true
+            needs_build=false
+            bundle_required=false
+            source_publish_required=false
+          elif [[ "$decision" == "refresh" && -n "$inherited_candidate" ]]; then
+            candidate_sha="$published_candidate_sha"
+            candidate_base_sha="$(git rev-parse "$candidate_sha^1")"
+            patched_sha="$(git rev-parse "$candidate_sha^2")"
+            already_current=true
+            needs_build=true
+            bundle_required=true
+            source_publish_required=false
+            candidate_ref="refs/narupilot/candidates/$CHANNEL"
+            git update-ref "$candidate_ref" "$candidate_sha"
+            bundle_artifact="narupilot-candidate-$CHANNEL-$GITHUB_RUN_ID"
+            git -c core.hooksPath="$hooks" bundle create "$RUNNER_TEMP/candidate.bundle" \
+              "$candidate_ref" "^$candidate_base_sha" "^$SOURCE_SHA" || fail "Could not export the exact previously merged candidate for artifact rebuild."
+            git bundle verify "$RUNNER_TEMP/candidate.bundle" || fail "Rebuild candidate bundle is incomplete."
           elif [[ "$decision" == "rebuild" || "$decision" == "refresh" ]]; then
             candidate_base_sha="$parent_sha"
             already_current=false
             needs_build=true
             bundle_required=true
+            source_publish_required=true
           else
             fail "Unexpected candidate decision: $decision"
           fi
@@ -280,7 +309,7 @@ jobs:
           old_branch = os.environ["NARUPILOT_OLD_BRANCH"]
           patched = os.environ["NARUPILOT_PATCHED_SHA"]
           env = dict(os.environ, GIT_INDEX_FILE=os.environ["NARUPILOT_INDEX"])
-          patterns = [x.strip() for x in (root / "narupilot/patches/operational-files.txt").read_text(encoding="utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")]
+          patterns = [x.strip() for x in (Path(os.environ["NARUPILOT_PATCH_ROOT"]) / "operational-files.txt").read_text(encoding="utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")]
           if not patterns:
             raise SystemExit("operational-files.txt is empty")
           def entries(ref):
@@ -342,6 +371,7 @@ jobs:
           echo "patched_sha=$patched_sha" >> "$GITHUB_OUTPUT"
           echo "patchset_sha=$patchset_sha" >> "$GITHUB_OUTPUT"
           echo "needs_build=$needs_build" >> "$GITHUB_OUTPUT"
+          echo "source_publish_required=$source_publish_required" >> "$GITHUB_OUTPUT"
           echo "already_current=$already_current" >> "$GITHUB_OUTPUT"
           echo "bundle_required=$bundle_required" >> "$GITHUB_OUTPUT"
           echo "bundle_artifact=${bundle_artifact:-}" >> "$GITHUB_OUTPUT"
