@@ -112,6 +112,7 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
   if provenance["artifact_sha256"] != archive_digest:
     raise ValueError("artifact archive bytes do not match the provenance SHA-256")
   git("cat-file", "-e", f"{published_merge_sha}^{{commit}}", cwd=repo)
+  git("merge-base", "--is-ancestor", str(provenance["source_sha"]), published_merge_sha, cwd=repo)
   with tempfile.TemporaryDirectory(prefix="narupilot-deploy-ref-") as td:
     temp = Path(td)
     tree = prepare_tree(repo, archive, {**provenance, "published_merge_sha": published_merge_sha,
