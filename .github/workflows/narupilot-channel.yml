@@ -177,8 +177,19 @@ jobs:
 
           current_message=$(git show -s --format=%B "$parent_sha")
           published_candidate_sha="$parent_sha"
+          published_merge_sha="$parent_sha"
           merged_candidate=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/staging_pipeline.py" \
             channel-tip-candidate --repo "$GITHUB_WORKSPACE" --tip-sha "$parent_sha") || fail "Could not inspect the protected channel merge tip."
+          if [[ "$merged_candidate" == null ]]; then
+            while read -r previous_merge; do
+              merged_candidate=$(python3 scripts/narupilot/staging_pipeline.py channel-tip-candidate \
+                --repo "$GITHUB_WORKSPACE" --tip-sha "$previous_merge") || fail "Could not inspect previous channel merges."
+              if [[ "$merged_candidate" != null ]]; then
+                published_merge_sha="$previous_merge"
+                break
+              fi
+            done < <(git rev-list --first-parent --merges "$parent_sha^1")
+          fi
           inherited_candidate=$(jq -r '.candidate_sha // empty' <<<"$merged_candidate")
           if [[ -n "$inherited_candidate" ]]; then
             published_candidate_sha="$inherited_candidate"
@@ -189,14 +200,30 @@ jobs:
           source_is_ancestor=false
           git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && source_is_ancestor=true
           artifact_name="narupilot-candidate-$CHANNEL-$published_candidate_sha"
-          artifact_created_at=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main\") | .created_at" \
-            | sort | tail -n 1) || fail "Could not verify the retained main-published channel artifact for $parent_sha."
-          artifact_count=0
-          [[ -n "$artifact_created_at" ]] && artifact_count=1
+          artifact_run=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main\") | [.created_at, .workflow_run.id] | @tsv" \
+            | sort | tail -n 1 | cut -f2) || fail "Could not query retained artifacts."
           artifact_exists=false
-          if (( artifact_count > 0 )); then
-            artifact_exists=true
+          if [[ -n "$artifact_run" ]]; then
+            retained="$RUNNER_TEMP/retained-channel-artifact"
+            gh run download "$artifact_run" --name "$artifact_name" --dir "$retained" || fail "Could not download the retained artifact."
+            if jq -e --arg version "$STAGING_VERSION" --arg channel "$CHANNEL" \
+              --arg candidate "$published_candidate_sha" --arg source "$SOURCE_SHA" \
+              --arg staging "$STAGING_SHA" --arg patchset "$patchset_sha" '
+              .device_validation_status == "not_performed" and .linux_ci == "passed" and
+              .arm64_agnos_build == "passed" and .staging_version == $version and
+              .channel == $channel and .candidate_sha == $candidate and .source_sha == $source and
+              .staging_sha == $staging and .patchset_sha == $patchset and
+              (.artifact_sha256 | test("^[a-f0-9]{64}$"))
+            ' "$retained/provenance.json" >/dev/null &&
+              (cd "$retained" &&
+                digest=$(sha256sum prebuilt.tar.gz | cut -d' ' -f1) &&
+                [[ "$digest" == "$(jq -r .artifact_sha256 provenance.json)" ]] &&
+                cmp -s SHA256SUMS <(printf '%s  prebuilt.tar.gz\n' "$digest")); then
+              artifact_exists=true
+            else
+              echo "Retained artifact does not satisfy the current provenance contract."
+            fi
           fi
           deployment_ref_matches=true
           distribution_sha=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
@@ -205,7 +232,7 @@ jobs:
           else
             git fetch --no-tags origin "+refs/heads/$distribution_branch:refs/remotes/origin/$distribution_branch"
             distribution_message=$(git show -s --format=%B "refs/remotes/origin/$distribution_branch")
-            grep -Fxq "Narupilot-Candidate-SHA: $parent_sha" <<<"$distribution_message" || deployment_ref_matches=false
+            grep -Fxq "Narupilot-Merge-SHA: $published_merge_sha" <<<"$distribution_message" || deployment_ref_matches=false
             grep -Fxq "Narupilot-Source-SHA: $SOURCE_SHA" <<<"$distribution_message" || deployment_ref_matches=false
             grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$distribution_message" || deployment_ref_matches=false
           fi

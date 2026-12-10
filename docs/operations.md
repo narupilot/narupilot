@@ -9,7 +9,9 @@
 - 실패, 취소, 필수 검증 누락, 입력 경쟁 변경은 게시 실패로 처리합니다. 기존 정상 source ref와 artifact를 유지하고, 보호 규칙 완화나 force push를 사용하지 않습니다.
 - 채널별 자동 검증이 통과하면 해당 `*-prebuilt` 배포 ref와 공개 릴리스를 갱신합니다. provenance는 실기기 검증을 수행하지 않았음을 `device_validation_status: not_performed`로 표시하며, CI 성공을 실기기 시험으로 표현하지 않습니다.
 
-2026-12-09에 확인된 운영 hold는 [관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`](https://github.com/narupilot/narupilot/blob/main/narupilot/deployment/staging-baseline.json)입니다. ledger의 마지막 승인 source는 `7892ef827a7be3f86205ee77cd4599aae2d72d63`이고, 관측된 staging은 `1fabc6d385224166e7b0541a147b02f034be1d66`에서 이전 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킵니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향이 해소됐다고 보기는 부족합니다. 이 hold는 안전 검토와 명시적 승인 전까지 유지합니다.
+2026-12-09 관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`은 staging `1fabc6d385224166e7b0541a147b02f034be1d66`이 이미 승인된 source `7892ef827a7be3f86205ee77cd4599aae2d72d63`보다 뒤인 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킨 사실을 기록합니다. 해당 관측은 ledger에 남아 있고 해결 기록은 없습니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향은 아직 해소되지 않았습니다.
+
+코드는 미해결 관측의 `accepted_source_sha`와 같은 기준선에 대한 rebuild를 차단하며, 새 staging의 source가 그 기준선보다 역행하거나 분기하면 수용도 차단하고 관측을 남깁니다. 이후 staging이 같은 승인 source를 유지하고 계보 검증을 통과하면 staging 기록은 추가될 수 있지만, 이는 과거 관측을 해결하거나 hold를 해제하지 않습니다. 기존 관측을 해소하려면 근거가 연결된 append-only resolution에서 해당 관측을 명시적으로 검토해야 합니다. 현재 기록에는 resolution이 없으므로 관련 rebuild hold는 계속 적용됩니다. 정책상 그 관측보다 앞선 다른 source의 새 기준선을 수용하는 경우에도 관측은 보존되며, 각 후보의 역행 검사는 기존 승인 기준선에 대해 계속 수행됩니다.
 
 ## 운영 workflow
 
