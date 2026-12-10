@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -168,7 +169,7 @@ def _check_links(root: Path, paths: list[Path]) -> list[str]:
   return errors
 
 
-def validate(root: Path = ROOT) -> list[str]:
+def validate(root: Path = ROOT, stable_ref: str | None = None, dev_ref: str | None = None, stable_branch: str = "main", dev_branch: str = "dev") -> list[str]:
   errors = []
   try:
     entries, _ = _catalog(root)
@@ -285,10 +286,10 @@ def validate(root: Path = ROOT) -> list[str]:
     else:
       actual = content.split(START, 1)[1].split(END, 1)[0].strip()
       try:
-        expected = render_catalog_block(root)
+        expected = render_catalog_block(root, stable_ref, dev_ref, stable_branch, dev_branch)
         if actual != expected:
           errors.append("README.md patch catalog is stale or differs from catalog/series")
-      except (OSError, ValueError) as exc:
+      except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         errors.append(str(exc))
   if doc_dir.is_dir():
     paths = [readme] if readme.is_file() else []
