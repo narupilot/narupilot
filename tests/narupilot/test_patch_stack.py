@@ -246,6 +246,13 @@ class PatchStackTests(unittest.TestCase):
     finally:
       patch_stack.OPERATIONAL_MIGRATION_MANIFEST[path] = original
 
+  def test_sanitize_validates_requested_channel_only(self) -> None:
+    (self.patch_root / "stable.series").write_text("missing@9.9.9\\n")
+    self.git("checkout", "-q", self.base)
+    result = patch_stack.main(["sanitize", "--channel", "dev", "--root", str(self.repo)])
+    self.assertEqual(result, 0)
+    self.assertFalse((self.repo / ".github/workflows/inherited.yml").exists())
+
   def test_sanitize_removes_reintroduced_reviewed_workflow_idempotently(self) -> None:
     self.git("checkout", "-q", self.base)
     source = self.repo / ".github/workflows/inherited.yml"

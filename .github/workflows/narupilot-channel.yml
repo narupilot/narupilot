@@ -247,7 +247,7 @@ jobs:
                 fail "$CHANNEL patch conflict at $patch ($patch_count); channel publication is blocked."
               }
             done
-            python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" sanitize \
+            python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" sanitize --channel "$CHANNEL" \
               --root "$candidate_tree" || fail "$CHANNEL candidate workflow suppression failed closed."
             patched_sha=$(git -C "$candidate_tree" rev-parse HEAD)
             python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" verify \
@@ -677,7 +677,11 @@ jobs:
             +refs/heads/dev:refs/remotes/origin/dev \
             +refs/heads/main:refs/remotes/origin/main
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || { echo "::error::Accepted upstream changed after candidate validation."; exit 1; }
-          git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          if git remote get-url sunnypilot >/dev/null 2>&1; then
+            [[ "$(git remote get-url sunnypilot)" == https://github.com/sunnypilot/sunnypilot.git ]] || { echo "::error::Unexpected sunnypilot remote URL."; exit 1; }
+          else
+            git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          fi
           git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
             +refs/heads/master:refs/remotes/sunnypilot/master \
             +refs/heads/staging:refs/remotes/sunnypilot/staging || { echo "::error::Could not re-read official staging after channel build."; exit 1; }
@@ -749,7 +753,11 @@ jobs:
           OBSERVED_STAGING_VERSION: ${{ inputs.observed_staging_version || inputs.staging_version }}
         run: |
           set -euo pipefail
-          git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          if git remote get-url sunnypilot >/dev/null 2>&1; then
+            [[ "$(git remote get-url sunnypilot)" == https://github.com/sunnypilot/sunnypilot.git ]] || { echo "::error::Unexpected sunnypilot remote URL."; exit 1; }
+          else
+            git remote add sunnypilot https://github.com/sunnypilot/sunnypilot.git
+          fi
           git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
             +refs/heads/master:refs/remotes/sunnypilot/master \
             +refs/heads/staging:refs/remotes/sunnypilot/staging || { echo "::error::Could not re-read official staging before artifact publication."; exit 1; }

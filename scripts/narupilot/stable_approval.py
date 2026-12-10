@@ -390,7 +390,7 @@ def replay_stable_series(source_sha: str, repo_root: Path | None = None) -> str:
             f"stable patch replay failed at {patch_id}@{version}: {result.stderr.decode(errors='replace').strip()}"
           )
       sanitize = subprocess.run([sys.executable, str(repo_root / "scripts/narupilot/patch_stack.py"),
-                                 "sanitize", "--root", str(candidate)], cwd=repo_root,
+                                 "sanitize", "--channel", "stable", "--root", str(candidate)], cwd=repo_root,
                                 capture_output=True, env=env)
       if sanitize.returncode:
         raise ApprovalError(f"canonical workflow sanitization failed: {sanitize.stderr.decode(errors='replace').strip()}")
