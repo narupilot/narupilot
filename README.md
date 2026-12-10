@@ -11,7 +11,33 @@
 - 브랜치·패치·업스트림·채널 정책: [업스트림 정책](docs/upstream-policy.md)
 - Actions 운영·장애 대응·현재 hold: [운영 안내](docs/operations.md)
 
-Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. 제품 설치 지침이나 자체 차량 적격성 승인을 제공하는 저장소가 아닙니다. 최신 검증·hold 상태는 변경될 수 있으므로 운영 안내와 신뢰된 GitHub Actions 실행을 확인하세요.
+Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. 제품 설치 지침이나 자체 차량 적격성 승인을 제공하는 저장소가 아닙니다. 최신 검증·hold 상태는 운영 안내와 신뢰된 GitHub Actions 실행을 확인하세요.
+
+## 자체 패치 카탈로그
+
+아래 버전은 `catalog.json`의 불변 버전과 `dev.series`·`stable.series`의 채널 선택을 자동 검증해 표시합니다. `stable` 선택은 안정 승인 카탈로그 상태를 나타내며, 공개 릴리스 게시 완료를 뜻하지 않습니다. 승인 메타데이터는 카탈로그에서, 실제 공개 릴리스는 [GitHub Releases](https://github.com/narupilot/narupilot/releases)에서 각각 확인하세요.
+
+<!-- narupilot-patch-catalog:start -->
+### 제품 패치
+
+| ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |
+| --- | --- | --- | --- | --- |
+| `0001-branding` | [narupilot UI 워드마크](docs/patches/0001-branding.md) | 기본·sunnypilot 홈, 화면 보호기와 소프트웨어 삭제 메뉴의 표시명을 narupilot으로 통일합니다. | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) |
+
+### 내부 인프라·운영 정책 패치
+
+| ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |
+| --- | --- | --- | --- | --- |
+| `repo-initial-policy` | [저장소 초기 정책 문서](docs/patches/repo-initial-policy.md) | 독립 narupilot 저장소의 기본 README와 업스트림 정책 문서 seed를 제공합니다. | [1.0.0](docs/patches/repo-initial-policy.md#version-1-0-0) | [1.0.0](docs/patches/repo-initial-policy.md#version-1-0-0) |
+| `baseline-validation` | [기준선 검증 정책](docs/patches/baseline-validation.md) | 초기 staging 기준선 확인과 검증 근거 보존을 위한 운영 문서 seed입니다. | [1.0.0](docs/patches/baseline-validation.md#version-1-0-0) | [1.0.0](docs/patches/baseline-validation.md#version-1-0-0) |
+| `actions-safety-audit` | [Actions 권한 및 안전 점검](docs/patches/actions-safety-audit.md) | 상속된 GitHub Actions의 외부 쓰기와 배포 경로를 검토하는 운영 문서 seed입니다. | [1.0.0](docs/patches/actions-safety-audit.md#version-1-0-0) | [1.0.0](docs/patches/actions-safety-audit.md#version-1-0-0) |
+| `branch-remote-scope` | [브랜치·원격 쓰기 경계](docs/patches/branch-remote-scope.md) | narupilot origin과 sunnypilot fetch-only upstream의 역할을 명시합니다. | [1.0.0](docs/patches/branch-remote-scope.md#version-1-0-0) | [1.0.0](docs/patches/branch-remote-scope.md#version-1-0-0) |
+| `patch-based-integration` | [패치 기반 업스트림 통합](docs/patches/patch-based-integration.md) | 자체 변경을 불변 patch series로 재생하고 upstream 소스와 분리합니다. | [1.0.0](docs/patches/patch-based-integration.md#version-1-0-0) | [1.0.0](docs/patches/patch-based-integration.md#version-1-0-0) |
+| `staging-independent-channels` | [staging 기반 독립 채널](docs/patches/staging-independent-channels.md) | 공식 staging 기준으로 dev와 stable을 독립 검증·게시하는 정책을 정의합니다. | [1.1.0](docs/patches/staging-independent-channels.md#version-1-1-0) | [1.1.0](docs/patches/staging-independent-channels.md#version-1-1-0) |
+| `operations-status` | [운영 상태 명세](docs/patches/operations-status.md) | 문서상 자동화 상태를 검증된 구현 및 실행 근거와 일치시킵니다. | [1.0.0](docs/patches/operations-status.md#version-1-0-0) | — |
+<!-- narupilot-patch-catalog:end -->
+
+패치 상세 명세는 [`docs/patches/`](docs/patches/README.md)에 있습니다. 새 패치나 버전 갱신은 상세 명세와 이 목록을 함께 갱신해야 하며, `scripts/narupilot/patch_docs.py validate`가 누락·불일치·깨진 로컬 링크를 차단합니다.
 
 ## 사용자 데이터와 안전 고지
 
