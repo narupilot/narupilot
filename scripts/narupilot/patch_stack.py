@@ -541,6 +541,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   listing = sub.add_parser("list", help="채널별 패치 버전 선택 및 승인 정책 검증")
   listing.add_argument("--channel", choices=sorted(CHANNEL_SERIES), required=True)
   sanitize = sub.add_parser("sanitize", help="검토된 상속 workflow를 생성 후보 worktree에서 제거")
+  sanitize.add_argument("--channel", choices=sorted(CHANNEL_SERIES), required=True, help="후보를 생성하는 패치 채널")
   sanitize.add_argument("--root", type=Path, required=True, help="패치가 재생된 임시 worktree")
   check = sub.add_parser("verify", help="clean repo에서 패치를 재생하고 예상 제품 트리와 비교")
   check.add_argument("--channel", choices=sorted(CHANNEL_SERIES), required=True)
@@ -552,7 +553,7 @@ def main(argv: Sequence[str] | None = None) -> int:
       refs = validate(args.channel)
       print(f"{args.channel}: " + " -> ".join(refs))
     elif args.command == "sanitize":
-      validate("stable")
+      validate(args.channel)
       suppressed = _read_suppressed_workflows()
       sanitize_worktree(args.root, suppressed)
       print("patch-stack: reviewed inherited workflows removed from candidate worktree")
