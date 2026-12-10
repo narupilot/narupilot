@@ -211,9 +211,25 @@ def artifact_for(target: dict[str, Any]) -> dict[str, Any]:
       "workflow_dispatch", "schedule", "workflow_run", "push"
     }:
       continue
-    jobs = gh_json(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
-    if all(any(fragment in job.get("name", "") and job.get("conclusion") == "success"
-               for job in jobs) for fragment in required_fragments):
+    # A no-op rerun skips builds. Validate the attempt that actually uploaded
+    # this artifact rather than the latest attempt, without mixing job results.
+    created_at = item.get("created_at")
+    if not isinstance(created_at, str) or not created_at:
+      continue
+    verified_attempt = False
+    for attempt in range(details.get("run_attempt", 1), 0, -1):
+      jobs = gh_json(
+        f"repos/{REPO}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+      ).get("jobs", [])
+      if all(any(fragment in job.get("name", "") and job.get("conclusion") == "success"
+                 for job in jobs) for fragment in required_fragments) and any(
+        required_fragments[-1] in job.get("name", "") and job.get("conclusion") == "success"
+        and (job.get("started_at") or "~") <= created_at <= (job.get("completed_at") or "")
+        for job in jobs
+      ):
+        verified_attempt = True
+        break
+    if verified_attempt:
       workflow_sha = details.get("head_sha", "")
       if not SHA_RE.fullmatch(workflow_sha):
         continue

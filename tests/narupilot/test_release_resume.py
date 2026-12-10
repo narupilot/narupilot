@@ -7,8 +7,38 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.narupilot import release_resume, staging_pipeline
+
+
+class ReleaseResumeArtifactTests(unittest.TestCase):
+  def test_no_op_rerun_preserves_successful_producing_attempt(self) -> None:
+    target = {"channel": "stable", "candidate_sha": "a" * 40}
+    artifact = {"name": f"narupilot-candidate-stable-{target['candidate_sha']}",
+                "created_at": "2026-12-10T14:53:01Z", "workflow_run": {"id": 123}}
+    fragments = ("Linux checks for stable", "ARM64 AGNOS prebuild for stable",
+                 "Publish validated stable source and artifact")
+    jobs = [{"name": name, "conclusion": "success", "started_at": "2026-12-10T14:53:00Z",
+             "completed_at": "2026-12-10T14:53:03Z"} for name in fragments]
+
+    def api(path: str) -> dict:
+      if "/actions/artifacts?" in path:
+        return {"artifacts": [artifact]}
+      if path.endswith("/123"):
+        return {"head_branch": "main", "event": "workflow_dispatch",
+                "head_sha": "b" * 40, "run_attempt": 2}
+      if "/attempts/2/" in path:
+        return {"jobs": [{**job, "conclusion": "skipped"} for job in jobs]}
+      if "/attempts/1/" in path:
+        return {"jobs": jobs}
+      self.fail(f"Unexpected API request: {path}")
+
+    with patch.object(release_resume, "gh_json", side_effect=api):
+      self.assertEqual(release_resume.artifact_for(target)["trusted_workflow_sha"], "b" * 40)
+      artifact["created_at"] = "2026-12-10T15:00:00Z"
+      with self.assertRaisesRegex(RuntimeError, "lacks successful build jobs"):
+        release_resume.artifact_for(target)
 
 
 class ReleaseResumeFingerprintTests(unittest.TestCase):
