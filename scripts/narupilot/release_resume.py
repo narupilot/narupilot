@@ -145,27 +145,36 @@ def verify_merged_pr_and_checks(target: dict[str, Any]) -> int:
 
 
 def artifact_for(target: dict[str, Any]) -> dict[str, Any]:
-  run = target.get("artifact_run_id")
-  if not isinstance(run, str) or not run.isdigit():
-    fail("artifact run ID is invalid")
-  details = gh_json(f"repos/{REPO}/actions/runs/{run}")
-  if details.get("head_branch") != "main" or details.get("event") not in {"workflow_dispatch", "schedule", "workflow_run", "push"}:
-    fail("candidate artifact was not created by a trusted main-channel workflow run")
-  artifacts = gh_json(f"repos/{REPO}/actions/runs/{run}/artifacts?per_page=100").get("artifacts", [])
   name = f"narupilot-candidate-{target['channel']}-{target['candidate_sha']}"
-  found = [item for item in artifacts if item.get("name") == name and not item.get("expired")]
-  if len(found) != 1:
-    fail(f"exact validated artifact {name} is missing, expired, or ambiguous")
-  jobs = gh_json(f"repos/{REPO}/actions/runs/{run}/jobs?per_page=100").get("jobs", [])
+  artifact_list = gh_json(f"repos/{REPO}/actions/artifacts?per_page=100").get("artifacts", [])
+  exact = [
+    item for item in artifact_list
+    if item.get("name") == name and not item.get("expired")
+    and (not target.get("artifact_run_id")
+         or str(item.get("workflow_run", {}).get("id")) == str(target["artifact_run_id"]))
+  ]
+  validated = []
   required_fragments = [
     f"Linux checks for {target['channel']}",
     f"ARM64 AGNOS prebuild for {target['channel']}",
     f"Publish validated {target['channel']} source and artifact",
   ]
-  for fragment in required_fragments:
-    if not any(fragment in job.get("name", "") and job.get("conclusion") == "success" for job in jobs):
-      fail(f"artifact run lacks successful required job: {fragment}")
-  return found[0]
+  for item in exact:
+    run_id = str(item.get("workflow_run", {}).get("id", ""))
+    if not run_id.isdigit():
+      continue
+    details = gh_json(f"repos/{REPO}/actions/runs/{run_id}")
+    if details.get("head_branch") != "main" or details.get("event") not in {
+      "workflow_dispatch", "schedule", "workflow_run", "push"
+    }:
+      continue
+    jobs = gh_json(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
+    if all(any(fragment in job.get("name", "") and job.get("conclusion") == "success"
+               for job in jobs) for fragment in required_fragments):
+      validated.append(item)
+  if not validated:
+    fail(f"exact validated artifact {name} is missing, expired, or lacks successful build jobs")
+  return max(validated, key=lambda item: str(item.get("created_at", "")))
 
 
 def discover() -> list[dict[str, Any]]:
