@@ -15,7 +15,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 
 ## 자체 패치 카탈로그
 
-아래 버전은 `catalog.json`의 불변 버전과 `dev.series`·`stable.series`의 채널 선택을 자동 검증해 표시합니다. `stable` 선택은 안정 승인 카탈로그 상태를 나타내며, 공개 릴리스 게시 완료를 뜻하지 않습니다. 승인 메타데이터는 카탈로그에서, 실제 공개 릴리스는 [GitHub Releases](https://github.com/narupilot/narupilot/releases)에서 각각 확인하세요.
+아래 목록은 main과 dev 카탈로그의 패치 ID 합집합을 표시하고, stable/dev 버전 열은 각 채널의 실제 series 선택을 반영합니다. 목록과 버전 링크는 자동 검증됩니다. `stable` 선택은 안정 승인 카탈로그 상태를 나타내며, 공개 릴리스 게시 완료를 뜻하지 않습니다. 승인 메타데이터는 카탈로그에서, 실제 공개 릴리스는 [GitHub Releases](https://github.com/narupilot/narupilot/releases)에서 각각 확인하세요.
 
 <!-- narupilot-patch-catalog:start -->
 ### 제품 패치
