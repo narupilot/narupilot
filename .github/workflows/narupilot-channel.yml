@@ -225,6 +225,24 @@ jobs:
               echo "Retained artifact does not satisfy the current provenance contract."
             fi
           fi
+          if [[ "$artifact_exists" == false && -n "$inherited_candidate" ]] &&
+            grep -Fxq "Narupilot-Source-SHA: $SOURCE_SHA" <<<"$current_message" &&
+            grep -Fxq "Narupilot-Staging-SHA: $STAGING_SHA" <<<"$current_message" &&
+            grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$current_message"; then
+            published="$RUNNER_TEMP/published-release-$CHANNEL.json"
+            if python3 "$GITHUB_WORKSPACE/scripts/narupilot/published_artifact.py" verify \
+              --repo "$GITHUB_REPOSITORY" --channel "$CHANNEL" \
+              --candidate-sha "$published_candidate_sha" --merge-sha "$published_merge_sha" \
+              --source-sha "$SOURCE_SHA" --staging-sha "$STAGING_SHA" \
+              --patchset-sha "$patchset_sha" --staging-version "$STAGING_VERSION" > "$published"; then
+              if jq -e '.published == true' "$published" >/dev/null; then
+                artifact_exists=true
+                echo "A verified public Release retains the exact candidate build after Actions artifact expiry."
+              fi
+            else
+              fail "Could not verify the exact public Release for $CHANNEL after the Actions artifact lookup."
+            fi
+          fi
           deployment_ref_matches=true
           distribution_sha=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
           if [[ -z "$distribution_sha" ]]; then

@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       targets: ${{ steps.discover.outputs.targets }}
+      failures: ${{ steps.discover.outputs.failures }}
     steps:
       - name: Check out trusted main code and full history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -82,6 +83,7 @@ jobs:
           git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
           git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*' || true
       - name: Download exact verified channel artifact
+        if: matrix.target.artifact_source == 'actions'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: ${{ matrix.target.artifact_name }}
@@ -94,3 +96,17 @@ jobs:
           TARGET_JSON: ${{ toJSON(matrix.target) }}
           ARTIFACT_DIR: ${{ runner.temp }}/release-artifact
         run: python3 scripts/narupilot/release_resume.py publish
+
+  report-discovery-failures:
+    name: Report channels that failed release discovery
+    needs: discover
+    if: needs.discover.result == 'success' && needs.discover.outputs.failures != '[]'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Fail for the affected channels
+        env:
+          FAILED_CHANNELS: ${{ needs.discover.outputs.failures }}
+        run: |
+          printf 'Release discovery failed for %s. See the discovery logs.\n' "$FAILED_CHANNELS" >&2
+          exit 1

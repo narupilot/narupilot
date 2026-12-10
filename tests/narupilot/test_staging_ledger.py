@@ -63,6 +63,19 @@ class LedgerTests(unittest.TestCase):
     self.assertEqual(m.latest_rebuild_baseline(self.path), one)
     self.assertEqual(len(m.load_ledger(self.path)["accepted_baselines"]), 1)
 
+  def test_retry_accepts_after_mirror_advanced_without_ledger_write(self):
+    first = m.accept_current_staging(self.path, self.repo, PROV, T0)
+    self.ref(m.UPSTREAM_REF, self.b)
+    self.staging(self.c, "v2026.004.000")
+    self.ref(m.UPSTREAM_REF, self.c)
+    self.assertEqual(m.load_ledger(self.path)["accepted_baselines"], [first])
+    with self.assertRaisesRegex(m.LedgerError, "verified intake must run first"):
+      m.latest_rebuild_baseline(self.path, self.repo, PROV, T1)
+    recovered = m.accept_current_staging(self.path, self.repo, PROV, T1)
+    self.assertEqual(recovered["source_sha"], self.c)
+    self.assertEqual(m.accept_current_staging(self.path, self.repo, PROV, T2), recovered)
+    self.assertEqual(m.load_ledger(self.path)["accepted_baselines"], [first, recovered])
+
   def test_regression_is_append_only_idempotent_and_blocks_rebuild(self):
     accepted = m.accept_current_staging(self.path, self.repo, PROV, T0)
     # The production intake advances upstream before channel execution. A later

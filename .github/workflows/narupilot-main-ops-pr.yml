@@ -39,7 +39,9 @@ jobs:
             .github/workflows/narupilot-staging.yml \
             .github/workflows/narupilot-main-ops-pr.yml \
             .github/workflows/narupilot-stable-approval.yml \
-            .github/workflows/narupilot-pr-automerge.yml
+            .github/workflows/narupilot-pr-automerge.yml \
+            .github/workflows/narupilot-release-resume.yml \
+            .github/workflows/narupilot-staging-dry-run.yml
           ruby -ryaml -ropen3 -e '
             ARGV.each do |path|
               workflow = YAML.load_file(path, aliases: true)
@@ -54,7 +56,9 @@ jobs:
           ' .github/workflows/narupilot-channel.yml .github/workflows/narupilot-rebuild.yml \
             .github/workflows/narupilot-staging.yml .github/workflows/narupilot-main-ops-pr.yml \
             .github/workflows/narupilot-stable-approval.yml \
-            .github/workflows/narupilot-pr-automerge.yml
+            .github/workflows/narupilot-pr-automerge.yml \
+            .github/workflows/narupilot-release-resume.yml \
+            .github/workflows/narupilot-staging-dry-run.yml
 
       - name: Fetch the current dev series for README version verification
         run: git fetch --no-tags https://github.com/narupilot/narupilot.git +refs/heads/dev:refs/remotes/narupilot/dev
