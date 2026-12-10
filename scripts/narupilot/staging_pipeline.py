@@ -14,7 +14,6 @@ import json
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +92,8 @@ def verify_current_staging(expected_staging_sha: str, expected_source_sha: str,
   return {"staging_sha": current_stage, **metadata, "master_tip": master_tip}
 
 
-def patchset_fingerprint(root: Path, channel: str, patch_root_override: Path | None = None) -> str:
+def patchset_fingerprint(root: Path, channel: str, patch_root_override: Path | None = None,
+                         operational_files_override: Path | None = None) -> str:
   if channel not in {"dev", "stable"}:
     raise PipelineError(f"unknown channel: {channel}")
   checker = root / "scripts/narupilot/patch_stack.py"
@@ -127,7 +127,10 @@ def patchset_fingerprint(root: Path, channel: str, patch_root_override: Path | N
     add(json.dumps({"sha256": record["sha256"], "depends_on": record.get("depends_on", []),
                     "approval": record.get("approval", {})}, sort_keys=True, separators=(",", ":")).encode())
     add((patch_root / record["file"]).read_bytes())
-  add((patch_root / "operational-files.txt").read_bytes())
+  operational_files = (operational_files_override or patch_root / "operational-files.txt").resolve()
+  if not operational_files.is_file():
+    raise PipelineError(f"authoritative operational-files manifest is missing: {operational_files}")
+  add(operational_files.read_bytes())
   return digest.hexdigest()
 
 
@@ -177,9 +180,8 @@ def candidate_is_idempotent(parent_message: str, source_sha: str, staging_sha: s
 
 def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
                        patchset_sha: str, source_is_ancestor: bool,
-                       product_tree_matches: bool, artifact_epoch: int | None = None,
-                       now_epoch: int | None = None, max_artifact_age_days: int = 70,
-                       deployment_ref_matches: bool = True, artifact_exists: bool = True) -> str:
+                       product_tree_matches: bool, deployment_ref_matches: bool = True,
+                       artifact_exists: bool = True) -> str:
   required = (
     f"Narupilot-Source-SHA: {source_sha}",
     f"Narupilot-Staging-SHA: {staging_sha}",
@@ -191,13 +193,12 @@ def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
     return "rebuild"
   if not product_tree_matches:
     return "integrity-error"
-  if not deployment_ref_matches:
-    return "refresh"
   if not artifact_exists:
     return "refresh"
-  now_epoch = int(time.time()) if now_epoch is None else now_epoch
-  if artifact_epoch is None or now_epoch - artifact_epoch >= max_artifact_age_days * 86400:
-    return "refresh"
+  if not deployment_ref_matches:
+    # The exact merged candidate and validated artifact already exist. Let the
+    # trusted release-resume path finish publication without rebuilding it.
+    return "resume"
   return "no-op"
 
 
@@ -275,7 +276,10 @@ def validate_dev_publish(repo: Path, candidate_sha: str, parent_sha: str,
     if result.returncode:
       detail = result.stderr.strip() or result.stdout.strip()
       raise PipelineError(f"canonical dev patch validation failed: {detail}")
-  actual_fingerprint = patchset_fingerprint(repo, "dev", patch_root_override=patch_root)
+  actual_fingerprint = patchset_fingerprint(
+    repo, "dev", patch_root_override=patch_root,
+    operational_files_override=patch_root / "operational-files.txt",
+  )
   if actual_fingerprint != patchset_sha:
     raise PipelineError("downloaded dev patch snapshot fingerprint differs from candidate metadata")
   fetch = subprocess.run(
@@ -392,6 +396,8 @@ def main(argv: list[str] | None = None) -> int:
   fingerprint = sub.add_parser("patchset-fingerprint")
   fingerprint.add_argument("--root", type=Path, required=True)
   fingerprint.add_argument("--channel", choices=("dev", "stable"), required=True)
+  fingerprint.add_argument("--operational-files", type=Path,
+                           help="authoritative operational-files.txt shared with candidate and recovery")
   idempotent = sub.add_parser("candidate-idempotent")
   idempotent.add_argument("--parent-message-file", type=Path, required=True)
   idempotent.add_argument("--source-sha", required=True)
@@ -422,8 +428,6 @@ def main(argv: list[str] | None = None) -> int:
   decision.add_argument("--patchset-sha", required=True)
   decision.add_argument("--source-is-ancestor", choices=("true", "false"), required=True)
   decision.add_argument("--product-tree-matches", choices=("true", "false"), required=True)
-  decision.add_argument("--artifact-epoch", type=int)
-  decision.add_argument("--now-epoch", type=int)
   decision.add_argument("--deployment-ref-matches", choices=("true", "false"), default="true")
   decision.add_argument("--artifact-exists", choices=("true", "false"), default="true")
   channel_tip = sub.add_parser("channel-tip-candidate")
@@ -467,7 +471,8 @@ def main(argv: list[str] | None = None) -> int:
       result = inspect_staging(args.staging_sha, args.master_ref, args.mirror_ref)
       print(json.dumps(result, sort_keys=True))
     elif args.command == "patchset-fingerprint":
-      print(patchset_fingerprint(args.root, args.channel))
+      print(patchset_fingerprint(args.root, args.channel,
+                                 operational_files_override=args.operational_files))
     elif args.command == "candidate-idempotent":
       message = args.parent_message_file.read_text(encoding="utf-8")
       result = candidate_is_idempotent(message, args.source_sha, args.staging_sha, args.patchset_sha,
@@ -477,7 +482,6 @@ def main(argv: list[str] | None = None) -> int:
       message = args.parent_message_file.read_text(encoding="utf-8")
       result = candidate_decision(message, args.source_sha, args.staging_sha, args.patchset_sha,
                                    args.source_is_ancestor == "true", args.product_tree_matches == "true",
-                                   artifact_epoch=args.artifact_epoch, now_epoch=args.now_epoch,
                                    deployment_ref_matches=args.deployment_ref_matches == "true",
                                    artifact_exists=args.artifact_exists == "true")
       print(result)

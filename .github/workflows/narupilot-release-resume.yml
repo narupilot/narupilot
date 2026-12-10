@@ -3,7 +3,7 @@ name: narupilot verified release resume
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: ["narupilot accepted-baseline rebuild"]
+    workflows: ["narupilot staging intake", "narupilot accepted-baseline rebuild"]
     types: [completed]
     branches: [main]
 
