@@ -48,6 +48,16 @@ def git(*args: str) -> str:
   return result.stdout.strip()
 
 
+def ensure_sunnypilot_remote() -> None:
+  expected = "https://github.com/sunnypilot/sunnypilot.git"
+  current = subprocess.run(["git", "remote", "get-url", "sunnypilot"],
+                           text=True, capture_output=True)
+  if current.returncode:
+    git("remote", "add", "sunnypilot", expected)
+  elif current.stdout.strip() != expected:
+    fail("unexpected sunnypilot remote URL")
+
+
 def ref_sha(branch: str) -> str:
   payload = gh_json(f"repos/{REPO}/git/ref/heads/{branch}")
   sha = payload.get("object", {}).get("sha", "")
@@ -146,7 +156,7 @@ def verify_accepted_staging(target: dict[str, Any]) -> None:
   latest = latest_ledger_baseline()
   if any(target[key] != latest[key] for key in latest):
     fail(f"{target['channel']} candidate does not match the latest accepted staging ledger baseline")
-  git("remote", "add", "sunnypilot", "https://github.com/sunnypilot/sunnypilot.git")
+  ensure_sunnypilot_remote()
   git("fetch", "--no-tags", "sunnypilot",
       "+refs/heads/master:refs/remotes/sunnypilot/master",
       "+refs/heads/staging:refs/remotes/sunnypilot/staging")

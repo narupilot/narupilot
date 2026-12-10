@@ -12,6 +12,25 @@ from scripts.narupilot import release_resume, staging_pipeline
 
 
 class ReleaseResumeFingerprintTests(unittest.TestCase):
+  def test_sunnypilot_remote_registration_is_idempotent_and_url_checked(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-remote-idempotency-") as tmp:
+      repo = Path(tmp)
+      subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+      old_cwd = Path.cwd()
+      try:
+        os.chdir(repo)
+        release_resume.ensure_sunnypilot_remote()
+        release_resume.ensure_sunnypilot_remote()
+        result = subprocess.run(["git", "remote", "get-url", "sunnypilot"], cwd=repo,
+                                text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout.strip(), "https://github.com/sunnypilot/sunnypilot.git")
+        subprocess.run(["git", "remote", "set-url", "sunnypilot", "https://example.invalid/wrong.git"],
+                       cwd=repo, check=True)
+        with self.assertRaisesRegex(RuntimeError, "unexpected sunnypilot remote URL"):
+          release_resume.ensure_sunnypilot_remote()
+      finally:
+        os.chdir(old_cwd)
+
   def test_recovery_uses_the_exact_main_manifest_when_dev_manifest_differs(self) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-release-fingerprint-") as tmp:
       repo = Path(tmp) / "repo"
