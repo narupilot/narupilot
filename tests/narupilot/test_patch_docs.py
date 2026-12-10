@@ -200,8 +200,8 @@ class PatchDocumentationTests(unittest.TestCase):
     return main_readme, dev_readme
 
   def readme_row(self, content: str, patch_id: str) -> str:
-    return next(line for line in content.splitlines() if f"| \`{patch_id}\` |" in line)
-
+    tick = chr(96)
+    return next(line for line in content.splitlines() if f"| {tick}{patch_id}{tick} |" in line)
   def test_dev_only_patch_is_listed_in_both_channel_readmes(self) -> None:
     temporary, root = self.copy_fixture()
     self.addCleanup(temporary.cleanup)
