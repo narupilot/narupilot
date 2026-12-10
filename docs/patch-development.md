@@ -221,6 +221,19 @@ git push --set-upstream origin "$BRANCH"
 
 GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패치 ID·버전·SHA-256, 변경 요약, 의존성, 제품 기준선 SHA, 실제 로컬 테스트 결과, 안전 영향과 추가 검증 계획을 적습니다. PR의 정확한 head SHA에서 필수 Linux CI가 성공했는지 확인합니다. 채널 빌드는 staging intake 또는 승인된 baseline rebuild 이후 수행되므로 PR CI만으로 ARM64/AGNOS 채널 산출물 검증을 완료했다고 보지 않습니다. 실행이 없거나 실패·취소된 검증은 통과로 간주하지 않습니다. 실패 상세와 충돌한 upstream 경로를 기록하고 수정 버전을 새 버전으로 제출합니다.
 
+## 패치 상세 명세와 README 목록
+
+새 패치 ID를 등록하거나 기존 패치 ID에 새 버전을 추가할 때는 `docs/patches/<패치-id>.md`를 함께 갱신합니다. 명세에는 분류(제품 또는 내부 인프라·운영), 이름, 간략 설명, 개발 목적, 작동 원리, 변경 범위, 카탈로그에 등록된 각 버전의 변경 내용·의존성·안전 영향·검증 결과·실제 `.patch` 파일 링크를 기록합니다. 버전 선택과 승인 상태를 설명 문서에 독립적으로 복제하지 않습니다. `catalog.json`과 해당 채널 `series`가 선택 버전의 기준이며, README 표는 문서 메타데이터와 채널 선택을 연결한 검토용 목록입니다. 공개 릴리스 반영 여부는 GitHub Releases에서 따로 확인합니다.
+
+문서 명세는 모든 카탈로그 patch ID와 버전을 빠짐없이 포함해야 합니다. 상세 문서나 카탈로그/series를 수정한 PR에서는 README의 `narupilot-patch-catalog` 구간을 갱신하고 다음 검사를 통과시킵니다.
+
+```sh
+.venv/bin/python scripts/narupilot/patch_docs.py validate
+.venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+```
+
+첫 명령은 문서 누락, catalog/series/문서 간 버전 불일치, 패치 파일 해시·링크 및 README 목록을 확인합니다. 두 번째는 누락·불일치·깨진 링크를 탐지하는 회귀 테스트를 실행합니다. `docs/patches/**`는 운영 문서 소유 경로이므로 제품 patch에 넣지 않으며, 기존 승인 patch 바이트·해시는 수정하지 않습니다.
+
 ## Stable 승인 PR
 
 개발 PR 병합과 dev 채널 검증은 stable 승인이 아닙니다. 패치 개발자는 stable 승인 메타데이터나 `stable.series`를 dev PR에서 직접 변경하지 않습니다. 관리자는 main 대상 PR로 정확히 검증된 버전을 선택하며, 읽기 전용 승인 검증이 현재 dev에서 확인한 패치 바이트·SHA-256·의존성과 일치하는지 확인합니다. 일반적인 편입 절차는 다음과 같습니다.
