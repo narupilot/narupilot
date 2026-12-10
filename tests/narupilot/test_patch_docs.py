@@ -167,7 +167,6 @@ class PatchDocumentationTests(unittest.TestCase):
     series = root / "narupilot/patches/stable.series"
     current = series.read_text(encoding="utf-8").rstrip()
     series.write_text(current + chr(10) + f"{patch_id}@1.0.0" + chr(10), encoding="utf-8")
-    self.run_git(root, "add", ".")
     index = root / "docs/patches/README.md"
     index.write_text(
       index.read_text(encoding="utf-8").replace(
@@ -177,6 +176,7 @@ class PatchDocumentationTests(unittest.TestCase):
       ),
       encoding="utf-8",
     )
+    self.run_git(root, "add", ".")
     self.run_git(root, "commit", "-qm", "approve fixture patch in stable")
 
   def render_both_channel_readmes(self, root: Path) -> tuple[str, str]:
