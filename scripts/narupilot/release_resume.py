@@ -77,6 +77,16 @@ def latest_ledger_baseline() -> dict[str, str]:
   return {key: latest[key] for key in ("staging_sha", "source_sha", "staging_version")}
 
 
+def release_already_public(tag: str) -> bool:
+  releases = gh_json(f"repos/{REPO}/releases?per_page=100")
+  if not isinstance(releases, list):
+    fail("GitHub release inventory response is malformed")
+  matches = [release for release in releases if release.get("tag_name") == tag]
+  if len(matches) > 1:
+    fail(f"multiple release records exist for tag {tag}")
+  return bool(matches and matches[0].get("draft") is False)
+
+
 def candidate_for(channel: str) -> dict[str, Any] | None:
   branch = "dev" if channel == "dev" else "main"
   branch_tip = ref_sha(branch)
@@ -132,7 +142,14 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
       fail(f"{channel} current protected source no longer matches its patch replay: {verify.stderr.strip()}")
     current_patchset = patchset_fingerprint(worktree, channel)
     if current_patchset != metadata["patchset_sha"]:
-      fail(f"{channel} accepted candidate patch-set differs from the current protected source")
+      version = re.fullmatch(r"sunnypilot (v[A-Za-z0-9][A-Za-z0-9.+_-]*) \\(staging\\)", metadata["staging_version"])
+      if not version:
+        fail(f"{channel} candidate cannot resolve its inherited public release tag")
+      tag = f"{version.group(1)}-{channel}-{candidate_sha}"
+      if release_already_public(tag):
+        metadata["already_public"] = True
+      else:
+        fail(f"{channel} accepted candidate patch-set differs from the current protected source")
   finally:
     subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
                     str(worktree)], check=True)
@@ -217,7 +234,7 @@ def discover() -> list[dict[str, Any]]:
   targets = []
   for channel in ("dev", "stable"):
     item = candidate_for(channel)
-    if item is None:
+    if item is None or item.get("already_public"):
       continue
     verify_accepted_staging(item)
     pr_number = verify_merged_pr_and_checks(item)
