@@ -50,7 +50,7 @@ class PatchDocumentationTests(unittest.TestCase):
     subprocess.run(["git", "commit", "-qm", "fixture base"], cwd=root, check=True)
     subprocess.run(["git", "branch", "stable-fixture"], cwd=root, check=True)
     series = root / "narupilot/patches/dev.series"
-    series.write_text(series.read_text().replace("0001-branding@1.0.0\\n", ""), encoding="utf-8")
+    series.write_text(series.read_text().replace("0001-branding@1.0.0" + chr(10), ""), encoding="utf-8")
     subprocess.run(["git", "add", str(series.relative_to(root))], cwd=root, check=True)
     subprocess.run(["git", "commit", "-qm", "dev selection"], cwd=root, check=True)
     block = render_catalog_block(root, "stable-fixture", "HEAD")
