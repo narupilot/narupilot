@@ -129,7 +129,7 @@ PY
 CANDIDATE_SHA=$(git -C "$PRODUCT_CANDIDATE" rev-parse HEAD)
 git diff --binary origin/dev "$CANDIDATE_SHA" -- . \
   ':(exclude)narupilot/patches/**' \
-  ':(exclude)narupilot/deployment/device-eligibility.json' \
+   \
   ':(exclude)narupilot/deployment/staging-baseline.json' \
   ':(exclude)AGENTS.md' ':(exclude)README.md' \
   ':(exclude)docs/upstream-policy.md' \
@@ -198,7 +198,7 @@ git commit -m "feat: integrate <PATCH_ID> patch tree"
 
 운영 파일 및 검토된 상속 workflow는 제품 트리 비교에서 정책에 따라 처리됩니다. 검증기가 운영 파일 경로에 대한 패치 변경이나 등록되지 않은 workflow를 거부하면 이를 제품 패치로 우회하지 말고 유지 관리자에게 문의합니다.
 
-PR의 dev Linux CI가 `narupilot-dev-ci.yml`에 선언된 lint, Linux build, 통합·안전 회귀 및 fixture 검증을 정확한 PR head SHA에서 실행합니다. 로컬 환경에서 실행할 수 없는 Linux 전용 명령을 성공했다고 표시하지 않습니다. 주행·안전 동작 변경은 검토된 차량/안전 회귀와 필요한 벤치·차량 검증을 별도로 마련합니다. 일반 CI 성공만으로 실기기 적격성을 주장하지 않습니다.
+PR의 dev Linux CI가 `narupilot-dev-ci.yml`에 선언된 lint, Linux build, 통합·안전 회귀 및 fixture 검증을 정확한 PR head SHA에서 실행합니다. 로컬 환경에서 실행할 수 없는 Linux 전용 명령을 성공했다고 표시하지 않습니다. 주행·안전 동작 변경은 검토된 차량/안전 회귀와 필요한 벤치·차량 검증을 별도로 마련합니다. 배포 provenance는 `device_validation_status: not_performed`를 기록합니다. 자동 검증 통과 시 검증된 `dev-prebuilt` 또는 `main-prebuilt` ref가 갱신되지만, 이는 comma four 실기기 설치·업데이트·롤백 시험 완료를 뜻하지 않습니다.
 
 ## PR 제출과 자동 검증 확인
 
@@ -255,7 +255,7 @@ NARUPILOT_STABLE_REF=origin/main NARUPILOT_DEV_REF=HEAD .venv/bin/python -m unit
 2. `main`에서 stable 승인용 작업 브랜치를 만들고, 새 버전이면 dev의 해당 `.patch`와 catalog 버전 항목을 복사합니다. 기존 버전 artifact나 metadata를 고쳐 쓰지 않습니다.
 3. catalog의 해당 버전에 관리자의 `approval` metadata를 기록하고 `stable.series`에서 의도한 정확한 버전만 선택합니다. PR에는 검토자, 근거, dev CI 출처, patch SHA-256, 의존성 및 안전/차량 영향 자료를 설명합니다.
 4. `main` 대상 PR의 stable approval 검증이 위 dev CI 출처와 정확한 series/catalog/artifact 바이트를 확인하고, 모든 dependency가 dev에서 검증되었으며 stable에서 승인·선택 가능한지, 해시·불변성·선택 순서·전체 stable replay가 맞는지 확인하는 것을 기다립니다. 실패 시 승인 우회나 검증 생략 없이 오류를 해결합니다.
-5. PR 병합 후에도 승인은 승인 카탈로그 상태일 뿐입니다. stable 후보의 별도 Linux·안전 회귀·ARM64/AGNOS 검증 및 게시가 성공하기 전까지 stable source ref나 배포 artifact가 갱신됐다고 보고하지 않습니다. comma four 실기기 배포 게이트는 별도 적격성 승인 전까지 차단됩니다.
+5. PR 병합 후에도 승인은 승인 카탈로그 상태일 뿐입니다. stable 후보의 별도 Linux·안전 회귀·ARM64/AGNOS 검증 및 게시가 성공하기 전까지 stable source ref나 배포 artifact가 갱신됐다고 보고하지 않습니다. 실기기 검증을 요구하는 source/patchset별 수동 승인 게이트는 없습니다. 실기기 검증 여부는 항상 미수행으로 명시하고 자동 CI 성공과 혼동하지 않습니다.
 
 새 버전 artifact와 catalog metadata를 dev에서 가져오는 기본 명령은 다음과 같습니다. `PATCH_ID`, `VERSION`을 검증 완료된 값으로 지정하고, 의존 패치가 있으면 선행 승인 PR을 먼저 완료합니다. 아래 복사 명령은 patch 파일을 dev ref에서 그대로 가져와 해시를 대조하며, 기존 경로가 있으면 덮어쓰지 않고 실패합니다.
 
@@ -296,7 +296,7 @@ PY
 
 그다음 catalog에서 dev가 선택한 동일 patch version 객체를 복사하되 `approval.status`는 승인 검증이 요구하는 승인 metadata로 기록합니다. 기존 catalog item/version을 수정하지 않습니다. 해당 ID가 main catalog에 없을 때에만 ID entry를 추가하고, 의존성 ID/version이 이미 stable 승인 상태인지 먼저 확인합니다. 의존 패치가 안정 편입되지 않았다면 그 dependency를 먼저 별도 승인합니다. `stable.series`에는 필요한 정확한 참조를 의존성 순서로 추가합니다. stable 검증이 해당 버전의 exact source commit와 current dev CI 출처를 찾지 못하면 PR을 진행하지 않습니다. PR 파일에는 catalog, stable.series, 새 immutable version artifact만 포함해야 하며 제품 파일, dev.series, 도구, 원장, 운영 state는 포함하지 않습니다.
 
-이전 승인 버전으로 복원할 때에는 먼저 dev PR에서 그 정확한 버전을 다시 `dev.series`에 선택합니다. 기존 catalog record·patch artifact·hash는 복원하거나 다시 기록하지 않고 바이트를 그대로 둡니다. 변경이 `dev`에 반영된 후 현재 dev SHA의 workflow ID `445609327` push 검증을 성공시켜야 합니다. 그 뒤 main PR에서 `stable.series`의 정확한 이전 승인 참조를 선택합니다. Stable validator는 과거 기록만으로 복원을 승인하지 않고, 현재 dev에서 검증된 정확한 참조와 의존성을 확인합니다. Stable에서 패치를 제거할 때는 main PR에서 `stable.series` 선택만 제거하고 승인 이력·artifact를 삭제하지 않습니다. dev에서도 제거하려면 별도 dev PR로 `dev.series` 참조를 빼고 catalog와 artifact를 보존합니다. 다른 stable 패치가 해당 버전을 의존한다면 제거를 거부하고, 의존성도 안전하게 새 버전으로 조정해 별도로 검증·승인합니다. 승인 PR의 병합, stable source 후보 게시, 배포 artifact 게시, 실기기 배포 자격은 서로 다른 상태입니다.
+이전 승인 버전으로 복원할 때에는 먼저 dev PR에서 그 정확한 버전을 다시 `dev.series`에 선택합니다. 기존 catalog record·patch artifact·hash는 복원하거나 다시 기록하지 않고 바이트를 그대로 둡니다. 변경이 `dev`에 반영된 후 현재 dev SHA의 workflow ID `445609327` push 검증을 성공시켜야 합니다. 그 뒤 main PR에서 `stable.series`의 정확한 이전 승인 참조를 선택합니다. Stable validator는 과거 기록만으로 복원을 승인하지 않고, 현재 dev에서 검증된 정확한 참조와 의존성을 확인합니다. Stable에서 패치를 제거할 때는 main PR에서 `stable.series` 선택만 제거하고 승인 이력·artifact를 삭제하지 않습니다. dev에서도 제거하려면 별도 dev PR로 `dev.series` 참조를 빼고 catalog와 artifact를 보존합니다. 다른 stable 패치가 해당 버전을 의존한다면 제거를 거부하고, 의존성도 안전하게 새 버전으로 조정해 별도로 검증·승인합니다. 승인 PR의 병합, stable source 후보 게시, 배포 artifact 게시와 실기기 검증 여부는 서로 다른 상태입니다.
 
 격리된 두 번째 가상 패치로 신규 등록부터 stable 편입, 새 immutable 버전 선택, upstream 기준선 전진 후 재검증, 이전 버전 복원, dev/stable 제거를 모두 연습하는 회귀 fixture는 아래 명령으로 실행합니다. 이 검사는 temporary Git 저장소만 사용하며 운영 catalog·series·영구 ref·원장·게시 경로를 수정하지 않습니다.
 
