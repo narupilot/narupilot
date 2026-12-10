@@ -129,7 +129,6 @@ jobs:
 
       - name: Install headless raylib and screenshot dependencies
         if: steps.change-scope.outputs.product_change == 'true' && steps.ui-scope.outputs.render == 'true'
-        if: steps.ui-scope.outputs.render == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgles2 libegl1 ffmpeg
 
       - name: Render Mici branding screens with upstream replay
@@ -143,8 +142,7 @@ jobs:
         run: python3 scripts/narupilot/capture_branding_ui.py
 
       - name: Upload Linux UI screenshots
-        if: steps.change-scope.outputs.product_change == 'true' && always() && steps.ui-scope.outputs.render == 'true'
-        if: always() && steps.ui-scope.outputs.render == 'true'
+        if: always() && steps.change-scope.outputs.product_change == 'true' && steps.ui-scope.outputs.render == 'true'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: narupilot-branding-ui-${{ github.sha }}
