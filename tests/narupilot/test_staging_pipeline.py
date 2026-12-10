@@ -123,6 +123,30 @@ class GitPipelineTests(unittest.TestCase):
       pipeline.verify_candidate_graph(candidate, branch_parent, unrelated_patch_parent, source, self.repo)
 
 
+  def test_protected_merge_tip_recovers_candidate_metadata_and_tree_identity(self) -> None:
+    base = self.commit("product", "verified tree\n", "base")
+    tree = self.git("rev-parse", "HEAD^{tree}")
+    candidate_message = "\n".join((
+      "chore: accepted staging",
+      "",
+      f"Narupilot-Staging-SHA: {'b' * 40}",
+      f"Narupilot-Source-SHA: {'a' * 40}",
+      f"Narupilot-Patchset-SHA: {'c' * 64}",
+      "Narupilot-Artifact-Built-At: 1000",
+    ))
+    candidate = self.commit_tree(tree, candidate_message, base)
+    merge = self.commit_tree(tree, "Merge pull request #1", base, candidate)
+
+    recovered = pipeline.merged_candidate_from_tip(merge, self.repo)
+    self.assertEqual(recovered, {
+      "candidate_sha": candidate,
+      "source_sha": "a" * 40,
+      "staging_sha": "b" * 40,
+      "patchset_sha": "c" * 64,
+      "artifact_built_at": "1000",
+    })
+    self.assertIsNone(pipeline.merged_candidate_from_tip(candidate, self.repo))
+
 class ChannelPolicyTests(unittest.TestCase):
   def test_patchset_fingerprint_binds_order_catalog_and_patch_bytes(self) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-patchset-test-") as tmp:
