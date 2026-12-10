@@ -11,7 +11,7 @@
 
 2026-12-09 관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`은 staging `1fabc6d385224166e7b0541a147b02f034be1d66`이 이미 승인된 source `7892ef827a7be3f86205ee77cd4599aae2d72d63`보다 뒤인 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킨 사실을 기록합니다. 해당 관측은 ledger에 남아 있고 해결 기록은 없습니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향은 아직 해소되지 않았습니다.
 
-코드는 미해결 관측의 `accepted_source_sha`와 같은 기준선에 대한 rebuild를 차단하며, 새 staging의 source가 그 기준선보다 역행하거나 분기하면 수용도 차단하고 관측을 남깁니다. 이후 staging이 같은 승인 source를 유지하고 계보 검증을 통과하면 staging 기록은 추가될 수 있지만, 이는 과거 관측을 해결하거나 hold를 해제하지 않습니다. 기존 관측을 해소하려면 근거가 연결된 append-only resolution에서 해당 관측을 명시적으로 검토해야 합니다. 현재 기록에는 resolution이 없으므로 관련 rebuild hold는 계속 적용됩니다. 정책상 그 관측보다 앞선 다른 source의 새 기준선을 수용하는 경우에도 관측은 보존되며, 각 후보의 역행 검사는 기존 승인 기준선에 대해 계속 수행됩니다.
+이 관측은 미해결 상태로 보존합니다. 수동 실행 여부와 대상 기준선의 차단 여부는 [업스트림 정책의 hold 적용 범위](upstream-policy.md#기준선-ledger와-staging-역행-hold)를 따릅니다. 현재 승인 기준선은 보호된 ledger 태그에서 확인합니다.
 
 ## 운영 workflow
 
@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | [narupilot stable patch approval (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-stable-approval.yml) | stable 변경 파일을 포함한 `main` 대상 PR | 권한 없는 읽기 전용 job이 현재 dev의 exact version, patch hash, 의존성, 승인 불변성 및 stable 전체 replay를 검사합니다. 승인 PR 병합은 채널 산출물 게시를 뜻하지 않습니다. |
 | [narupilot staging intake (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging.yml) | 매시 예약 실행 또는 `main` 전용 수동 실행으로 현재 sunnypilot staging을 확인하고 기준선을 수용 | staging 원본 매핑, master 도달 가능성, upstream 역행, ledger/hold와 경쟁 상태를 확인합니다. trusted main job만 `upstream` source ref/ledger 태그를 기록하고, dev/main channel source는 필수 검증이 걸린 PR로 통합합니다. |
-| [narupilot accepted-baseline rebuild (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-rebuild.yml) | 패치 카탈로그·series 변경, `main` 수동 실행, 성공한 동일 저장소 `dev` push Linux CI 이후 실행 | 새 staging을 수용하지 않고 마지막 승인 baseline을 다시 검증합니다. intake와 같은 ledger hold 정책을 적용합니다. |
+| [narupilot accepted-baseline rebuild (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-rebuild.yml) | 패치 카탈로그·series 변경, `main` 수동 실행, 성공한 동일 저장소 `dev` push Linux CI 이후 실행 | 새 staging을 수용하지 않고 마지막 승인 baseline을 다시 검증합니다. 대상 기준선에 [hold 적용 범위](upstream-policy.md#기준선-ledger와-staging-역행-hold)를 적용합니다. |
 | [narupilot staging mapping dry run (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-staging-dry-run.yml) | 수동 read-only 출처/계보 확인 | ref, ledger, artifact 및 기기를 변경하지 않습니다. |
 | [narupilot channel candidate (`main`)](https://github.com/narupilot/narupilot/blob/main/.github/workflows/narupilot-channel.yml) | trusted caller가 dev·stable을 각각 호출 | 패치 재생, Linux/ARM64·AGNOS 검증, provenance 생성 및 채널별 artifact 업로드를 권한 없는 job에서 수행합니다. publisher가 게시 전 SHA/ref를 다시 확인합니다. |
 | [narupilot dev Linux CI (`dev`)](https://github.com/narupilot/narupilot/blob/dev/.github/workflows/narupilot-dev-ci.yml) | dev push 및 PR | `contents: read` 권한만 사용하고 PR base가 `dev`인지 확인합니다. 제품 코드와 패치 결과를 검사하며 배포 권한이 없습니다. |
@@ -45,7 +45,7 @@ staging intake를 수동 실행할 때는 공식 staging의 전체 SHA를 확인
 
 ## staging 수용 점검
 
-**현재 hold가 해소되지 않은 동안에는 staging intake나 accepted-baseline rebuild를 dispatch하지 않습니다.** 실행할 수 있는 경우 아래 순서를 지킵니다.
+수동 실행 전에 [hold 적용 범위](upstream-policy.md#기준선-ledger와-staging-역행-hold)와 현재 승인 기준선을 확인합니다. 차단된 기준선의 재빌드나 게시를 시도하지 않습니다. 실행 가능한 경우 아래 순서를 지킵니다.
 
 1. GitHub Actions의 staging mapping dry run 결과에서 staging SHA, 버전, source SHA, 공식 master tip 및 `origin/upstream`을 대조합니다.
 2. `narupilot-staging.yml`의 최신 run이 `main`에서 시작되었고 workflow ref가 trusted main을 가리키는지 확인합니다.
@@ -85,7 +85,7 @@ staging intake를 수동 실행할 때는 공식 staging의 전체 SHA를 확인
    ```
 
    `reviewed_not_safety_rollback`은 검토자가 이 정확한 관측에 대해 안전상 롤백이 아님을 확인한 뒤에만 사용합니다. 이 문서의 현재 hold는 검토 증거가 부족하므로 해당 값을 추정해 쓰지 않습니다. 변경은 `main` PR로 리뷰받고 기존 accepted baseline·관측·해결을 수정하거나 재정렬하지 않습니다.
-5. trusted `main`에서 accepted-baseline rebuild를 수동 실행해 resolution import, ledger snapshot의 append-only/SHA/tag 검증과 hold preflight를 통과시킵니다. 승인 전에는 실행하지 않습니다. 승인 후에도 현재 공식 staging이 추가로 역행·변경되지 않았는지 확인하며, 독립 channel 검증이 성공해야 해당 채널만 갱신됩니다.
+5. trusted `main`에서 accepted-baseline rebuild를 수동 실행해 resolution import, ledger snapshot의 append-only/SHA/tag 검증과 hold preflight를 통과시킵니다. 이 절차는 해당 관측의 해결 결정이 승인된 뒤 수행합니다. 실행 중에도 현재 공식 staging이 추가로 역행·변경되지 않았는지 확인하며, 독립 channel 검증이 성공해야 해당 채널만 갱신됩니다.
 
 관측을 없애거나 `staging-baseline.json`만 직접 바꾸어 원장을 해제하지 않습니다. GitHub tag ruleset이 ledger tag 삭제·갱신을 막는지 유지합니다. 현재 staging hold를 해소할 권한은 본 문서나 자동화 성공이 대신하지 않습니다.
 
