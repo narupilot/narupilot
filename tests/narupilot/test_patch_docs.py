@@ -52,6 +52,7 @@ class PatchDocumentationTests(unittest.TestCase):
     temporary, root = self.copy_fixture()
     self.addCleanup(temporary.cleanup)
     subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+    (root / "narupilot/patches/stable.series").write_text("0001-branding@1.0.0" + chr(10), encoding="utf-8")
     subprocess.run(["git", "config", "user.name", "narupilot test"], cwd=root, check=True)
     subprocess.run(["git", "config", "user.email", "narupilot-test@example.invalid"], cwd=root, check=True)
     subprocess.run(["git", "add", "."], cwd=root, check=True)
