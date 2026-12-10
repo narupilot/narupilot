@@ -149,7 +149,7 @@ def render_catalog_block(
     dev = _version_link(
       patch_id, dev_selection["dev"].get(patch_id), local_versions, dev_branch
     )
-    rows[category].append(f"| \`{patch_id}\` | {detail} | {metadata['summary']} | {stable} | {dev} |")
+    rows[category].append(f"| `{patch_id}` | {detail} | {metadata['summary']} | {stable} | {dev} |")
   sections = []
   labels = (("product", "### 제품 패치"), ("operations", "### 내부 인프라·운영 정책 패치"))
   for category, heading in labels:
