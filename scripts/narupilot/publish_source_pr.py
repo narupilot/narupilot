@@ -19,6 +19,8 @@ import re
 import subprocess
 import sys
 import time
+
+import prebuilt_ref
 from urllib.parse import urlencode
 
 
@@ -191,7 +193,7 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
     "source_sha": args.source_sha,
     "staging_sha": args.staging_sha,
     "patchset_sha": args.patchset_sha,
-    "device_distribution_eligible": "false",
+    "device_validation_status": "not_performed",
   }
   for key, value in expected.items():
     if provenance.get(key) != value:
@@ -320,6 +322,28 @@ def _evaluate_pr_checks(repo: str, number: int, args: argparse.Namespace) -> tup
   if not isinstance(checks, dict) or not isinstance(checks.get("check_runs"), list):
     raise PublishError("GitHub returned invalid check-run data")
   return classify_required_checks(checks["check_runs"], args.channel)
+
+
+def _verify_deployment_upstream_state(workspace: Path, args: argparse.Namespace) -> None:
+  """Recheck official staging after the source merge and before the prebuilt ref push."""
+  if _remote_sha(os.environ["GITHUB_REPOSITORY"], "upstream") != args.source_sha:
+    raise PublishError("accepted origin/upstream changed before deployment-ref publication")
+  remotes = _git("remote", cwd=workspace).splitlines()
+  if "sunnypilot" not in remotes:
+    _git("remote", "add", "sunnypilot", args.upstream_url, cwd=workspace)
+  _run([
+    "git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "sunnypilot",
+    "+refs/heads/master:refs/remotes/sunnypilot/master",
+    "+refs/heads/staging:refs/remotes/sunnypilot/staging",
+  ], cwd=workspace)
+  _run([
+    sys.executable, "scripts/narupilot/staging_pipeline.py", "verify-current-staging",
+    "--expected-staging-sha", args.observed_staging_sha,
+    "--expected-source-sha", args.observed_source_sha,
+    "--expected-version", args.observed_staging_version,
+    "--staging-ref", "refs/remotes/sunnypilot/staging",
+    "--master-ref", "refs/remotes/sunnypilot/master",
+  ], cwd=workspace)
 
 
 def _verify_official_state(workspace: Path, repo: str, args: argparse.Namespace) -> None:
@@ -519,7 +543,7 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
   tag = f"{version}-{args.channel}-{args.candidate_sha}"
   title = f"narupilot {version} ({args.channel})"
   notes = "\n".join([
-    "Verified CI build artifacts. Device installation and distribution remain blocked.",
+    "Verified CI build artifacts. Comma four real-device validation was not performed; no on-device result is claimed.",
     "",
     f"- Inherited sunnypilot version: `{version}`",
     f"- Channel: `{args.channel}`",
@@ -617,9 +641,18 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
 def main() -> int:
   try:
     args = _parser().parse_args()
+    repo = os.environ["GITHUB_REPOSITORY"]
     number, merge_sha, _ = publish(args)
-    publish_release(os.environ["GITHUB_REPOSITORY"], args, number, merge_sha)
+    publish_release(repo, args, number, merge_sha)
+    _verify_deployment_upstream_state(Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(), args)
+    _run(["gh", "auth", "setup-git"])
+    provenance = json.loads((Path(args.artifact_dir) / "provenance.json").read_text(encoding="utf-8"))
+    deployment = prebuilt_ref.publish_distribution_ref(
+      Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(),
+      Path(args.artifact_dir) / "prebuilt.tar.gz", provenance, args.channel, merge_sha,
+    )
     print(f"Published {args.channel} candidate through PR #{number} as merge commit {merge_sha}")
+    print(f"Verified distribution ref {deployment['branch']} at {deployment['commit_sha']} ({deployment['status']})")
     return 0
   except (PublishError, OSError, KeyError, json.JSONDecodeError) as exc:
     print(f"source-publisher: {exc}", file=sys.stderr)

@@ -1,7 +1,6 @@
 # Paths owned by narupilot automation rather than the generated upstream product tree.
 # These files remain tracked in dev/main and are excluded from product-tree comparison.
 narupilot/patches/**
-narupilot/deployment/device-eligibility.json
 AGENTS.md
 README.md
 docs/upstream-policy.md

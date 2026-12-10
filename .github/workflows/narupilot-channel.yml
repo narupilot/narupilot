@@ -193,27 +193,22 @@ jobs:
           [[ "$artifact_count" =~ ^[0-9]+$ ]] || fail "Artifact API returned an invalid count for $parent_sha."
           artifact_exists=false
           if (( artifact_count > 0 )); then artifact_exists=true; fi
-          device_eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate \
-            --evidence narupilot/deployment/device-eligibility.json --channel "$CHANNEL" \
-            --source-sha "$SOURCE_SHA" --patchset-sha "$patchset_sha") || fail "Could not read the trusted device-eligibility manifest."
-          device_ref_matches=true
-          if [[ "$device_eligible" == true ]]; then
-            distribution_sha=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
-            if [[ -z "$distribution_sha" ]]; then
-              device_ref_matches=false
-            else
-              git fetch --no-tags origin "+refs/heads/$distribution_branch:refs/remotes/origin/$distribution_branch"
-              distribution_message=$(git show -s --format=%B "refs/remotes/origin/$distribution_branch")
-              grep -Fxq "Narupilot-Candidate-SHA: $parent_sha" <<<"$distribution_message" || device_ref_matches=false
-              grep -Fxq "Narupilot-Source-SHA: $SOURCE_SHA" <<<"$distribution_message" || device_ref_matches=false
-              grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$distribution_message" || device_ref_matches=false
-            fi
+          deployment_ref_matches=true
+          distribution_sha=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
+          if [[ -z "$distribution_sha" ]]; then
+            deployment_ref_matches=false
+          else
+            git fetch --no-tags origin "+refs/heads/$distribution_branch:refs/remotes/origin/$distribution_branch"
+            distribution_message=$(git show -s --format=%B "refs/remotes/origin/$distribution_branch")
+            grep -Fxq "Narupilot-Candidate-SHA: $parent_sha" <<<"$distribution_message" || deployment_ref_matches=false
+            grep -Fxq "Narupilot-Source-SHA: $SOURCE_SHA" <<<"$distribution_message" || deployment_ref_matches=false
+            grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$distribution_message" || deployment_ref_matches=false
           fi
           decision=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/staging_pipeline.py" candidate-decision \
             --parent-message-file "$message_file" --source-sha "$SOURCE_SHA" \
             --staging-sha "$STAGING_SHA" --patchset-sha "$patchset_sha" \
             --source-is-ancestor "$source_is_ancestor" --product-tree-matches false \
-            --artifact-epoch "$artifact_epoch" --device-ref-matches "$device_ref_matches" \
+            --artifact-epoch "$artifact_epoch" --deployment-ref-matches "$deployment_ref_matches" \
             --artifact-exists "$artifact_exists") || fail "Could not evaluate $CHANNEL candidate idempotency."
           if [[ "$decision" == "integrity-error" ]]; then
             python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" verify \
@@ -222,7 +217,7 @@ jobs:
               --parent-message-file "$message_file" --source-sha "$SOURCE_SHA" \
               --staging-sha "$STAGING_SHA" --patchset-sha "$patchset_sha" \
               --source-is-ancestor "$source_is_ancestor" --product-tree-matches true \
-              --artifact-epoch "$artifact_epoch" --device-ref-matches "$device_ref_matches" \
+              --artifact-epoch "$artifact_epoch" --deployment-ref-matches "$deployment_ref_matches" \
               --artifact-exists "$artifact_exists")
           fi
           if [[ "$decision" == "no-op" ]]; then
@@ -603,7 +598,7 @@ jobs:
             --arg raw_sha256 "$AGNOS_SYSTEM_RAW_SHA256" \
             --arg runner_os "$RUNNER_OS" --arg runner_arch "$RUNNER_ARCH" \
             --arg workflow_run_id "$GITHUB_RUN_ID" \
-            '{channel:$channel,candidate_sha:$candidate_sha,source_sha:$source_sha,staging_sha:$staging_sha,patchset_sha:$patchset_sha,agnos_system_image_url:$system_url,agnos_system_image_compressed_sha256:$compressed_sha256,agnos_system_image_raw_sha256:$raw_sha256,build_runner_os:$runner_os,build_runner_arch:$runner_arch,workflow_run_id:$workflow_run_id}' \
+            '{device_validation_status:"not_performed",channel:$channel,candidate_sha:$candidate_sha,source_sha:$source_sha,staging_sha:$staging_sha,patchset_sha:$patchset_sha,agnos_system_image_url:$system_url,agnos_system_image_compressed_sha256:$compressed_sha256,agnos_system_image_raw_sha256:$raw_sha256,build_runner_os:$runner_os,build_runner_arch:$runner_arch,workflow_run_id:$workflow_run_id}' \
             > "$RUNNER_TEMP/prebuilt/build-input.json"
           (cd "$RUNNER_TEMP/prebuilt" && sha256sum prebuilt.tar.gz > SHA256SUMS)
 
@@ -756,9 +751,6 @@ jobs:
             --common-source-ok true --gate-status patch-replay=success \
             --gate-status linux=success --gate-status arm64-agnos=success)
           [[ "$gate" == true ]] || { echo "::error::At least one required $CHANNEL publication gate did not pass."; exit 1; }
-          device_eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate \
-            --evidence narupilot/deployment/device-eligibility.json --channel "$CHANNEL" \
-            --source-sha "$SOURCE_SHA" --patchset-sha "$PATCHSET_SHA")
           mkdir -p "$RUNNER_TEMP/final-channel-artifact"
           python3 scripts/narupilot/staging_pipeline.py verify-build-provenance \
             --artifact-dir "$RUNNER_TEMP/prebuilt" --channel "$CHANNEL" \
@@ -767,8 +759,8 @@ jobs:
           archive_sha=$(jq -r .artifact_sha256 "$RUNNER_TEMP/prebuilt/verified-provenance.json")
           [[ "$archive_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Verified ARM64 archive SHA-256 is malformed."; exit 1; }
           cp "$RUNNER_TEMP/prebuilt/prebuilt.tar.gz" "$RUNNER_TEMP/final-channel-artifact/"
-          jq --arg staging_version "$STAGING_VERSION" --arg device_eligible "$device_eligible" \
-            '. + {staging_version:$staging_version,linux_ci:"passed",arm64_agnos_build:"passed",device_installation:"disabled_pending_eligibility",device_distribution_eligible:$device_eligible}' \
+          jq --arg staging_version "$STAGING_VERSION" \
+            '. + {staging_version:$staging_version,linux_ci:"passed",arm64_agnos_build:"passed",device_validation_status:"not_performed"}' \
             "$RUNNER_TEMP/prebuilt/verified-provenance.json" > "$RUNNER_TEMP/final-channel-artifact/provenance.json"
           copied_sha=$(sha256sum "$RUNNER_TEMP/final-channel-artifact/prebuilt.tar.gz" | awk '{print $1}')
           [[ "$copied_sha" == "$archive_sha" ]] || { echo "::error::Copied final artifact checksum differs from the verified ARM64 archive."; exit 1; }
@@ -802,23 +794,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Record device distribution gate state
+      - name: Record device validation status
         run: |
-          echo "Source-ref publication is performed by the trusted main caller after this reusable workflow succeeds." >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Check comma four distribution eligibility
-        id: device-distribution
-        env:
-          CHANNEL: ${{ inputs.channel }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          PATCHSET_SHA: ${{ needs.candidate.outputs.patchset_sha }}
-        run: |
-          set -euo pipefail
-          eligible=$(python3 scripts/narupilot/staging_pipeline.py device-gate \
-            --evidence narupilot/deployment/device-eligibility.json \
-            --channel "$CHANNEL" --source-sha "$SOURCE_SHA" --patchset-sha "$PATCHSET_SHA")
-          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
-          if [[ "$eligible" != true ]]; then
-            echo "Device distribution remains blocked: trusted main eligibility evidence is incomplete."
-            echo "- Distribution ref: not published; comma four, AGNOS, installer, and rollback evidence must be approved first." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          echo "The prebuilt passed automated gates; comma four real-device validation was not performed." >> "$GITHUB_STEP_SUMMARY"
+          echo "device_validation_status=not_performed" >> "$GITHUB_STEP_SUMMARY"

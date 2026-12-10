@@ -127,7 +127,7 @@ jobs:
             echo "- Verified official master tip: \`$rechecked_master\`"
             echo "- origin/upstream before intake: \`$mirror_before\`"
             echo "- Upstream mirror update required: \`$([[ "$source_sha" != "$mirror_before" ]] && echo true || echo false)\`"
-            echo "- Device distribution eligible: \`$(python3 scripts/narupilot/staging_pipeline.py device-gate)\`"
+            echo "- comma four real-device validation: not performed; no device-test claim is made."
             echo "- Channel candidates: enabled (dev/stable jobs are independent)"
             echo "- Hugging Face: no access or writes"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -479,8 +479,8 @@ jobs:
           jq -e --arg channel "$CHANNEL" --arg candidate "$CANDIDATE_SHA" \
             --arg source "$SOURCE_SHA" --arg staging "$STAGING_SHA" --arg patchset "$PATCHSET_SHA" \
             --arg version "$STAGING_VERSION" \
-            '.channel == $channel and .candidate_sha == $candidate and .source_sha == $source and .staging_sha == $staging and .patchset_sha == $patchset and .staging_version == $version and .device_distribution_eligible == "false"' \
-            "$FINAL_ARTIFACT/provenance.json" >/dev/null || fail "Final artifact provenance does not match the exact validated channel input or device gate."
+            '.channel == $channel and .candidate_sha == $candidate and .source_sha == $source and .staging_sha == $staging and .patchset_sha == $patchset and .staging_version == $version and .device_validation_status == "not_performed"' \
+            "$FINAL_ARTIFACT/provenance.json" >/dev/null || fail "Final artifact provenance does not match the exact validated channel input or device-validation status."
 
           git fetch --no-tags origin \
             +refs/heads/upstream:refs/remotes/origin/upstream \
@@ -603,8 +603,8 @@ jobs:
           jq -e --arg channel "$CHANNEL" --arg candidate "$CANDIDATE_SHA" \
             --arg source "$SOURCE_SHA" --arg staging "$STAGING_SHA" --arg patchset "$PATCHSET_SHA" \
             --arg version "$STAGING_VERSION" \
-            '.channel == $channel and .candidate_sha == $candidate and .source_sha == $source and .staging_sha == $staging and .patchset_sha == $patchset and .staging_version == $version and .device_distribution_eligible == "false"' \
-            "$FINAL_ARTIFACT/provenance.json" >/dev/null || fail "Final artifact provenance does not match the exact validated channel input or device gate."
+            '.channel == $channel and .candidate_sha == $candidate and .source_sha == $source and .staging_sha == $staging and .patchset_sha == $patchset and .staging_version == $version and .device_validation_status == "not_performed"' \
+            "$FINAL_ARTIFACT/provenance.json" >/dev/null || fail "Final artifact provenance does not match the exact validated channel input or device-validation status."
 
           git fetch --no-tags origin \
             +refs/heads/upstream:refs/remotes/origin/upstream \
