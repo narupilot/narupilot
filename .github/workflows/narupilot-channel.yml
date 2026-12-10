@@ -247,7 +247,7 @@ jobs:
                 fail "$CHANNEL patch conflict at $patch ($patch_count); channel publication is blocked."
               }
             done
-            python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" sanitize \
+            python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" sanitize --channel "$CHANNEL" \
               --root "$candidate_tree" || fail "$CHANNEL candidate workflow suppression failed closed."
             patched_sha=$(git -C "$candidate_tree" rev-parse HEAD)
             python3 "$GITHUB_WORKSPACE/scripts/narupilot/patch_stack.py" verify \
