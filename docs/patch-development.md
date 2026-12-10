@@ -227,15 +227,22 @@ GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패�
 
 문서 명세는 해당 브랜치의 모든 카탈로그 patch ID와 버전을 빠짐없이 포함해야 합니다. `main`에서는 `stable.series`, `dev`에서는 `dev.series`가 그 채널의 제품 선택 기준입니다. README는 현재 작업 브랜치의 catalog와 두 series를 반영하므로 다른 브랜치의 series를 추정해 버전을 적지 않습니다. 안정 승인, 채널 선택 및 실제 공개 릴리스는 서로 다른 상태이므로 문서에 합쳐 표시하지 않습니다.
 
-새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. 작업 브랜치에서 다음 명령을 실행합니다.
+새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. README의 두 버전 열은 PR 대상 브랜치와 반대 채널의 실제 기준 브랜치에서 읽습니다. 원격 기준을 먼저 가져온 뒤 대상별 명령을 실행합니다.
 
 ```sh
-.venv/bin/python scripts/narupilot/patch_docs.py render
-.venv/bin/python scripts/narupilot/patch_docs.py validate
+git fetch origin main dev
+# PR 대상이 main일 때
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref HEAD --dev-ref origin/dev
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref origin/dev
+
+# PR 대상이 dev일 때
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main --dev-ref HEAD
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main --dev-ref HEAD
+
 .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
 ```
 
-`render`는 현재 브랜치의 catalog와 두 series를 읽어 README의 패치 목록 구간을 갱신합니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 이 회귀 검증을 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main과 dev 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
+`render`는 stable은 `main/stable.series`, dev는 `dev/dev.series`에서 읽어 README 목록을 갱신합니다. 반대 채널 값은 같은 로컬 복사본에서 추정하지 않습니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 문서·자동화 회귀 검증만 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main과 dev 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
 
 ## Stable 승인 PR
 
