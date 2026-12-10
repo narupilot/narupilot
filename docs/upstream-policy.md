@@ -87,9 +87,15 @@
 
 재빌드는 새 upstream을 수용하지 않습니다. 마지막 승인 staging/source 기준선에서 각 채널을 다시 빌드하되 현재 공식 staging, ledger 무결성 및 미해결 hold를 동일 정책으로 확인합니다. 공식 staging 역행의 원인이 안전 롤백인지 불명확하면 기존 기준선 재빌드도 보류합니다.
 
-## 실기기 적격성 및 외부 쓰기 제한
+## 실기기 검증과 배포 상태
 
-GitHub Actions의 채널 산출물 검증은 실기기 적격성 승인을 의미하지 않습니다. comma four 배포는 정확한 채널, source SHA 및 patchset fingerprint에 묶인 하드웨어, AGNOS, 설치기, 롤백 및 요구되는 안전 검증 근거가 승인되기 전 차단합니다. 관련 source 또는 patchset이 변하면 이전 증거를 자동 재사용하지 않습니다.
+source SHA나 patchset이 바뀔 때마다 관리자의 실기기 증빙과 수동 승인을 요구하는 정책은 폐지했습니다. 모든 채널 필수 자동 검증을 통과한 dev/stable 산출물은 각각의 `dev-prebuilt`/`main-prebuilt` 배포 ref 및 채널 공개 릴리스로 게시할 수 있습니다. 소스 브랜치와 배포 산출물 ref는 분리하며, 게시 ref는 검증된 소스 merge commit을 부모로 보존하고 force push 없이 fast-forward로만 갱신합니다.
+
+실제 comma four 실기기 검증은 수행되지 않았습니다. provenance에는 `device_validation_status: "not_performed"`를 기록하며, 해당 빌드가 실기기에서 검증되었다고 표시하지 않습니다. 기존 CI는 출처·패치 호환성·Linux/ARM64/AGNOS 빌드·산출물 무결성 및 배포 ref 생성/갱신 절차만 검증합니다. 현 코드에는 comma four 설치·업데이트·롤백을 실기기 또는 완전한 장치 시뮬레이터에서 끝까지 검증하는 시험이 없습니다. `prebuilt_ref.py`의 안전한 archive 추출, provenance 기록, SHA-256 확인 및 비강제 fast-forward 게시 검증은 이 한계를 대체하지 않습니다.
+
+안전 회귀 검증은 계속 필수입니다. CI 통과를 특정 차량의 실기기 호환성 증거로 간주하지 않으며, 실제 주행 또는 장치 설치는 별도 지시 없이 수행하지 않습니다.
+
+## 외부 쓰기 제한
 
 기존 sunnypilot Git/LFS 저장소와 외부 서비스에는 쓰지 않습니다. Git LFS 포인터/객체는 필요할 때 읽기만 허용하고 Hugging Face 업로드·동기화를 수행하지 않습니다. origin Git에는 기존 원본 LFS 포인터와 저작권·라이선스 고지를 보존합니다.
 
