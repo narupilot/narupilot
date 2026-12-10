@@ -1,0 +1,96 @@
+name: narupilot verified release resume
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["narupilot accepted-baseline rebuild"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: narupilot-release-resume
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    name: Discover already merged verified releases
+    if: >-
+      github.repository == 'narupilot/narupilot' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      targets: ${{ steps.discover.outputs.targets }}
+    steps:
+      - name: Check out trusted main code and full history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Fetch protected channel and ledger tags
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*' || true
+      - name: Discover verified merged candidates
+        id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/narupilot/release_resume.py discover
+
+  publish:
+    name: Resume ${{ matrix.target.channel }} release
+    needs: discover
+    if: needs.discover.result == 'success' && needs.discover.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.discover.outputs.targets) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: narupilot-automation
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted main code and full history
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Fetch protected channel and ledger tags
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*' || true
+      - name: Download exact verified channel artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ${{ matrix.target.artifact_name }}
+          run-id: ${{ matrix.target.artifact_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-artifact
+      - name: Revalidate candidate, checks, provenance, and publish draft
+        env:
+          GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
+          TARGET_JSON: ${{ toJSON(matrix.target) }}
+          ARTIFACT_DIR: ${{ runner.temp }}/release-artifact
+        run: python3 scripts/narupilot/release_resume.py publish
