@@ -163,12 +163,22 @@ jobs:
             patchset-fingerprint --root "$GITHUB_WORKSPACE" --channel "$CHANNEL") || fail "$CHANNEL patch-set fingerprint validation failed."
 
           current_message=$(git show -s --format=%B "$parent_sha")
+          published_candidate_sha="$parent_sha"
+          merged_candidate=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/staging_pipeline.py" \
+            channel-tip-candidate --repo "$GITHUB_WORKSPACE" --tip-sha "$parent_sha") || fail "Could not inspect the protected channel merge tip."
+          inherited_candidate=$(jq -r '.candidate_sha // empty' <<<"$merged_candidate")
+          if [[ -n "$inherited_candidate" ]]; then
+            published_candidate_sha="$inherited_candidate"
+            current_message=$(git show -s --format=%B "$published_candidate_sha")
+            artifact_epoch=$(jq -r '.artifact_built_at' <<<"$merged_candidate")
+          else
+            artifact_epoch=$(git show -s --format=%ct "$parent_sha")
+          fi
           message_file="$RUNNER_TEMP/current-channel-message.txt"
           printf '%s\n' "$current_message" > "$message_file"
           source_is_ancestor=false
           git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && source_is_ancestor=true
-          artifact_epoch=$(git show -s --format=%ct "$parent_sha")
-          artifact_name="narupilot-candidate-$CHANNEL-$parent_sha"
+          artifact_name="narupilot-candidate-$CHANNEL-$published_candidate_sha"
           artifact_count=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
             --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main\") | .id" \
             | wc -l | tr -d ' ') || fail "Could not verify the retained main-published channel artifact for $parent_sha."
