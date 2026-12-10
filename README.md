@@ -37,7 +37,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `operations-status` | [운영 상태 명세](docs/patches/operations-status.md) | 문서상 자동화 상태를 검증된 구현 및 실행 근거와 일치시킵니다. | [1.0.0](docs/patches/operations-status.md#version-1-0-0) | — |
 <!-- narupilot-patch-catalog:end -->
 
-패치 상세 명세는 [`docs/patches/`](docs/patches/README.md)에 있습니다. 새 패치나 버전 갱신은 상세 명세와 이 목록을 함께 갱신해야 하며, `scripts/narupilot/patch_docs.py validate`가 누락·불일치·깨진 로컬 링크를 차단합니다.
+패치 상세 명세는 [`docs/patches/`](docs/patches/README.md)에 있습니다. 새 패치나 버전 갱신은 상세 명세와 이 목록을 함께 갱신해야 하며, `scripts/narupilot/patch_docs.py validate`가 실제 main과 dev의 series를 읽어 누락·불일치·깨진 링크를 차단합니다. 대상 브랜치별 명령은 개발 안내를 따릅니다.
 
 ## 사용자 데이터와 안전 고지
 
