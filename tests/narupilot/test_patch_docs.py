@@ -50,6 +50,31 @@ class PatchDocumentationTests(unittest.TestCase):
     self.run_git(root, "branch", "-M", "main-fixture")
     self.run_git(root, "switch", "-c", "dev-fixture")
 
+  def write_fixture_spec(self, root: Path, patch_id: str, version: dict, name: str, summary: str) -> None:
+    tick = chr(96)
+    doc = (
+      "<!-- patch-doc\n"
+      f"id: {patch_id}\n"
+      "category: product\n"
+      f"name: {name}\n"
+      f"summary: {summary}\n"
+      "-->\n"
+      "## 개발 목적\nFixture 문서화 검증.\n\n"
+      "## 작동 원리\n격리 저장소에서 카탈로그 연결을 검증합니다.\n\n"
+      "## 변경 범위\n제품 트리는 변경하지 않는 테스트 fixture입니다.\n\n"
+      f"<a id=\"version-{version['version'].replace('.', '-')}\"></a>\n"
+      f"## 버전 {version['version']}\n"
+      "### 변경 사항\nFixture 변경.\n\n"
+      "### 의존성\n없음\n\n"
+      "### 안전 영향\n실제 제품이나 차량 제어에 영향이 없습니다.\n\n"
+      "### 검증 결과\n격리 README 생성 테스트.\n\n"
+      "### 실제 패치 파일\n"
+      f"[{Path(version['file']).name}](../../narupilot/patches/{version['file']})\n\n"
+      f"SHA-256: {tick}{version['sha256']}{tick}\n\n"
+      f"원본 커밋: {tick}{version['source_commit']}{tick}\n"
+    )
+    (root / "docs/patches" / f"{patch_id}.md").write_text(doc, encoding="utf-8")
+
   def add_dev_only_patch(self, root: Path) -> None:
     catalog_path = root / "narupilot/patches/catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -58,7 +83,11 @@ class PatchDocumentationTests(unittest.TestCase):
     patch_id = "test-channel-only"
     version = copy.deepcopy(template_version)
     source = root / "narupilot/patches" / template_version["file"]
-    version.update({"version": "1.0.0", "file": f"versions/{patch_id}/1.0.0.patch"})
+    version.update({
+      "version": "1.0.0",
+      "file": f"versions/{patch_id}/1.0.0.patch",
+      "depends_on": [],
+    })
     target = root / "narupilot/patches" / version["file"]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(source.read_bytes())
@@ -66,14 +95,14 @@ class PatchDocumentationTests(unittest.TestCase):
     entry.update({"id": patch_id, "versions": [version]})
     catalog["patches"].append(entry)
     self.write_catalog(root, catalog)
-    (root / "docs/patches" / f"{patch_id}.md").write_text(
-      "<!-- patch-doc\n"
-      f"id: {patch_id}\n"
-      "category: product\n"
-      "name: Test channel patch\n"
-      "summary: Fixture for channel catalog union.\n"
-      "-->\n"
-      "## 버전 1.0.0\n",
+    self.write_fixture_spec(root, patch_id, version, "Test channel patch", "Fixture for channel catalog union.")
+    index = root / "docs/patches/README.md"
+    index.write_text(
+      index.read_text(encoding="utf-8").replace(
+        "## 제품 패치\n",
+        "## 제품 패치\n\n- [test-channel-only — Test channel patch](test-channel-only.md)\n",
+        1,
+      ),
       encoding="utf-8",
     )
     series = root / "narupilot/patches/dev.series"
@@ -96,7 +125,20 @@ class PatchDocumentationTests(unittest.TestCase):
     entry["versions"].append(updated)
     self.write_catalog(root, catalog)
     detail = root / "docs/patches/0001-branding.md"
-    detail.write_text(detail.read_text(encoding="utf-8") + chr(10) + "## 버전 1.1.0" + chr(10), encoding="utf-8")
+    tick = chr(96)
+    detail.write_text(
+      detail.read_text(encoding="utf-8")
+      + chr(10)
+      + f"<a id=\"version-1-1-0\"></a>\n## 버전 1.1.0\n"
+      + "### 변경 사항\n새 불변 버전 fixture.\n\n"
+      + "### 의존성\n없음\n\n"
+      + "### 안전 영향\n실제 제품이나 차량 제어에 영향이 없습니다.\n\n"
+      + "### 검증 결과\n격리 README 생성 테스트.\n\n"
+      + f"### 실제 패치 파일\n[1.1.0.patch](../../narupilot/patches/versions/0001-branding/1.1.0.patch)\n\n"
+      + f"SHA-256: {tick}{updated['sha256']}{tick}\n\n"
+      + f"원본 커밋: {tick}{updated['source_commit']}{tick}\n",
+      encoding="utf-8",
+    )
     series = root / "narupilot/patches/dev.series"
     lines = series.read_text(encoding="utf-8").splitlines()
     lines = ["0001-branding@1.1.0" if line == "0001-branding@1.0.0" else line for line in lines]
@@ -126,6 +168,15 @@ class PatchDocumentationTests(unittest.TestCase):
     current = series.read_text(encoding="utf-8").rstrip()
     series.write_text(current + chr(10) + f"{patch_id}@1.0.0" + chr(10), encoding="utf-8")
     self.run_git(root, "add", ".")
+    index = root / "docs/patches/README.md"
+    index.write_text(
+      index.read_text(encoding="utf-8").replace(
+        "## 제품 패치\n",
+        "## 제품 패치\n\n- [test-channel-only — Test channel patch](test-channel-only.md)\n",
+        1,
+      ),
+      encoding="utf-8",
+    )
     self.run_git(root, "commit", "-qm", "approve fixture patch in stable")
 
   def render_both_channel_readmes(self, root: Path) -> tuple[str, str]:
@@ -141,6 +192,11 @@ class PatchDocumentationTests(unittest.TestCase):
       stable_branch="main-fixture", dev_branch="dev-fixture",
     )
     dev_readme = (dev_root / "README.md").read_text(encoding="utf-8")
+    self.assertEqual(validate(root, "HEAD", "dev-fixture", "main-fixture", "dev-fixture"), [])
+    self.assertEqual(
+      validate(dev_root, "origin/main-fixture", "HEAD", "main-fixture", "dev-fixture"),
+      [],
+    )
     return main_readme, dev_readme
 
   def readme_row(self, content: str, patch_id: str) -> str:
