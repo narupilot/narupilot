@@ -312,7 +312,7 @@ def render_readme(
   before, remainder = content.split(START, 1)
   _, after = remainder.split(END, 1)
   block = render_catalog_block(root, stable_ref, dev_ref, stable_branch, dev_branch)
-  readme.write_text(f"{before}{START}\\n\\n{block}\\n\\n{END}{after}", encoding="utf-8")
+  readme.write_text(f"{before}{START}\n\n{block}\n\n{END}{after}", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -333,16 +333,13 @@ def main(argv: list[str] | None = None) -> int:
     return 0
   errors = validate(ROOT, args.stable_ref, args.dev_ref, args.stable_branch, args.dev_branch)
   if errors:
-    print("\\n".join(f"patch-docs: {error}" for error in errors), file=sys.stderr)
+    print("\n".join(f"patch-docs: {error}" for error in errors), file=sys.stderr)
     return 1
   entries, _ = _catalog(ROOT)
   count = sum(len(versions) for versions in entries.values())
   print(f"patch-docs: passed: {len(entries)} patch IDs and {count} immutable versions")
   return 0
 
-
-if __name__ == "__main__":
-  raise SystemExit(main())
 
 if __name__ == "__main__":
   raise SystemExit(main())
