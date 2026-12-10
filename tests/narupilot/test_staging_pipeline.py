@@ -191,51 +191,6 @@ class ChannelPolicyTests(unittest.TestCase):
     self.assertTrue(stable)
     self.assertFalse(pipeline.channel_publishable(False, {"linux": "success", "agnos": "success"}))
 
-  def test_device_distribution_is_fail_closed_until_complete_evidence(self) -> None:
-    self.assertFalse(pipeline.device_distribution_eligible())
-    self.assertFalse(pipeline.device_distribution_eligible({"comma_four_tested": True}))
-    source_sha = "a" * 40
-    patchset_sha = "b" * 64
-    approval = {
-      "status": "approved",
-      "comma_four_tested": True,
-      "agnos_compatibility": True,
-      "installer_verified": True,
-      "rollback_verified": True,
-      "approved_by": "@narupilot/safety-reviewers",
-      "approved_at": "2026-12-08T08:00:00Z",
-      "source_sha": source_sha,
-      "patchset_sha": patchset_sha,
-      "evidence": [
-        {"criterion": criterion, "uri": f"https://example.com/evidence/{criterion}", "sha256": "c" * 64}
-        for criterion in ("comma_four_tested", "agnos_compatibility", "installer_verified", "rollback_verified")
-      ],
-    }
-    blocked = {"status": "blocked", "source_sha": None, "patchset_sha": None}
-    manifest = {
-      "schema_version": 1,
-      "status": "partial",
-      "target": "comma-four",
-      "channel_approvals": {"dev": approval, "stable": blocked},
-    }
-    self.assertTrue(pipeline.device_distribution_eligible(manifest, "dev", source_sha, patchset_sha))
-    self.assertFalse(pipeline.device_distribution_eligible(manifest, "stable", source_sha, patchset_sha))
-    self.assertFalse(pipeline.device_distribution_eligible({**manifest, "status": "blocked"}, "dev", source_sha, patchset_sha))
-    # Eligibility evidence expires automatically when upstream or any selected patch changes.
-    self.assertFalse(pipeline.device_distribution_eligible(manifest, "dev", "d" * 40, patchset_sha))
-    self.assertFalse(pipeline.device_distribution_eligible(manifest, "dev", source_sha, "e" * 64))
-    for key, value in (("status", "blocked"), ("approved_by", "reviewer"),
-                       ("approved_at", "2026-12-08"), ("evidence", [])):
-      changed_approval = {**approval, key: value}
-      changed = {**manifest, "channel_approvals": {"dev": changed_approval, "stable": blocked}}
-      self.assertFalse(pipeline.device_distribution_eligible(changed, "dev", source_sha, patchset_sha), key)
-    missing_criterion = {**approval, "evidence": approval["evidence"][:-1]}
-    changed = {**manifest, "channel_approvals": {"dev": missing_criterion, "stable": blocked}}
-    self.assertFalse(pipeline.device_distribution_eligible(changed, "dev", source_sha, patchset_sha))
-    malformed_evidence = {**approval, "evidence": [{**approval["evidence"][0], "sha256": "bad"}, *approval["evidence"][1:]]}
-    changed = {**manifest, "channel_approvals": {"dev": malformed_evidence, "stable": blocked}}
-    self.assertFalse(pipeline.device_distribution_eligible(changed, "dev", source_sha, patchset_sha))
-
   def test_build_provenance_binds_channel_sha_and_archive_checksum(self) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-test-") as tmp:
       root = Path(tmp)
@@ -253,6 +208,7 @@ class ChannelPolicyTests(unittest.TestCase):
         "build_runner_os": "Linux",
         "build_runner_arch": "ARM64",
         "workflow_run_id": "42",
+        "device_validation_status": "not_performed",
       }
       (root / "build-input.json").write_text(json.dumps(expected), encoding="utf-8")
       digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -261,6 +217,9 @@ class ChannelPolicyTests(unittest.TestCase):
       self.assertEqual(verified["artifact_sha256"], digest)
       with self.assertRaisesRegex(pipeline.PipelineError, "candidate_sha mismatch"):
         pipeline.verify_build_provenance(root, {**expected, "candidate_sha": "e" * 40})
+      (root / "build-input.json").write_text(json.dumps({**expected, "device_validation_status": "passed"}), encoding="utf-8")
+      with self.assertRaisesRegex(pipeline.PipelineError, "device_validation_status=not_performed"):
+        pipeline.verify_build_provenance(root, expected)
       (root / "build-input.json").write_text(json.dumps({**expected, "agnos_system_image_raw_sha256": "bad"}), encoding="utf-8")
       with self.assertRaisesRegex(pipeline.PipelineError, "raw_sha256 is missing or malformed"):
         pipeline.verify_build_provenance(root, expected)
@@ -356,3 +315,71 @@ class ChannelSourceIsolationTests(unittest.TestCase):
     with self.assertRaisesRegex(pipeline.PipelineError, "forbidden in stable"):
       pipeline.validate_channel_patch_source("stable", "a" * 40)
 
+
+
+class PrebuiltDistributionRefTests(unittest.TestCase):
+  def test_channel_ref_creation_fast_forward_and_idempotency(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-deployment-ref-test-") as tmp:
+      root = Path(tmp)
+      bare = root / "origin.git"
+      repo = root / "repo"
+      subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+      repo.mkdir()
+      subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+      def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=repo, check=True, text=True,
+                              capture_output=True).stdout.strip()
+      git("config", "user.name", "fixture")
+      git("config", "user.email", "fixture@example.invalid")
+      git("remote", "add", "origin", str(bare))
+      (repo / "source.txt").write_text("source one\n", encoding="utf-8")
+      git("add", "source.txt")
+      git("commit", "-m", "source one")
+      first_source = git("rev-parse", "HEAD")
+      git("push", "origin", "HEAD:refs/heads/main")
+
+      archive = root / "prebuilt.tar.gz"
+      import tarfile
+      payload = root / "payload"
+      payload.mkdir()
+      (payload / "bin").mkdir()
+      (payload / "bin/device").write_text("build one\n", encoding="utf-8")
+      with tarfile.open(archive, "w:gz") as tf:
+        tf.add(payload, arcname=".")
+      import hashlib
+      def provenance(source: str) -> dict[str, str]:
+        return {
+          "channel": "dev", "candidate_sha": source, "source_sha": source,
+          "staging_sha": source, "patchset_sha": "b" * 64,
+          "artifact_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+          "device_validation_status": "not_performed",
+        }
+      first = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(first_source), "dev", first_source)
+      self.assertEqual(first["branch"], "dev-prebuilt")
+      self.assertEqual(first["status"], "published")
+      first_tip = first["commit_sha"]
+      first_parents = git("show", "-s", "--format=%P", first_tip).split()
+      self.assertEqual(first_parents, [first_source])
+      self.assertIn('"device_validation_status": "not_performed"',
+                    git("show", f"{first_tip}:narupilot-release.json"))
+
+      same = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(first_source), "dev", first_source)
+      self.assertEqual(same, {"branch": "dev-prebuilt", "commit_sha": first_tip, "status": "unchanged"})
+
+      (repo / "source.txt").write_text("source two\n", encoding="utf-8")
+      git("add", "source.txt")
+      git("commit", "-m", "source two")
+      second_source = git("rev-parse", "HEAD")
+      git("push", "origin", "HEAD:refs/heads/main")
+      (payload / "bin/device").write_text("build two\n", encoding="utf-8")
+      with tarfile.open(archive, "w:gz") as tf:
+        tf.add(payload, arcname=".")
+      second = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(second_source), "dev", second_source)
+      self.assertEqual(second["status"], "published")
+      parents = git("show", "-s", "--format=%P", second["commit_sha"]).split()
+      self.assertEqual(parents, [first_tip, second_source])
+      self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev-prebuilt").split()[0],
+                       second["commit_sha"])
+      with self.assertRaisesRegex(ValueError, "device_validation_status=not_performed"):
+        prebuilt_ref.publish_distribution_ref(repo, archive,
+          {**provenance(second_source), "device_validation_status": "passed"}, "dev", second_source)
