@@ -83,6 +83,8 @@ jobs:
     outputs:
       candidate_sha: ${{ steps.prepare.outputs.candidate_sha }}
       parent_sha: ${{ steps.prepare.outputs.parent_sha }}
+      stable_docs_ref: ${{ steps.prepare.outputs.stable_docs_ref }}
+      dev_docs_ref: ${{ steps.prepare.outputs.dev_docs_ref }}
       candidate_base_sha: ${{ steps.prepare.outputs.candidate_base_sha }}
       patched_sha: ${{ steps.prepare.outputs.patched_sha }}
       patchset_sha: ${{ steps.prepare.outputs.patchset_sha }}
@@ -126,6 +128,9 @@ jobs:
             +refs/heads/upstream:refs/remotes/origin/upstream \
             +refs/heads/dev:refs/remotes/origin/dev \
             +refs/heads/main:refs/remotes/origin/main || fail "Could not fetch permanent source branches."
+          stable_docs_ref=$(git rev-parse refs/remotes/origin/main) || fail "Could not resolve the stable documentation ref."
+          dev_docs_ref=$(git rev-parse refs/remotes/origin/dev) || fail "Could not resolve the dev documentation ref."
+          printf 'stable_docs_ref=%s\ndev_docs_ref=%s\n' "$stable_docs_ref" "$dev_docs_ref" >> "$GITHUB_OUTPUT"
           python3 scripts/narupilot/patch_docs.py validate \
             --stable-ref refs/remotes/origin/main \
             --dev-ref refs/remotes/origin/dev || fail "Patch documentation does not match the exact stable and dev channel refs."
@@ -407,6 +412,8 @@ jobs:
           CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
           BUNDLE_REQUIRED: ${{ needs.candidate.outputs.bundle_required }}
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
+          STABLE_DOCS_REF: ${{ needs.candidate.outputs.stable_docs_ref }}
+          DEV_DOCS_REF: ${{ needs.candidate.outputs.dev_docs_ref }}
         run: |
           set -euo pipefail
           if [[ "$BUNDLE_REQUIRED" == true ]]; then
@@ -415,6 +422,11 @@ jobs:
           fi
           git checkout --detach "$CANDIDATE_SHA"
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git fetch --no-tags origin \
+            +refs/heads/main:refs/remotes/origin/main \
+            +refs/heads/dev:refs/remotes/origin/dev
+          [[ "$(git rev-parse refs/remotes/origin/main)" == "$STABLE_DOCS_REF" ]] || { echo "::error::Stable documentation ref moved after candidate generation."; exit 1; }
+          [[ "$(git rev-parse refs/remotes/origin/dev)" == "$DEV_DOCS_REF" ]] || { echo "::error::Dev documentation ref moved after candidate generation."; exit 1; }
           git submodule update --init --recursive
           if git submodule status --recursive | grep -E '^[+-U]'; then
             echo "::error::Pinned recursive submodule is missing or mismatched."
@@ -447,6 +459,9 @@ jobs:
         run: python3 -m pytest openpilot/selfdrive/car/tests openpilot/selfdrive/controls/tests
 
       - name: narupilot patch and automation regression tests
+        env:
+          NARUPILOT_STABLE_REF: ${{ needs.candidate.outputs.stable_docs_ref }}
+          NARUPILOT_DEV_REF: ${{ needs.candidate.outputs.dev_docs_ref }}
         run: python3 -m unittest discover -s tests/narupilot -v
 
   arm64-agnos-build:
