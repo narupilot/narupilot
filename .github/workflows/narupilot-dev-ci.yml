@@ -181,5 +181,6 @@ jobs:
             end
           ' .github/workflows/narupilot-*.yml
           python3 -m compileall -q scripts/narupilot tests/narupilot
-          python3 scripts/narupilot/patch_docs.py validate
-          python3 -m unittest discover -s tests/narupilot -v
+          git fetch --no-tags narupilot +refs/heads/main:refs/remotes/narupilot/main
+          python3 scripts/narupilot/patch_docs.py validate --stable-ref refs/remotes/narupilot/main --dev-ref HEAD
+          NARUPILOT_STABLE_REF=refs/remotes/narupilot/main NARUPILOT_DEV_REF=HEAD python3 -m unittest discover -s tests/narupilot -v
