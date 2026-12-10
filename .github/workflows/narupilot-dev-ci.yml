@@ -4,6 +4,7 @@ on:
   push:
     branches: [dev]
   pull_request:
+    branches: [dev]
 
 concurrency:
   group: narupilot-dev-ci-${{ github.event.pull_request.number || github.sha }}
