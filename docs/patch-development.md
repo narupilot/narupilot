@@ -239,7 +239,10 @@ git fetch origin main dev
 .venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main --dev-ref HEAD
 .venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main --dev-ref HEAD
 
-.venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+# main 대상 PR
+NARUPILOT_STABLE_REF=HEAD NARUPILOT_DEV_REF=origin/dev .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+# dev 대상 PR
+NARUPILOT_STABLE_REF=origin/main NARUPILOT_DEV_REF=HEAD .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
 ```
 
 `render`는 stable은 `main/stable.series`, dev는 `dev/dev.series`에서 읽어 README 목록을 갱신합니다. 반대 채널 값은 같은 로컬 복사본에서 추정하지 않습니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 문서·자동화 회귀 검증만 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main과 dev 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
