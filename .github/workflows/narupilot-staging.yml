@@ -127,7 +127,7 @@ jobs:
             echo "- Verified official master tip: \`$rechecked_master\`"
             echo "- origin/upstream before intake: \`$mirror_before\`"
             echo "- Upstream mirror update required: \`$([[ "$source_sha" != "$mirror_before" ]] && echo true || echo false)\`"
-            echo "- comma four real-device validation: not performed; no device-test claim is made." >> "$GITHUB_STEP_SUMMARY"
+            echo "- comma four real-device validation: not performed; no device-test claim is made."
             echo "- Channel candidates: enabled (dev/stable jobs are independent)"
             echo "- Hugging Face: no access or writes"
           } >> "$GITHUB_STEP_SUMMARY"
