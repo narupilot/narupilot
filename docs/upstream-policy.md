@@ -95,11 +95,7 @@ source SHA나 patchset이 바뀔 때마다 관리자의 실기기 증빙과 수�
 
 안전 회귀 검증은 계속 필수입니다. CI 통과를 특정 차량의 실기기 호환성 증거로 간주하지 않으며, 실제 주행 또는 장치 설치는 별도 지시 없이 수행하지 않습니다.
 
-모든 외부 쓰기는 narupilot의 보호된 원격 ref에만 수행합니다. sunnypilot 및 Hugging Face LFS 저장소에는 쓰지 않습니다.
-
-## 실기기 적격성 및 외부 쓰기 제한
-
-GitHub Actions의 채널 산출물 검증은 실기기 적격성 승인을 의미하지 않습니다. comma four 배포는 정확한 채널, source SHA 및 patchset fingerprint에 묶인 하드웨어, AGNOS, 설치기, 롤백 및 요구되는 안전 검증 근거가 승인되기 전 차단합니다. 관련 source 또는 patchset이 변하면 이전 증거를 자동 재사용하지 않습니다.
+## 외부 쓰기 제한
 
 기존 sunnypilot Git/LFS 저장소와 외부 서비스에는 쓰지 않습니다. Git LFS 포인터/객체는 필요할 때 읽기만 허용하고 Hugging Face 업로드·동기화를 수행하지 않습니다. origin Git에는 기존 원본 LFS 포인터와 저작권·라이선스 고지를 보존합니다.
 
