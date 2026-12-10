@@ -185,7 +185,8 @@ class PatchDocumentationTests(unittest.TestCase):
       stable_branch="main-fixture", dev_branch="dev-fixture",
     )
     main_readme = (root / "README.md").read_text(encoding="utf-8")
-    dev_root = root.parent / "dev-view"
+    dev_root = root.parent / f"{root.name}-dev-view"
+    self.addCleanup(shutil.rmtree, dev_root, ignore_errors=True)
     self.run_git(root, "clone", "--quiet", "--shared", "--branch", "dev-fixture", str(root), str(dev_root))
     render_readme(
       dev_root, "origin/main-fixture", "HEAD",
