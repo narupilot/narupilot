@@ -505,6 +505,11 @@ def _parser() -> argparse.ArgumentParser:
   return parser
 
 
+def release_metadata_mismatches(actual: dict[str, object], expected: dict[str, object]) -> list[str]:
+  """Return metadata field names whose actual values differ from the verified release."""
+  return [key for key, value in expected.items() if actual.get(key) != value]
+
+
 def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha: str) -> None:
   """Publish only after the protected merge has been verified."""
   match = re.fullmatch(r"sunnypilot (v[A-Za-z0-9][A-Za-z0-9.+_-]*) \(staging\)", args.staging_version)
@@ -560,8 +565,27 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
       command.append("--prerelease")
     _run(command)
     release = lookup()
-  if not release or release["name"] != title or release["body"] != notes or release["prerelease"] != prerelease:
-    raise PublishError("existing release metadata differs from this verified publication")
+  if not release:
+    raise PublishError("release draft could not be read after creation")
+  expected_metadata = {"name": title, "body": notes, "prerelease": prerelease}
+  mismatches = release_metadata_mismatches(release, expected_metadata)
+  if mismatches and release.get("draft") is True:
+    # The exact version/channel/candidate tag was already verified against the
+    # protected merge above. Reconcile only this verified draft so a partial or
+    # eventually consistent create can resume without rebuilding the product.
+    print("Reconciling verified release draft metadata fields: " + ", ".join(mismatches))
+    _run([
+      "gh", "api", "-X", "PATCH", f"repos/{repo}/releases/{release['id']}",
+      "-f", f"name={title}", "-f", f"body={notes}",
+      "-F", f"prerelease={'true' if prerelease else 'false'}",
+    ])
+    release = lookup()
+    mismatches = release_metadata_mismatches(release or {}, expected_metadata)
+  if mismatches:
+    raise PublishError(
+      "existing release metadata differs from this verified publication; fields: "
+      + ", ".join(mismatches)
+    )
 
   def verified_assets(entry):
     assets = {}
@@ -581,8 +605,12 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
       raise PublishError("release draft is missing verified attachments")
     _run(["gh", "release", "edit", tag, "--repo", repo, "--draft=false", "--latest=false"])
   release = lookup()
-  if release["draft"] or set(verified_assets(release)) != set(expected):
-    raise PublishError("release publication could not be verified")
+  mismatches = release_metadata_mismatches(release or {}, expected_metadata)
+  if not release or release["draft"] or set(verified_assets(release)) != set(expected) or mismatches:
+    raise PublishError(
+      "release publication could not be verified"
+      + (f"; metadata fields: {', '.join(mismatches)}" if mismatches else "")
+    )
   print(f"Verified GitHub Release: {release['html_url']}")
 
 
