@@ -94,15 +94,27 @@ def _catalog(root: Path, ref: str | None = None) -> tuple[dict[str, list[dict]],
   return entries, selected
 
 
-def _version_link(patch_id: str, version: str | None) -> str:
+def _version_link(patch_id: str, version: str | None, local_versions: set[str], branch: str) -> str:
   if version is None:
     return "—"
   anchor = version.replace(".", "-")
-  return f"[{version}](docs/patches/{patch_id}.md#version-{anchor})"
+  if version in local_versions:
+    link = f"docs/patches/{patch_id}.md#version-{anchor}"
+  else:
+    link = f"https://github.com/narupilot/narupilot/blob/{branch}/docs/patches/{patch_id}.md#version-{anchor}"
+  return f"[{version}]({link})"
 
 
-def render_catalog_block(root: Path) -> str:
-  entries, selected = _catalog(root)
+def render_catalog_block(
+  root: Path,
+  stable_ref: str | None = None,
+  dev_ref: str | None = None,
+  stable_branch: str = "main",
+  dev_branch: str = "dev",
+) -> str:
+  entries, _ = _catalog(root)
+  _, stable_selection = _catalog(root, stable_ref)
+  _, dev_selection = _catalog(root, dev_ref)
   rows: dict[str, list[str]] = {"product": [], "operations": []}
   for patch_id in entries:
     path = root / DOC_ROOT / f"{patch_id}.md"
@@ -110,8 +122,12 @@ def render_catalog_block(root: Path) -> str:
     if metadata["id"] != patch_id:
       raise ValueError(f"{path}: metadata ID does not match catalog ID {patch_id}")
     category = metadata["category"]
-    stable = _version_link(patch_id, selected["stable"].get(patch_id))
-    dev = _version_link(patch_id, selected["dev"].get(patch_id))
+    stable = _version_link(
+      patch_id, stable_selection["stable"].get(patch_id), set(entries[patch_id]), stable_branch
+    )
+    dev = _version_link(
+      patch_id, dev_selection["dev"].get(patch_id), set(entries[patch_id]), dev_branch
+    )
     detail = f"[{metadata['name']}](docs/patches/{patch_id}.md)"
     rows[category].append(f"| `{patch_id}` | {detail} | {metadata['summary']} | {stable} | {dev} |")
   sections = []
