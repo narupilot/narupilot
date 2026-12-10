@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -184,6 +185,19 @@ def validate(root: Path = ROOT) -> list[str]:
         if heading not in block:
           errors.append(f"{path.relative_to(root)} {version_number}: missing section {heading}")
       record = versions[version_number]
+      relfile = record.get("file")
+      digest = record.get("sha256")
+      relpath = PurePosixPath(relfile) if isinstance(relfile, str) else PurePosixPath("/")
+      if relpath.is_absolute() or ".." in relpath.parts:
+        errors.append(f"{path.relative_to(root)} {version_number}: unsafe catalog patch path")
+      elif not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        errors.append(f"{path.relative_to(root)} {version_number}: invalid catalog SHA-256")
+      else:
+        patch_file = root / PATCH_ROOT.joinpath(*relpath.parts)
+        if not patch_file.is_file():
+          errors.append(f"{path.relative_to(root)} {version_number}: catalog patch file is missing")
+        elif hashlib.sha256(patch_file.read_bytes()).hexdigest() != digest:
+          errors.append(f"{path.relative_to(root)} {version_number}: patch file SHA-256 differs from catalog")
       deps = record.get("depends_on", [])
       expected_deps = ", ".join(f"`{dep}`" for dep in deps) if deps else "없음"
       dependency_section = block.split("### 의존성", 1)[-1].split("### ", 1)[0]
@@ -204,6 +218,34 @@ def validate(root: Path = ROOT) -> list[str]:
       source_commit = record.get("source_commit")
       if not isinstance(source_commit, str) or f"`{source_commit}`" not in block:
         errors.append(f"{path.relative_to(root)} {version_number}: source commit differs from catalog")
+
+  index_path = doc_dir / "README.md"
+  if not index_path.is_file():
+    errors.append(f"missing patch index: {DOC_ROOT / 'README.md'}")
+  else:
+    index_text = index_path.read_text(encoding="utf-8")
+    try:
+      product_section = index_text.split("## 제품 패치", 1)[1].split("## 내부 인프라·운영 정책 패치", 1)[0]
+      operations_section = index_text.split("## 내부 인프라·운영 정책 패치", 1)[1]
+      linked_targets = {urlsplit(link).path for link in LINK.findall(index_text) if not urlsplit(link).scheme}
+      expected_targets = {f"{patch_id}.md" for patch_id in entries}
+      if linked_targets != expected_targets:
+        errors.append("docs/patches/README.md patch ID links differ from catalog")
+      for patch_id in entries:
+        detail_path = doc_dir / f"{patch_id}.md"
+        if not detail_path.is_file():
+          continue
+        try:
+          category = _metadata(detail_path)["category"]
+        except (OSError, ValueError):
+          continue
+        expected_section = product_section if category == "product" else operations_section
+        other_section = operations_section if category == "product" else product_section
+        target = f"]({patch_id}.md)"
+        if expected_section.count(target) != 1 or target in other_section:
+          errors.append(f"docs/patches/README.md category or link differs for {patch_id}")
+    except IndexError:
+      errors.append("docs/patches/README.md product and operations headings are required")
 
   readme = root / "README.md"
   if not readme.is_file():
