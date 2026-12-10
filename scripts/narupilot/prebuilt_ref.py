@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -48,7 +49,11 @@ def extract_archive(archive: Path, destination: Path) -> None:
           elif part not in {"", "."}:
             stack.append(part)
       safe_members.append(member)
-    tf.extractall(destination, members=safe_members, filter="data")
+    try:
+      tf.extractall(destination, members=safe_members, filter="data")
+    except TypeError:
+      # Python versions before the extraction filter API use the explicit checks above.
+      tf.extractall(destination, members=safe_members)
 
 
 def git(*args: str, cwd: Path, env: dict[str, str] | None = None) -> str:
@@ -72,6 +77,89 @@ def prepare_tree(repo: Path, archive: Path, provenance: dict[str, str], temp: Pa
     raise ValueError("prebuilt tree contains a Git submodule gitlink")
   return git("write-tree", cwd=repo, env=env)
 
+
+
+CHANNEL_BRANCHES = {"dev": "dev-prebuilt", "stable": "main-prebuilt"}
+
+
+def deployment_branch(channel: str) -> str:
+  try:
+    return CHANNEL_BRANCHES[channel]
+  except KeyError as exc:
+    raise ValueError(f"unsupported deployment channel: {channel}") from exc
+
+
+def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, str],
+                             channel: str, published_merge_sha: str) -> dict[str, str]:
+  """Publish verified product bytes through a non-forced fast-forward deployment ref."""
+  import re
+
+  if channel not in CHANNEL_BRANCHES:
+    raise ValueError(f"unsupported deployment channel: {channel}")
+  if not re.fullmatch(r"[0-9a-f]{40}", published_merge_sha):
+    raise ValueError("published source merge SHA must be a full commit SHA")
+  if provenance.get("channel") != channel:
+    raise ValueError("artifact channel does not match deployment ref")
+  if provenance.get("device_validation_status") != "not_performed":
+    raise ValueError("artifact must explicitly record device_validation_status=not_performed")
+  for key, pattern in (("candidate_sha", r"[0-9a-f]{40}"), ("source_sha", r"[0-9a-f]{40}"),
+                       ("staging_sha", r"[0-9a-f]{40}"), ("patchset_sha", r"[0-9a-f]{64}"),
+                       ("artifact_sha256", r"[0-9a-f]{64}")):
+    if not re.fullmatch(pattern, str(provenance.get(key, ""))):
+      raise ValueError(f"verified provenance {key} is missing or malformed")
+  branch = deployment_branch(channel)
+  archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+  if provenance["artifact_sha256"] != archive_digest:
+    raise ValueError("artifact archive bytes do not match the provenance SHA-256")
+  git("cat-file", "-e", f"{published_merge_sha}^{{commit}}", cwd=repo)
+  with tempfile.TemporaryDirectory(prefix="narupilot-deploy-ref-") as td:
+    temp = Path(td)
+    tree = prepare_tree(repo, archive, {**provenance, "published_merge_sha": published_merge_sha,
+                                       "deployment_branch": branch}, temp)
+  remote_ref = f"refs/heads/{branch}"
+  listing = git("ls-remote", "--heads", "origin", remote_ref, cwd=repo)
+  old_sha = listing.split()[0] if listing.strip() else ""
+  parents: list[str] = []
+  if old_sha:
+    git("fetch", "--no-tags", "origin", f"+{remote_ref}:refs/remotes/narupilot/deployment", cwd=repo)
+    old_sha = git("rev-parse", "refs/remotes/narupilot/deployment", cwd=repo)
+    old_tree = git("rev-parse", f"{old_sha}^{{tree}}", cwd=repo)
+    old_message = git("show", "-s", "--format=%B", old_sha, cwd=repo)
+    if old_tree == tree and f"Narupilot-Merge-SHA: {published_merge_sha}" in old_message:
+      return {"branch": branch, "commit_sha": old_sha, "status": "unchanged"}
+    old_metadata = json.loads(git("show", f"{old_sha}:narupilot-release.json", cwd=repo))
+    previous_merge = old_metadata.get("published_merge_sha")
+    if not isinstance(previous_merge, str) or not re.fullmatch(r"[0-9a-f]{40}", previous_merge):
+      raise ValueError("existing deployment ref has no valid source-merge provenance")
+    git("merge-base", "--is-ancestor", previous_merge, published_merge_sha, cwd=repo)
+    parents.append(old_sha)
+  parents.append(published_merge_sha)
+  message = "\n".join([
+    f"narupilot: publish verified {channel} prebuilt",
+    "",
+    f"Narupilot-Channel: {channel}",
+    f"Narupilot-Candidate-SHA: {published_merge_sha}",
+    f"Narupilot-Merge-SHA: {published_merge_sha}",
+    f"Narupilot-Source-SHA: {provenance['source_sha']}",
+    f"Narupilot-Staging-SHA: {provenance['staging_sha']}",
+    f"Narupilot-Patchset-SHA: {provenance['patchset_sha']}",
+    f"Narupilot-Artifact-SHA256: {provenance['artifact_sha256']}",
+    "Narupilot-Device-Validation: not_performed",
+  ])
+  commit_args = ["-c", "user.name=narupilot automation", "-c",
+                 "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                 "commit-tree", tree]
+  for parent in parents:
+    commit_args.extend(["-p", parent])
+  commit_args.extend(["-m", message])
+  commit_sha = git(*commit_args, cwd=repo)
+  # This is intentionally a normal push. A race, non-fast-forward update, or
+  # branch protection rejection fails closed and leaves the last good ref intact.
+  git("push", "origin", f"{commit_sha}:{remote_ref}", cwd=repo)
+  observed = git("ls-remote", "--heads", "origin", remote_ref, cwd=repo).split()
+  if not observed or observed[0] != commit_sha:
+    raise RuntimeError("deployment ref did not resolve to the exact verified commit after push")
+  return {"branch": branch, "commit_sha": commit_sha, "status": "published"}
 
 def main() -> int:
   parser = argparse.ArgumentParser()
