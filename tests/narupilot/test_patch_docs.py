@@ -43,7 +43,8 @@ class PatchDocumentationTests(unittest.TestCase):
     start = content.index("<!-- narupilot-patch-catalog:start -->")
     end = content.index("<!-- narupilot-patch-catalog:end -->", start)
     path.write_text(content[:start] + "\n\nold table\n\n" + content[end:], encoding="utf-8")
-    self.assertTrue(any("README.md patch catalog is stale" in error for error in validate(root)))
+    errors = validate(root)
+    self.assertTrue(any("README.md patch catalog is stale" in error for error in errors), repr(errors))
 
   def test_broken_local_patch_link_is_reported(self) -> None:
     temporary, root = self.copy_fixture()
@@ -52,8 +53,8 @@ class PatchDocumentationTests(unittest.TestCase):
     content = path.read_text().replace("1.0.0.patch", "missing.patch", 1)
     path.write_text(content, encoding="utf-8")
     errors = validate(root)
-    self.assertTrue(any("patch file link differs from catalog" in error for error in errors))
-    self.assertTrue(any("broken link" in error for error in errors))
+    self.assertTrue(any("patch file link differs from catalog" in error for error in errors), repr(errors))
+    self.assertTrue(any("broken link" in error for error in errors), repr(errors))
 
 
 if __name__ == "__main__":
