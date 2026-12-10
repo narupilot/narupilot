@@ -72,7 +72,8 @@ class PatchDocumentationTests(unittest.TestCase):
       "category: product\n"
       "name: Test channel patch\n"
       "summary: Fixture for channel catalog union.\n"
-      "-->\n",
+      "-->\n"
+      "## 버전 1.0.0\n",
       encoding="utf-8",
     )
     series = root / "narupilot/patches/dev.series"
@@ -94,6 +95,8 @@ class PatchDocumentationTests(unittest.TestCase):
     target.write_bytes(source.read_bytes())
     entry["versions"].append(updated)
     self.write_catalog(root, catalog)
+    detail = root / "docs/patches/0001-branding.md"
+    detail.write_text(detail.read_text(encoding="utf-8") + chr(10) + "## 버전 1.1.0" + chr(10), encoding="utf-8")
     series = root / "narupilot/patches/dev.series"
     lines = series.read_text(encoding="utf-8").splitlines()
     lines = ["0001-branding@1.1.0" if line == "0001-branding@1.0.0" else line for line in lines]
