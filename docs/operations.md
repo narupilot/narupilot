@@ -7,7 +7,7 @@
 - staging 수용, 기준선 재빌드와 쓰기 권한을 가진 workflow는 GitHub의 `main`에서만 실행합니다. `narupilot-automation` environment의 `NARUPILOT_AUTOMATION_TOKEN`은 신뢰된 main job에서 필요한 ref/tag 쓰기에만 사용합니다.
 - 예약·수동 staging intake는 같은 workflow 경로를 사용합니다. 수동 실행은 현재 staging SHA 일치만 확인합니다. 임의 source SHA, 패치 집합, 채널·대상 ref 또는 검증 생략 값을 입력할 수 없습니다.
 - 실패, 취소, 필수 검증 누락, 입력 경쟁 변경은 게시 실패로 처리합니다. 기존 정상 source ref와 artifact를 유지하고, 보호 규칙 완화나 force push를 사용하지 않습니다.
-- comma four 설치·업데이트와 실기기 배포 적격성은 차단 상태입니다. Linux 또는 ARM64/AGNOS 빌드 통과만으로 이 게이트를 열지 않습니다.
+- 채널별 자동 검증이 통과하면 해당 `*-prebuilt` 배포 ref와 공개 릴리스를 갱신합니다. provenance는 실기기 검증을 수행하지 않았음을 `device_validation_status: not_performed`로 표시하며, CI 성공을 실기기 시험으로 표현하지 않습니다.
 
 2026-12-09에 확인된 운영 hold는 [관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`](https://github.com/narupilot/narupilot/blob/main/narupilot/deployment/staging-baseline.json)입니다. ledger의 마지막 승인 source는 `7892ef827a7be3f86205ee77cd4599aae2d72d63`이고, 관측된 staging은 `1fabc6d385224166e7b0541a147b02f034be1d66`에서 이전 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킵니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향이 해소됐다고 보기는 부족합니다. 이 hold는 안전 검토와 명시적 승인 전까지 유지합니다.
 
@@ -86,7 +86,7 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 
 실패·취소·미실행 검증이 있으면 해당 채널 publisher가 도달하지 않았는지 확인하고 마지막 정상 산출물을 유지합니다. ARM64 job 내부 임시 archive와 최종 artifact를 혼동하지 않습니다. 최종 artifact의 `SHA256SUMS`를 내려받은 바이트와 대조하고, provenance의 채널·candidate·source·staging·patchset 값을 같은 run과 비교합니다. 불일치 artifact는 설치하지 않고 Actions run과 파일을 보존합니다.
 
-[`device-eligibility.json` on `main`](https://github.com/narupilot/narupilot/blob/main/narupilot/deployment/device-eligibility.json) 게이트가 false인 동안 `dev-prebuilt`/`main-prebuilt` 기기 배포 ref는 만들어지지 않아야 합니다. 어떤 artifact도 comma four에 설치하지 않습니다.
+`dev-prebuilt`/`main-prebuilt`은 검증된 채널 산출물에서만 생성·갱신됩니다. publisher는 신뢰된 main workflow에서 정확한 채널 artifact와 source merge SHA를 검증한 뒤 일반 non-force push를 사용합니다. 경쟁 push나 보호 규칙 거부 시 실패하며 이전 ref를 유지합니다. 산출물 메타데이터는 `device_validation_status: not_performed`를 기록합니다. comma four에서 실제 설치·업데이트·롤백까지 확인하는 자동/실기기 검증은 현재 없습니다.
 
 ## 장애 대응
 
@@ -104,4 +104,4 @@ staging intake와 accepted-baseline rebuild는 같은 비취소 동시성 lifecy
 
 개발자가 안전한 temporary Git fixture 검증을 수행할 때는 [패치 개발 안내](patch-development.md)의 fixture 명령을 사용합니다. `tests/narupilot` 테스트는 격리 저장소와 임시 파일을 사용하며 원격 브랜치, 운영 ledger, GitHub artifact, Actions publisher 또는 실기기를 수정하지 않습니다.
 
-fixture 또는 dry-run의 성공은 staging 수용, 채널 게시, 실제 ARM64/AGNOS 원격 산출물 혹은 실기기 적격성 성공을 의미하지 않습니다. 각 범위는 실제 신뢰된 Actions 실행과 별도 승인 증거로 확인합니다.
+fixture 또는 dry-run의 성공은 staging 수용, 실제 원격 채널 게시 또는 실기기 호환성 검증을 의미하지 않습니다. 배포 ref의 Git 계보·fast-forward·멱등성은 fixture에서 검증하며, 실제 채널 게시만 신뢰된 Actions 실행으로 입증됩니다. 실기기 검증을 수행하지 않은 상태는 artifact provenance에 그대로 기록합니다.
