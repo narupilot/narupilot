@@ -34,7 +34,7 @@ Python은 `pyproject.toml`이 요구하는 3.12 버전을 사용합니다. LFS s
 
 ## 작업 브랜치와 제품 트리 준비
 
-PR 기준 브랜치는 `dev`입니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
+PR 기준 브랜치는 `dev`입니다. 동일 저장소의 ready-for-review PR은 dev Linux CI 통과 후 trusted main `workflow_run` 컨트롤러가 현재 검증된 head SHA를 확인해 일반 merge 기반 auto-merge에 등록합니다. 운영 문서 PR도 main 대상 필수 검증과 같은 컨트롤러 경로를 따르며, main 대상 stable 편입은 명시 지시가 기록된 경우에만 허용 maintainer 목록에 의해 등록됩니다. 실패한 검사, 오래된 SHA, fork PR은 등록되지 않습니다. CI workflow, 자동 병합 컨트롤러, `scripts/narupilot/**`, `tests/narupilot/**` 같은 검증 신뢰 경로를 변경하는 PR은 자동 등록되지 않으며 독립 관리 검토가 필요합니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
 
 ```sh
 git fetch origin --prune
@@ -221,6 +221,32 @@ git push --set-upstream origin "$BRANCH"
 
 GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패치 ID·버전·SHA-256, 변경 요약, 의존성, 제품 기준선 SHA, 실제 로컬 테스트 결과, 안전 영향과 추가 검증 계획을 적습니다. PR의 정확한 head SHA에서 필수 Linux CI가 성공했는지 확인합니다. 채널 빌드는 staging intake 또는 승인된 baseline rebuild 이후 수행되므로 PR CI만으로 ARM64/AGNOS 채널 산출물 검증을 완료했다고 보지 않습니다. 실행이 없거나 실패·취소된 검증은 통과로 간주하지 않습니다. 실패 상세와 충돌한 upstream 경로를 기록하고 수정 버전을 새 버전으로 제출합니다.
 
+## 패치 상세 명세와 README 목록
+
+새 패치 ID를 등록하거나 기존 패치 ID에 새 버전을 추가할 때는 `docs/patches/<패치-id>.md`를 함께 갱신합니다. 명세에는 분류(제품 또는 내부 인프라·운영), 이름, 간략 설명, 개발 목적, 작동 원리, 변경 범위, 카탈로그에 등록된 각 버전의 변경 내용·의존성·안전 영향·검증 결과·실제 `.patch` 파일 링크를 기록합니다. 버전 선택과 승인 상태를 설명 문서에 독립적으로 복제하지 않습니다. `catalog.json`과 해당 채널 `series`가 선택 버전의 기준이며, README 표는 문서 메타데이터와 채널 선택을 연결한 검토용 목록입니다. 공개 릴리스 반영 여부는 GitHub Releases에서 따로 확인합니다.
+
+문서 명세는 현재 브랜치 카탈로그의 모든 patch ID와 버전을 빠짐없이 포함해야 합니다. README는 main과 dev 카탈로그의 ID 합집합으로 행을 만들고, stable 열은 main의 `stable.series`, dev 열은 dev의 `dev.series`를 각각 읽습니다. 작업 브랜치에 상대 채널 전용 패치 명세가 없으면 해당 채널 브랜치의 상세 명세 링크를 사용합니다. 안정 승인, 채널 선택 및 실제 공개 릴리스는 서로 다른 상태이므로 문서에 합쳐 표시하지 않습니다.
+
+새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. README의 두 버전 열은 PR 대상 브랜치와 반대 채널의 실제 기준 브랜치에서 읽습니다. 원격 기준을 먼저 가져온 뒤 대상별 명령을 실행합니다.
+
+```sh
+git fetch origin main dev
+# PR 대상이 main일 때
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref HEAD --dev-ref origin/dev
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref origin/dev
+
+# PR 대상이 dev일 때
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main --dev-ref HEAD
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main --dev-ref HEAD
+
+# main 대상 PR
+NARUPILOT_STABLE_REF=HEAD NARUPILOT_DEV_REF=origin/dev .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+# dev 대상 PR
+NARUPILOT_STABLE_REF=origin/main NARUPILOT_DEV_REF=HEAD .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+```
+
+`render`는 stable은 `main/stable.series`, dev는 `dev/dev.series`에서 읽어 README 목록을 갱신합니다. 반대 채널 값은 같은 로컬 복사본에서 추정하지 않습니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 문서·자동화 회귀 검증만 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main과 dev 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
+
 ## Stable 승인 PR
 
 개발 PR 병합과 dev 채널 검증은 stable 승인이 아닙니다. 패치 개발자는 stable 승인 메타데이터나 `stable.series`를 dev PR에서 직접 변경하지 않습니다. 관리자는 main 대상 PR로 정확히 검증된 버전을 선택하며, 읽기 전용 승인 검증이 현재 dev에서 확인한 패치 바이트·SHA-256·의존성과 일치하는지 확인합니다. 일반적인 편입 절차는 다음과 같습니다.
@@ -293,3 +319,24 @@ PY
 ```sh
 git worktree remove "$PRODUCT_TREE"
 ```
+
+
+## PR 자동 병합
+
+개발 PR과 운영 PR은 검증을 자동 대기열에 연결합니다. PR은 같은 narupilot 저장소의 브랜치에서 열고, 개발 변경은 반드시 `dev`를 대상으로 합니다. `main` PR은 사용자가 stable 편입을 명시적으로 지시했거나 운영 파일의 main 동기화가 필요한 경우에만 만듭니다.
+
+- dev PR의 필수 체크는 `Linux build, patch replay and regression tests`입니다. 최신 `dev` 대상 커밋으로 통합 검증이 성공한 뒤 일반 merge commit으로 자동 병합됩니다.
+- stable 편입과 main 운영 파일 PR은 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 통과해야 합니다. stable 체크는 stable 카탈로그 변경이 없으면 적용 가능 여부만 검사하고, stable 변경 PR에서는 현재 dev의 정확한 성공 push, 불변 patch 바이트·해시·의존성, 승인 정책과 전체 재생을 검사합니다.
+- main PR의 자동 병합은 신뢰된 maintainer 작성자만 자동 등록합니다. stable 편입 요청을 담은 main PR이 그 명시적 요청의 감사 기록이며, 검증 통과 후 별도의 GitHub 승인 클릭은 필요하지 않습니다. 목록을 바꿀 때는 [.github/workflows/narupilot-pr-automerge.yml](../.github/workflows/narupilot-pr-automerge.yml)의 `TRUSTED_MAIN_PR_AUTHORS`를 함께 검토합니다.
+- 운영 문서만 바꾼 PR도 main 전용 읽기 전용 코드 검증을 받습니다. 변경된 PR head SHA가 바뀌면 새 SHA에 필수 검증이 다시 수행되어야 합니다.
+- PR 자동 등록은 GitHub의 기본 `main` workflow에서 실행되는 제한된 `pull_request_target`입니다. PR 브랜치를 체크아웃하거나 실행하지 않고, 같은 저장소·지원 대상·신뢰된 main 작성자인지 확인한 뒤 `--auto --merge`만 요청합니다. 병합 자체는 GitHub의 필수 ruleset과 체크가 결정합니다.
+- 실패, 누락 체크, 오래된 head, 충돌, draft, 외부 fork 또는 신뢰되지 않은 main 작성자는 자동 병합하지 않습니다. PR을 수정하고 동일 검증을 다시 통과시킵니다. 보호 규칙을 우회하거나 merge method를 바꾸지 않습니다.
+
+병합 상태는 다음 읽기 전용 명령으로 확인할 수 있습니다.
+
+```sh
+gh pr view <PR번호> --repo narupilot/narupilot \
+  --json state,baseRefName,headRefName,headRefOid,autoMergeRequest,mergeStateStatus,statusCheckRollup
+```
+
+`autoMergeRequest`가 설정되면 GitHub가 필요한 체크와 branch 최신성을 기다리는 중입니다. 체크가 실패하거나 main이 갱신되면 자동 병합은 대기 상태로 남습니다. 기존 병합 이후 빌드·게시 workflow가 `GITHUB_TOKEN`으로 발생한 push 이벤트에 의존하지 않으며, 게시 여부는 채널 pipeline 결과로 따로 확인합니다.
