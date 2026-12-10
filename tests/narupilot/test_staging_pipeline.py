@@ -384,6 +384,13 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       (payload / "bin/device").write_text("build two\n", encoding="utf-8")
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(payload, arcname=".")
+      with self.assertRaisesRegex(RuntimeError, "simulated source race"):
+        prebuilt_ref.publish_distribution_ref(
+          repo, archive, provenance(upstream_two), "dev", second_merge,
+          before_push=lambda: (_ for _ in ()).throw(RuntimeError("simulated source race")),
+        )
+      self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev-prebuilt").split()[0],
+                       first_tip)
       second = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_two), "dev", second_merge)
       self.assertEqual(second["status"], "published")
       parents = git("show", "-s", "--format=%P", second["commit_sha"]).split()
