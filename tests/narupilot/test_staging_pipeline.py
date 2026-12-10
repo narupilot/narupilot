@@ -335,7 +335,9 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       (repo / "source.txt").write_text("source one\n", encoding="utf-8")
       git("add", "source.txt")
       git("commit", "-m", "source one")
-      first_source = git("rev-parse", "HEAD")
+      upstream_one = git("rev-parse", "HEAD")
+      git("commit", "--allow-empty", "-m", "published channel merge one")
+      first_merge = git("rev-parse", "HEAD")
       git("push", "origin", "HEAD:refs/heads/main")
 
       archive = root / "prebuilt.tar.gz"
@@ -354,32 +356,34 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
           "artifact_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
           "device_validation_status": "not_performed",
         }
-      first = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(first_source), "dev", first_source)
+      first = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_one), "dev", first_merge)
       self.assertEqual(first["branch"], "dev-prebuilt")
       self.assertEqual(first["status"], "published")
       first_tip = first["commit_sha"]
       first_parents = git("show", "-s", "--format=%P", first_tip).split()
-      self.assertEqual(first_parents, [first_source])
+      self.assertEqual(first_parents, [first_merge])
       self.assertIn('"device_validation_status": "not_performed"',
                     git("show", f"{first_tip}:narupilot-release.json"))
 
-      same = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(first_source), "dev", first_source)
+      same = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_one), "dev", first_merge)
       self.assertEqual(same, {"branch": "dev-prebuilt", "commit_sha": first_tip, "status": "unchanged"})
 
       (repo / "source.txt").write_text("source two\n", encoding="utf-8")
       git("add", "source.txt")
       git("commit", "-m", "source two")
-      second_source = git("rev-parse", "HEAD")
+      upstream_two = git("rev-parse", "HEAD")
+      git("commit", "--allow-empty", "-m", "published channel merge two")
+      second_merge = git("rev-parse", "HEAD")
       git("push", "origin", "HEAD:refs/heads/main")
       (payload / "bin/device").write_text("build two\n", encoding="utf-8")
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(payload, arcname=".")
-      second = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(second_source), "dev", second_source)
+      second = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_two), "dev", second_merge)
       self.assertEqual(second["status"], "published")
       parents = git("show", "-s", "--format=%P", second["commit_sha"]).split()
-      self.assertEqual(parents, [first_tip, second_source])
+      self.assertEqual(parents, [first_tip, second_merge])
       self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev-prebuilt").split()[0],
                        second["commit_sha"])
       with self.assertRaisesRegex(ValueError, "device_validation_status=not_performed"):
         prebuilt_ref.publish_distribution_ref(repo, archive,
-          {**provenance(second_source), "device_validation_status": "passed"}, "dev", second_source)
+          {**provenance(upstream_two), "device_validation_status": "passed"}, "dev", second_merge)
