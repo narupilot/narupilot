@@ -59,7 +59,7 @@ class PatchDocumentationTests(unittest.TestCase):
     self.addCleanup(temporary.cleanup)
     path = root / "docs/patches/README.md"
     content = path.read_text()
-    content = content.replace("- [0001-branding — narupilot UI 워드마크](0001-branding.md)\\n", "", 1)
+    content = content.replace("- [0001-branding — narupilot UI 워드마크](0001-branding.md)" + chr(10), "", 1)
     path.write_text(content, encoding="utf-8")
     errors = validate(root)
     self.assertTrue(any("patch ID links differ from catalog" in error for error in errors), repr(errors))
