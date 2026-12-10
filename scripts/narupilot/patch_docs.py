@@ -269,10 +269,29 @@ def validate(root: Path = ROOT) -> list[str]:
   return errors
 
 
+def render_readme(root: Path = ROOT) -> None:
+  readme = root / "README.md"
+  content = readme.read_text(encoding="utf-8")
+  if content.count(START) != 1 or content.count(END) != 1:
+    raise ValueError("README.md must contain one patch catalog marker pair")
+  before, remainder = content.split(START, 1)
+  _, after = remainder.split(END, 1)
+  block = render_catalog_block(root)
+  readme.write_text(f"{before}{START}\n\n{block}\n\n{END}{after}", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
   args = argv if argv is not None else sys.argv[1:]
+  if args == ["render"]:
+    try:
+      render_readme()
+    except (OSError, ValueError) as exc:
+      print(f"patch-docs: {exc}", file=sys.stderr)
+      return 1
+    print("patch-docs: README patch catalog rendered from this branch's catalog and series")
+    return 0
   if args != ["validate"]:
-    print("usage: patch_docs.py validate", file=sys.stderr)
+    print("usage: patch_docs.py render|validate", file=sys.stderr)
     return 2
   errors = validate()
   if errors:
