@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "narupilot"))
-from patch_docs import END, START, validate  # noqa: E402
+from patch_docs import END, START, render_readme, validate  # noqa: E402
 
 
 class PatchDocumentationTests(unittest.TestCase):
@@ -27,6 +27,17 @@ class PatchDocumentationTests(unittest.TestCase):
 
   def test_repository_patch_documentation_matches_catalog_and_series(self) -> None:
     self.assertEqual(validate(ROOT), [])
+
+  def test_render_rebuilds_readme_from_branch_series(self) -> None:
+    temporary, root = self.copy_fixture()
+    self.addCleanup(temporary.cleanup)
+    path = root / "README.md"
+    content = path.read_text(encoding="utf-8")
+    start = content.index(START)
+    end = content.index(END, start)
+    path.write_text(content[:start] + START + "\\n\\nold table\\n\\n" + content[end:], encoding="utf-8")
+    render_readme(root)
+    self.assertEqual(validate(root), [])
 
   def test_missing_version_section_is_reported(self) -> None:
     temporary, root = self.copy_fixture()
