@@ -2,7 +2,7 @@ name: narupilot stable patch approval CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, main-source]
 
 concurrency:
   group: narupilot-stable-approval-${{ github.event.pull_request.number }}
@@ -35,11 +35,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           APPROVER: ${{ github.event.pull_request.user.login }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          [[ "$GITHUB_BASE_REF" == main ]] || { echo "::error::Stable approval PRs must target main."; exit 1; }
+          case "$DEFAULT_BRANCH:$GITHUB_BASE_REF" in
+            main:main|main-source:main-source) ;;
+            *) echo "::error::Stable approval PR base does not match the current trusted source layout."; exit 1 ;;
+          esac
           [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]]
           mapfile -t changed < <(git diff --name-only "$BASE_SHA...$HEAD_SHA")
           if ! printf '%s\n' "${changed[@]}" | grep -Eq '^narupilot/patches/(catalog\.json|stable\.series|versions/)'; then
@@ -47,16 +51,31 @@ jobs:
             exit 0
           fi
 
+          case "$DEFAULT_BRANCH" in
+            main) dev_branch=dev; dev_ref=refs/remotes/origin/dev ;;
+            main-source) dev_branch=dev-source; dev_ref=refs/remotes/origin/dev-source ;;
+            *) echo "::error::Unknown default branch; refusing stable approval validation."; exit 1 ;;
+          esac
           git fetch --no-tags origin \
-            +refs/heads/dev:refs/remotes/origin/dev \
+            "+refs/heads/$dev_branch:$dev_ref" \
             +refs/heads/upstream:refs/remotes/origin/upstream
-          DEV_SHA=$(git rev-parse refs/remotes/origin/dev)
+          DEV_SHA=$(git rev-parse "$dev_ref")
           UPSTREAM_SHA=$(git rev-parse refs/remotes/origin/upstream)
           [[ "$DEV_SHA" =~ ^[0-9a-f]{40}$ && "$UPSTREAM_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::Fetched dev or upstream ref is not a full commit SHA."; exit 1;
           }
 
           runs_file="$RUNNER_TEMP/dev-ci-runs.json"
+          export DEV_BRANCH="$dev_branch"
+          export ALLOW_PRE_RENAME_DEV_BRANCH="false"
+          if [[ "$DEFAULT_BRANCH" == "main-source" && "$dev_branch" == "dev-source" ]]; then
+            # The successful push CI run is attached to the exact same source
+            # commit under the pre-rename branch name. Renaming a ref does not
+            # create a new push workflow run, so accept that immutable run only
+            # when its SHA still equals the current dev-source head.
+            ALLOW_PRE_RENAME_DEV_BRANCH="true"
+          fi
+          export ALLOW_PRE_RENAME_DEV_BRANCH
           gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/445609327/runs" \
             -f "head_sha=$DEV_SHA" -f event=push -F per_page=100 > "$runs_file"
           dev_run_id=$(python3 - "$runs_file" "$DEV_SHA" "$GITHUB_OUTPUT" <<'PY'
@@ -67,7 +86,10 @@ jobs:
           sha = sys.argv[2]
           matches = [run for run in runs if (
             run.get("workflow_id") == 445609327
-            and run.get("head_branch") == "dev"
+            and (
+              run.get("head_branch") == os.environ["DEV_BRANCH"]
+              or (os.environ["ALLOW_PRE_RENAME_DEV_BRANCH"] == "true" and run.get("head_branch") == "dev")
+            )
             and run.get("head_sha") == sha
             and run.get("event") == "push"
             and run.get("status") == "completed"

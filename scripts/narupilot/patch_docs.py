@@ -114,8 +114,8 @@ def render_catalog_block(
   root: Path,
   stable_ref: str | None = None,
   dev_ref: str | None = None,
-  stable_branch: str = "main",
-  dev_branch: str = "dev",
+  stable_branch: str = "main-source",
+  dev_branch: str = "dev-source",
 ) -> str:
   local_entries, _ = _catalog(root)
   stable_entries, stable_selection = _catalog(root, stable_ref)
@@ -188,7 +188,7 @@ def _check_links(root: Path, paths: list[Path]) -> list[str]:
   return errors
 
 
-def validate(root: Path = ROOT, stable_ref: str | None = None, dev_ref: str | None = None, stable_branch: str = "main", dev_branch: str = "dev") -> list[str]:
+def validate(root: Path = ROOT, stable_ref: str | None = None, dev_ref: str | None = None, stable_branch: str = "main-source", dev_branch: str = "dev-source") -> list[str]:
   errors = []
   try:
     entries, _ = _catalog(root)
@@ -321,8 +321,8 @@ def render_readme(
   root: Path = ROOT,
   stable_ref: str | None = None,
   dev_ref: str | None = None,
-  stable_branch: str = "main",
-  dev_branch: str = "dev",
+  stable_branch: str = "main-source",
+  dev_branch: str = "dev-source",
 ) -> None:
   readme = root / "README.md"
   content = readme.read_text(encoding="utf-8")
@@ -339,8 +339,8 @@ def main(argv: list[str] | None = None) -> int:
   parser.add_argument("command", choices=("render", "validate"))
   parser.add_argument("--stable-ref")
   parser.add_argument("--dev-ref")
-  parser.add_argument("--stable-branch", default="main")
-  parser.add_argument("--dev-branch", default="dev")
+  parser.add_argument("--stable-branch", default="main-source")
+  parser.add_argument("--dev-branch", default="dev-source")
   args = parser.parse_args(argv)
   if args.command == "render":
     try:

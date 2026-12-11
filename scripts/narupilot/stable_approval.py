@@ -21,7 +21,9 @@ CATALOG = "narupilot/patches/catalog.json"
 STABLE_SERIES = "narupilot/patches/stable.series"
 DEV_SERIES = "narupilot/patches/dev.series"
 VERSIONS_ROOT = "narupilot/patches/versions/"
-ALLOWED_CHANGED = {CATALOG, STABLE_SERIES}
+# README.md is the generated channel-selection view. Its contents are checked
+# against both exact channel series by the read-only main operations PR check.
+ALLOWED_CHANGED = {CATALOG, STABLE_SERIES, "README.md"}
 
 
 class ApprovalError(ValueError):

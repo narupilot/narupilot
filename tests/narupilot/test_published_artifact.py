@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+import tarfile
 import unittest
 from unittest.mock import patch
 
@@ -15,7 +17,13 @@ class PublishedArtifactTests(unittest.TestCase):
   def setUp(self) -> None:
     self.temp = tempfile.TemporaryDirectory(prefix="narupilot-published-artifact-")
     self.directory = Path(self.temp.name)
-    self.archive = b"prebuilt fixture"
+    archive_file = self.directory / "fixture.tar.gz"
+    with tarfile.open(archive_file, "w:gz") as archive:
+      marker = b'{"schema_version":1,"channel":"stable"}\n'
+      member = tarfile.TarInfo("./narupilot-channel.json")
+      member.size = len(marker)
+      archive.addfile(member, io.BytesIO(marker))
+    self.archive = archive_file.read_bytes()
     archive_sha = hashlib.sha256(self.archive).hexdigest()
     self.provenance = {
       "channel": "stable", "candidate_sha": "a" * 40, "published_merge_sha": "b" * 40,
@@ -23,6 +31,7 @@ class PublishedArtifactTests(unittest.TestCase):
       "staging_version": "sunnypilot v2026.003.000 (staging)",
       "device_validation_status": "not_performed", "linux_ci": "passed",
       "arm64_agnos_build": "passed", "artifact_sha256": archive_sha, "workflow_run_id": "101",
+      "runtime_channel_schema": 1,
     }
     self.payloads = {
       "prebuilt.tar.gz": self.archive,
@@ -68,6 +77,41 @@ class PublishedArtifactTests(unittest.TestCase):
     self.assertEqual(result["release_id"], 12)
     self.assertEqual(result["workflow_run_id"], "101")
     self.assertEqual((self.directory / "assets/prebuilt.tar.gz").read_bytes(), self.archive)
+
+  def test_runtime_channel_marker_must_match_release_channel(self) -> None:
+    archive_file = self.directory / "wrong.tar.gz"
+    with tarfile.open(archive_file, "w:gz") as archive:
+      marker = b'{"schema_version":1,"channel":"dev"}\n'
+      member = tarfile.TarInfo("./narupilot-channel.json")
+      member.size = len(marker)
+      archive.addfile(member, io.BytesIO(marker))
+    self.archive = archive_file.read_bytes()
+    digest = hashlib.sha256(self.archive).hexdigest()
+    self.provenance["artifact_sha256"] = digest
+    self.payloads["prebuilt.tar.gz"] = self.archive
+    self.payloads["provenance.json"] = json.dumps(self.provenance, sort_keys=True).encode()
+    self.payloads["SHA256SUMS"] = f"{digest}  prebuilt.tar.gz\n".encode()
+    self.assets = [{"name": name, "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+                   for name, data in self.payloads.items()]
+    self.release["assets"] = self.assets
+    with patch.object(published_artifact, "_run", side_effect=self.run_api):
+      with self.assertRaisesRegex(published_artifact.PublishedArtifactError, "runtime channel marker"):
+        self.verify(self.directory / "assets-wrong-channel")
+
+  def test_legacy_release_without_runtime_contract_remains_verifiable(self) -> None:
+    self.archive = b"immutable artifact from before runtime channel schema"
+    self.provenance.pop("runtime_channel_schema")
+    digest = hashlib.sha256(self.archive).hexdigest()
+    self.provenance["artifact_sha256"] = digest
+    self.payloads["prebuilt.tar.gz"] = self.archive
+    self.payloads["provenance.json"] = json.dumps(self.provenance, sort_keys=True).encode()
+    self.payloads["SHA256SUMS"] = f"{digest}  prebuilt.tar.gz\n".encode()
+    self.assets = [{"name": name, "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+                   for name, data in self.payloads.items()]
+    self.release["assets"] = self.assets
+    with patch.object(published_artifact, "_run", side_effect=self.run_api):
+      result = self.verify(self.directory / "assets-legacy")
+    self.assertEqual(result["workflow_run_id"], "101")
 
   def test_missing_release_is_distinguished_from_api_failure(self) -> None:
     with patch.object(published_artifact, "_run", return_value=subprocess.CompletedProcess([], 0, "[[]]", "")):

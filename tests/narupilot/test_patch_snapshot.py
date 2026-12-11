@@ -34,7 +34,7 @@ class PatchSnapshotTests(unittest.TestCase):
     git(self.repo, "add", ".")
     git(self.repo, "commit", "-q", "-m", "patch data")
     self.sha = git(self.repo, "rev-parse", "HEAD")
-    git(self.repo, "update-ref", "refs/remotes/origin/dev", self.sha)
+    git(self.repo, "update-ref", "refs/remotes/origin/dev-source", self.sha)
     self.destination = self.repo / "snapshot"
 
   def test_export_verifies_exact_data_hashes_and_safe_manifest(self):
@@ -56,7 +56,7 @@ class PatchSnapshotTests(unittest.TestCase):
     git(self.repo, "add", "-A")
     git(self.repo, "commit", "-q", "-m", "replace patch with symlink")
     self.sha = git(self.repo, "rev-parse", "HEAD")
-    git(self.repo, "update-ref", "refs/remotes/origin/dev", self.sha)
+    git(self.repo, "update-ref", "refs/remotes/origin/dev-source", self.sha)
     with self.assertRaisesRegex(snapshot.SnapshotError, "regular non-executable"):
       snapshot.export_snapshot(self.repo, self.sha, self.destination)
 

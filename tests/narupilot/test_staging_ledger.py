@@ -134,6 +134,16 @@ class LedgerTests(unittest.TestCase):
     with self.assertRaises(TypeError):
       m.latest_rebuild_baseline(self.path, source_sha=self.c)
 
+  def test_historical_main_provenance_loads_but_cannot_append_new_records(self):
+    current = m.accept_current_staging(self.path, self.repo, PROV, T0)
+    legacy_ref = "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main"
+    legacy = dict(current, provenance=dict(PROV, workflow_ref=legacy_ref))
+    loaded = m._validate({"schema_version": 1, "accepted_baselines": [legacy],
+                          "regression_observations": [], "regression_resolutions": []})
+    self.assertEqual(loaded["accepted_baselines"][0]["provenance"]["workflow_ref"], legacy_ref)
+    with self.assertRaisesRegex(m.LedgerError, "current trusted main-source"):
+      m.accept_current_staging(self.path, self.repo, dict(PROV, workflow_ref=legacy_ref), T1)
+
   def test_source_diverging_from_upstream_is_recorded_and_rejected(self):
     git(self.repo, "checkout", "-q", "--orphan", "other")
     (self.repo / "other").write_text("other\n"); git(self.repo, "add", "other")

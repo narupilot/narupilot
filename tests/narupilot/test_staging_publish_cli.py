@@ -21,7 +21,7 @@ class DevPublishCliTests(unittest.TestCase):
     self.root.mkdir()
     scripts = self.root / "scripts/narupilot"
     scripts.mkdir(parents=True)
-    for name in ("staging_pipeline.py", "patch_snapshot.py"):
+    for name in ("staging_pipeline.py", "patch_snapshot.py", "runtime_channel.py"):
       (scripts / name).write_bytes((ROOT / "scripts/narupilot" / name).read_bytes())
     patch_stack = (ROOT / "scripts/narupilot/patch_stack.py").read_text(encoding="utf-8")
     start = patch_stack.index("OPERATIONAL_MIGRATION_MANIFEST: dict[str, dict[str, str]] = {")
@@ -74,8 +74,8 @@ class DevPublishCliTests(unittest.TestCase):
     self.remote = Path(self.temp.name) / "origin.git"
     subprocess.run(["git", "init", "--bare", "-q", str(self.remote)], check=True)
     self.git("remote", "add", "origin", str(self.remote))
-    self.git("push", "-q", "origin", "dev:refs/heads/dev")
-    self.git("fetch", "-q", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+    self.git("push", "-q", "origin", "dev:refs/heads/dev-source")
+    self.git("fetch", "-q", "origin", "+refs/heads/dev-source:refs/remotes/origin/dev-source")
 
     self.snapshot = Path(self.temp.name) / "snapshot"
     self.run_cli("patch_snapshot.py", "export", "--repo", str(self.root),
@@ -155,10 +155,10 @@ class DevPublishCliTests(unittest.TestCase):
     self.write("race.txt", "advanced dev ref\n")
     self.git("add", "race.txt")
     self.git("commit", "-qm", "advance dev after candidate")
-    self.git("push", "-q", "origin", "HEAD:refs/heads/dev")
+    self.git("push", "-q", "origin", "HEAD:refs/heads/dev-source")
     result = self.validate_publish(check=False)
     self.assertNotEqual(result.returncode, 0)
-    self.assertIn(b"origin/dev moved before publication", result.stderr)
+    self.assertIn(b"origin/dev-source moved before publication", result.stderr)
 
 
 if __name__ == "__main__":

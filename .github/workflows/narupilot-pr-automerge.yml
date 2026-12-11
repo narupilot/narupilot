@@ -19,7 +19,7 @@ jobs:
   queue-eligible-pr:
     name: Queue eligible PR for native auto-merge
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
@@ -45,7 +45,7 @@ jobs:
           fail() { echo "::error::$*"; exit 1; }
 
           [[ "$GITHUB_REPOSITORY" == narupilot/narupilot ]] || fail "Unexpected repository context."
-          [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Privileged auto-merge workflow must run from the default main branch."
+          [[ "$GITHUB_REF" == refs/heads/main-source ]] || fail "Privileged auto-merge workflow must run from the default main branch."
           [[ "$RUN_EVENT" == pull_request && "$RUN_CONCLUSION" == success ]] || {
             echo "Only successful PR validation runs can request native auto-merge."
             exit 0
@@ -77,12 +77,12 @@ jobs:
               and p.get("head", {}).get("sha") == sha
               and p.get("head", {}).get("repo", {}).get("full_name") == repo
               and p.get("base", {}).get("repo", {}).get("full_name") == repo
-              and p.get("base", {}).get("ref") in ("dev", "main")
+              and p.get("base", {}).get("ref") in ("dev-source", "main-source")
           ]
           if len(matches) > 1:
               raise SystemExit("Validation SHA maps to multiple eligible open PRs; refusing to queue.")
           if not matches:
-              print("No current open same-repository dev/main PR matches this validation SHA.")
+              print("No current open same-repository dev-source/main-source PR matches this validation SHA.")
               raise SystemExit(3)
           print(json.dumps(matches[0]))
           ' <<<"$prs") || {
@@ -120,10 +120,10 @@ jobs:
 
           case "$RUN_WORKFLOW_ID" in
             445609327)
-              [[ "$base" == dev ]] || fail "Dev CI may enroll only PRs targeting dev."
+              [[ "$base" == dev-source ]] || fail "Dev CI may enroll only PRs targeting dev-source."
               ;;
             446774260|446609422)
-              [[ "$base" == main ]] || fail "Main validation may enroll only PRs targeting main."
+              [[ "$base" == main-source ]] || fail "Main validation may enroll only PRs targeting main-source."
               case " $TRUSTED_MAIN_PR_AUTHORS " in
                 *" $author "*) ;;
                 *) echo "Main PR auto-merge is limited to the trusted maintainer allowlist."
