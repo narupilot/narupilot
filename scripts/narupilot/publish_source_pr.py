@@ -130,10 +130,10 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
     raise PublishError("patch-set fingerprint is malformed")
   if args.channel not in ("dev", "stable"):
     raise PublishError(f"unsupported channel: {args.channel}")
-  expected_target = "dev" if args.channel == "dev" else "main"
+  expected_target = "dev-source" if args.channel == "dev" else "main-source"
   if args.target != expected_target:
     raise PublishError(f"channel/target mismatch: {args.channel} cannot publish to {args.target}")
-  if os.environ.get("GITHUB_REF") != "refs/heads/main":
+  if os.environ.get("GITHUB_REF") != "refs/heads/main-source":
     raise PublishError("protected source publication is restricted to a trusted main workflow")
   if not os.environ.get("GH_TOKEN"):
     raise PublishError("NARUPILOT_AUTOMATION_TOKEN is unavailable in the trusted main environment")
@@ -453,7 +453,7 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
   workspace = Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve()
   if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
     raise PublishError("GITHUB_REPOSITORY is missing or malformed")
-  if os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)[-1] != "refs/heads/main":
+  if os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)[-1] != "refs/heads/main-source":
     raise PublishError("source PR creation and merge are restricted to the trusted main workflow")
   _verified_candidate(workspace, args)
   artifact_dir = Path(args.artifact_dir)
@@ -526,7 +526,7 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
 def _parser() -> argparse.ArgumentParser:
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--channel", required=True, choices=("dev", "stable"))
-  parser.add_argument("--target", required=True, choices=("dev", "main"))
+  parser.add_argument("--target", required=True, choices=("dev-source", "main-source"))
   parser.add_argument("--candidate-sha", required=True)
   parser.add_argument("--parent-sha", required=True)
   parser.add_argument("--candidate-base-sha", required=True)

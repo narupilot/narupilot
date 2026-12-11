@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import hashlib
+import io
 import subprocess
 import tempfile
+import tarfile
 import unittest
 from pathlib import Path
 
@@ -224,7 +226,11 @@ class ChannelPolicyTests(unittest.TestCase):
     with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-test-") as tmp:
       root = Path(tmp)
       archive = root / "prebuilt.tar.gz"
-      archive.write_bytes(b"sample AGNOS prebuilt")
+      with tarfile.open(archive, "w:gz") as tf:
+        marker = b'{"schema_version":1,"channel":"stable"}\n'
+        info = tarfile.TarInfo("./narupilot-channel.json")
+        info.size = len(marker)
+        tf.addfile(info, io.BytesIO(marker))
       expected = {
         "channel": "stable",
         "candidate_sha": "a" * 40,
@@ -238,6 +244,7 @@ class ChannelPolicyTests(unittest.TestCase):
         "build_runner_arch": "ARM64",
         "workflow_run_id": "42",
         "device_validation_status": "not_performed",
+        "runtime_channel_schema": 1,
       }
       (root / "build-input.json").write_text(json.dumps(expected), encoding="utf-8")
       digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -251,6 +258,16 @@ class ChannelPolicyTests(unittest.TestCase):
         pipeline.verify_build_provenance(root, expected)
       (root / "build-input.json").write_text(json.dumps({**expected, "agnos_system_image_raw_sha256": "bad"}), encoding="utf-8")
       with self.assertRaisesRegex(pipeline.PipelineError, "raw_sha256 is missing or malformed"):
+        pipeline.verify_build_provenance(root, expected)
+      wrong_channel = b'{"schema_version":1,"channel":"dev"}\n'
+      with tarfile.open(archive, "w:gz") as tf:
+        info = tarfile.TarInfo("./narupilot-channel.json")
+        info.size = len(wrong_channel)
+        tf.addfile(info, io.BytesIO(wrong_channel))
+      (root / "build-input.json").write_text(json.dumps(expected), encoding="utf-8")
+      digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+      (root / "SHA256SUMS").write_text(f"{digest}  prebuilt.tar.gz\n", encoding="ascii")
+      with self.assertRaisesRegex(pipeline.PipelineError, "runtime channel marker"):
         pipeline.verify_build_provenance(root, expected)
 
   def test_prebuilt_tree_rejects_git_metadata_and_gitlinks(self) -> None:
@@ -288,7 +305,7 @@ class DevCITrustTests(unittest.TestCase):
     head = "a" * 40
     event = {"workflow_run": {
       "name": "narupilot dev Linux CI", "workflow_id": 445609327,
-      "event": "push", "head_branch": "dev", "conclusion": "success",
+      "event": "push", "head_branch": "dev-source", "conclusion": "success",
       "head_repository": {"full_name": "narupilot/narupilot"}, "head_sha": head,
     }}
     self.assertEqual(pipeline.validate_dev_ci_event(event, "narupilot/narupilot", head), head)
@@ -335,8 +352,8 @@ class StagingRaceTests(unittest.TestCase):
 
 class ChannelSourceIsolationTests(unittest.TestCase):
   def test_dev_operational_tree_uses_dev_and_stable_uses_main(self) -> None:
-    self.assertEqual(pipeline.operational_source_branch("dev"), "dev")
-    self.assertEqual(pipeline.operational_source_branch("stable"), "main")
+    self.assertEqual(pipeline.operational_source_branch("dev"), "dev-source")
+    self.assertEqual(pipeline.operational_source_branch("stable"), "main-source")
 
   def test_dev_patch_snapshot_cannot_enter_stable(self) -> None:
     pipeline.validate_channel_patch_source("dev", "a" * 40)
@@ -348,8 +365,8 @@ class ChannelSourceIsolationTests(unittest.TestCase):
 
 class PrebuiltDistributionRefTests(unittest.TestCase):
   def test_channel_branch_names_are_fixed(self) -> None:
-    self.assertEqual(prebuilt_ref.deployment_branch("dev"), "dev-prebuilt")
-    self.assertEqual(prebuilt_ref.deployment_branch("stable"), "main-prebuilt")
+    self.assertEqual(prebuilt_ref.deployment_branch("dev"), "dev")
+    self.assertEqual(prebuilt_ref.deployment_branch("stable"), "main")
     with self.assertRaisesRegex(ValueError, "unsupported deployment channel"):
       prebuilt_ref.deployment_branch("arbitrary")
 
@@ -373,7 +390,7 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       upstream_one = git("rev-parse", "HEAD")
       git("commit", "--allow-empty", "-m", "published channel merge one")
       first_merge = git("rev-parse", "HEAD")
-      git("push", "origin", "HEAD:refs/heads/main")
+      git("push", "origin", "HEAD:refs/heads/main-source")
 
       archive = root / "prebuilt.tar.gz"
       import tarfile
@@ -383,15 +400,22 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       (payload / "bin/device").write_text("build one\n", encoding="utf-8")
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(payload, arcname=".")
+        marker = b'{"schema_version":1,"channel":"dev"}\n'
+        info = tarfile.TarInfo("./narupilot-channel.json")
+        info.size = len(marker)
+        tf.addfile(info, io.BytesIO(marker))
+      valid_archive = archive.read_bytes()
       import hashlib
       def provenance(source: str) -> dict[str, str]:
         return {
           "channel": "dev", "candidate_sha": source, "source_sha": source,
           "staging_sha": source, "patchset_sha": "b" * 64,
           "artifact_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-          "device_validation_status": "not_performed",
+          "device_validation_status": "not_performed", "runtime_channel_schema": 1,
         }
-      first = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_one), "dev", first_merge)
+      from unittest.mock import patch
+      with patch.dict(prebuilt_ref.CHANNEL_BRANCHES, {"dev": "dev-prebuilt"}):
+        first = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_one), "dev", first_merge)
       self.assertEqual(first["branch"], "dev-prebuilt")
       self.assertEqual(first["status"], "published")
       first_tip = first["commit_sha"]
@@ -400,8 +424,22 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       self.assertIn('"device_validation_status": "not_performed"',
                     git("show", f"{first_tip}:narupilot-release.json"))
 
+      (payload / "bin/device").write_text("build one\n", encoding="utf-8")
+      wrong_marker = b'{"schema_version":1,"channel":"stable"}\n'
+      with tarfile.open(archive, "w:gz") as tf:
+        tf.add(payload, arcname=".")
+        info = tarfile.TarInfo("./narupilot-channel.json")
+        info.size = len(wrong_marker)
+        tf.addfile(info, io.BytesIO(wrong_marker))
+      with self.assertRaisesRegex(ValueError, "runtime channel marker"):
+        prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_one), "dev", first_merge)
+
+      archive.write_bytes(valid_archive)
+
+      git("--git-dir", str(bare), "branch", "-m", "dev-prebuilt", "dev")
+      self.assertIn('"deployment_branch": "dev-prebuilt"', git("show", f"{first_tip}:narupilot-release.json"))
       same = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_one), "dev", first_merge)
-      self.assertEqual(same, {"branch": "dev-prebuilt", "commit_sha": first_tip, "status": "unchanged"})
+      self.assertEqual(same, {"branch": "dev", "commit_sha": first_tip, "status": "unchanged"})
 
       (repo / "source.txt").write_text("source two\n", encoding="utf-8")
       git("add", "source.txt")
@@ -409,22 +447,27 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       upstream_two = git("rev-parse", "HEAD")
       git("commit", "--allow-empty", "-m", "published channel merge two")
       second_merge = git("rev-parse", "HEAD")
-      git("push", "origin", "HEAD:refs/heads/main")
+      git("push", "origin", "HEAD:refs/heads/main-source")
       (payload / "bin/device").write_text("build two\n", encoding="utf-8")
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(payload, arcname=".")
+        info = tarfile.TarInfo("./narupilot-channel.json")
+        # Keep the deployment marker bound to the dev provenance.
+        marker_stream = io.BytesIO(b'{"schema_version":1,"channel":"dev"}\n')
+        info.size = len(marker_stream.getvalue())
+        tf.addfile(info, marker_stream)
       with self.assertRaisesRegex(RuntimeError, "simulated source race"):
         prebuilt_ref.publish_distribution_ref(
           repo, archive, provenance(upstream_two), "dev", second_merge,
           before_push=lambda: (_ for _ in ()).throw(RuntimeError("simulated source race")),
         )
-      self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev-prebuilt").split()[0],
+      self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev").split()[0],
                        first_tip)
       second = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_two), "dev", second_merge)
       self.assertEqual(second["status"], "published")
       parents = git("show", "-s", "--format=%P", second["commit_sha"]).split()
       self.assertEqual(parents, [first_tip, second_merge])
-      self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev-prebuilt").split()[0],
+      self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev").split()[0],
                        second["commit_sha"])
       with self.assertRaisesRegex(ValueError, "device_validation_status=not_performed"):
         prebuilt_ref.publish_distribution_ref(repo, archive,

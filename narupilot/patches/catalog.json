@@ -171,6 +171,39 @@
           }
         }
       ]
+    },
+    {
+      "id": "runtime-channel-contract",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/runtime-channel-contract/1.0.0.patch",
+          "sha256": "f8bbcb6ee04be53861d49eceaa50b91a7f4cbbd37e9f4c0ebdcef43f1b69f0f0",
+          "source_commit": "65b4ac6f19b51f635b1a7e7912d2ca74020b423d",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental",
+            "approved_by": null,
+            "approved_at": null,
+            "evidence": "초기 브랜치 명칭 전환을 위한 사용자 승인 변경. dev 검증 후 stable 편입 별도 처리."
+          }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/runtime-channel-contract/1.0.1.patch",
+          "sha256": "c88d1c19d56b9fb191bd61ca63ced223cb6b1d9f8c507c50ce0d9a6eed936263",
+          "source_commit": "5df82418b4016ccefbfb3d9b707e71d22bf98ccc",
+          "depends_on": [],
+          "approval": {
+            "status": "approved",
+            "approved_by": "dltkddnr04",
+            "approved_at": "2026-12-11",
+            "evidence": "사용자 승인에 따른 stable 편입. dev-source 8853b3db208f70dbc7b30f69c42db598b0a2cdec에서 Linux CI workflow 445609327 run 48696998855 성공; 동일 패치 바이트와 accepted upstream 재생은 stable 승인 CI에서 재검증.",
+            "dev_ci_sha": "8853b3db208f70dbc7b30f69c42db598b0a2cdec",
+            "dev_ci_run_id": "48696998855"
+          }
+        }
+      ]
     }
   ],
   "migration": {

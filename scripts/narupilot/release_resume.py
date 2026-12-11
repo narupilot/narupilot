@@ -9,25 +9,25 @@ import os
 import re
 import subprocess
 import sys
-import zipfile
 from argparse import Namespace
 from pathlib import Path
 from typing import Any
 
 if __package__:
-  from . import prebuilt_ref
+  from . import prebuilt_ref, published_artifact
   from .staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
   from .publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
 else:
   from staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
   from publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
   import prebuilt_ref
+  import published_artifact
 
 REPO = "narupilot/narupilot"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PATCHSET_RE = re.compile(r"^[0-9a-f]{64}$")
 LEDGER = Path("narupilot/deployment/staging-baseline.json")
-WORKFLOW = ".github/workflows/narupilot-release-resume.yml"
+TRUSTED_CHECKER = Path(__file__).resolve().with_name("patch_stack.py")
 
 
 def fail(message: str) -> None:
@@ -39,6 +39,20 @@ def gh_json(path: str) -> Any:
   if result.returncode:
     fail(f"GitHub API read failed for {path}: {result.stderr.strip()}")
   return json.loads(result.stdout)
+
+
+def gh_collection(path: str, key: str) -> list[dict[str, Any]]:
+  items = []
+  page = 1
+  while True:
+    payload = gh_json(f"{path}&page={page}")
+    batch = payload.get(key)
+    if not isinstance(batch, list):
+      fail(f"GitHub API response for {path} has no {key} collection")
+    items.extend(batch)
+    if len(batch) < 100:
+      return items
+    page += 1
 
 
 def git(*args: str) -> str:
@@ -93,8 +107,19 @@ def latest_ledger_baseline() -> dict[str, str]:
   return {key: latest[key] for key in ("staging_sha", "source_sha", "staging_version")}
 
 
+def patch_replay(worktree: Path, channel: str, source: str, expected: str) -> None:
+  # The worktree supplies patch data only. The executable lives beside the
+  # trusted main publisher, and the elevated credential is not inherited.
+  checker_env = {key: os.environ[key] for key in ("PATH", "HOME", "RUNNER_TEMP") if key in os.environ}
+  checker_env.update(GIT_LFS_SKIP_SMUDGE="1", GIT_LFS_SKIP_PUSH="1",
+                     NARUPILOT_PATCH_ROOT=str(worktree / "narupilot/patches"))
+  subprocess.run([sys.executable, "-I", str(TRUSTED_CHECKER), "verify", "--channel", channel,
+                  "--base", source, "--expected", expected],
+                 env=checker_env, check=True)
+
+
 def candidate_for(channel: str) -> dict[str, Any] | None:
-  branch = "dev" if channel == "dev" else "main"
+  branch = "dev-source" if channel == "dev" else "main-source"
   branch_tip = ref_sha(branch)
   merges = git("rev-list", "--first-parent", branch_tip).splitlines()
   match: tuple[str, dict[str, str]] | None = None
@@ -137,15 +162,7 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "add", "--quiet",
                   "--detach", str(worktree), branch_tip], check=True)
   try:
-    env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_LFS_SKIP_PUSH": "1"}
-    checker = worktree / "scripts/narupilot/patch_stack.py"
-    verify = subprocess.run(
-      [sys.executable, str(checker), "verify", "--channel", channel,
-       "--base", metadata["source_sha"], "--expected", branch_tip],
-      cwd=worktree, env=env, text=True, capture_output=True,
-    )
-    if verify.returncode:
-      fail(f"{channel} current protected source no longer matches its patch replay: {verify.stderr.strip()}")
+    patch_replay(worktree, channel, metadata["source_sha"], branch_tip)
   finally:
     subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
                     str(worktree)], check=True)
@@ -171,11 +188,15 @@ def verify_accepted_staging(target: dict[str, Any]) -> None:
 
 def verify_merged_pr_and_checks(target: dict[str, Any]) -> int:
   channel, merge_sha, candidate_sha = target["channel"], target["merge_sha"], target["candidate_sha"]
+  # Renamed source branches retain old PR records in their first-parent history.
+  # Current and historical target names are accepted only with the exact merged
+  # candidate/merge evidence returned by GitHub below.
+  base_refs = {"dev-source", "dev"} if channel == "dev" else {"main-source", "main"}
   prs = gh_json(f"repos/{REPO}/commits/{merge_sha}/pulls")
   matches = [
     pr for pr in prs
     if pr.get("merged_at") and pr.get("merge_commit_sha") == merge_sha
-    and pr.get("base", {}).get("ref") == ("dev" if channel == "dev" else "main")
+    and pr.get("base", {}).get("ref") in base_refs
     and pr.get("head", {}).get("sha") == candidate_sha
   ]
   if len(matches) != 1:
@@ -189,7 +210,7 @@ def verify_merged_pr_and_checks(target: dict[str, Any]) -> int:
 
 def artifact_for(target: dict[str, Any]) -> dict[str, Any]:
   name = f"narupilot-candidate-{target['channel']}-{target['candidate_sha']}"
-  artifact_list = gh_json(f"repos/{REPO}/actions/artifacts?per_page=100").get("artifacts", [])
+  artifact_list = gh_collection(f"repos/{REPO}/actions/artifacts?name={name}&per_page=100", "artifacts")
   exact = [
     item for item in artifact_list
     if item.get("name") == name and not item.get("expired")
@@ -197,31 +218,82 @@ def artifact_for(target: dict[str, Any]) -> dict[str, Any]:
          or str(item.get("workflow_run", {}).get("id")) == str(target["artifact_run_id"]))
   ]
   validated = []
-  required_fragments = [
-    f"Linux checks for {target['channel']}",
-    f"ARM64 AGNOS prebuild for {target['channel']}",
-    f"Publish validated {target['channel']} source and artifact",
-  ]
   for item in exact:
     run_id = str(item.get("workflow_run", {}).get("id", ""))
-    if not run_id.isdigit():
+    created_at = item.get("created_at")
+    if not isinstance(created_at, str) or not created_at:
       continue
-    details = gh_json(f"repos/{REPO}/actions/runs/{run_id}")
-    if details.get("head_branch") != "main" or details.get("event") not in {
-      "workflow_dispatch", "schedule", "workflow_run", "push"
-    }:
-      continue
-    jobs = gh_json(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
-    if all(any(fragment in job.get("name", "") and job.get("conclusion") == "success"
-               for job in jobs) for fragment in required_fragments):
-      workflow_sha = details.get("head_sha", "")
-      if not SHA_RE.fullmatch(workflow_sha):
-        continue
+    workflow_sha = verified_build_run(target["channel"], run_id, created_at)
+    if workflow_sha:
       item["trusted_workflow_sha"] = workflow_sha
       validated.append(item)
   if not validated:
     fail(f"exact validated artifact {name} is missing, expired, or lacks successful build jobs")
   return max(validated, key=lambda item: str(item.get("created_at", "")))
+
+
+def verified_build_run(channel: str, run_id: str, uploaded_at: str | None = None) -> str | None:
+  if not run_id.isdigit():
+    return None
+  details = gh_json(f"repos/{REPO}/actions/runs/{run_id}")
+  workflow_sha = details.get("head_sha", "")
+  head_branch = details.get("head_branch")
+  current_source_run = head_branch == "main-source"
+  historical_source_run = head_branch == "main" and is_historical_source_run(workflow_sha)
+  if (not (current_source_run or historical_source_run)
+      or (details.get("head_repository") or {}).get("full_name") != REPO
+      or details.get("path") not in {".github/workflows/narupilot-rebuild.yml",
+                                    ".github/workflows/narupilot-staging.yml"}
+      or details.get("event") not in {"workflow_dispatch", "schedule", "workflow_run", "push"}):
+    return None
+  if not SHA_RE.fullmatch(workflow_sha):
+    return None
+  required_fragments = [
+    f"Linux checks for {channel}",
+    f"ARM64 AGNOS prebuild for {channel}",
+    f"Publish validated {channel} source and artifact",
+  ]
+  for attempt in range(details.get("run_attempt", 1), 0, -1):
+    jobs = gh_collection(
+      f"repos/{REPO}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", "jobs"
+    )
+    successful = [job for job in jobs if job.get("conclusion") == "success"]
+    if not all(any(fragment in job.get("name", "") for job in successful)
+               for fragment in required_fragments):
+      continue
+    if uploaded_at is None or any(
+      required_fragments[-1] in job.get("name", "")
+      and (job.get("started_at") or "~") <= uploaded_at <= (job.get("completed_at") or "")
+      for job in successful
+    ):
+      return workflow_sha
+  return None
+
+
+def is_historical_source_run(workflow_sha: str) -> bool:
+  """Accept old `main` runs only when their workflow commit remains in main-source history."""
+  if not SHA_RE.fullmatch(workflow_sha):
+    return False
+  result = subprocess.run(
+    ["git", "merge-base", "--is-ancestor", workflow_sha,
+     "refs/remotes/origin/main-source"],
+    text=True, capture_output=True,
+  )
+  return result.returncode == 0
+
+
+def public_artifact_for(target: dict[str, Any], directory: Path | None = None) -> dict[str, Any] | None:
+  publication = published_artifact.verify_publication(
+    REPO, target["channel"], target["candidate_sha"], target["merge_sha"],
+    target["source_sha"], target["staging_sha"], target["patchset_sha"],
+    target["staging_version"], artifact_dir=directory,
+  )
+  if publication is not None:
+    workflow_sha = verified_build_run(target["channel"], publication["workflow_run_id"])
+    if not workflow_sha:
+      fail("published provenance lacks a verified producing workflow run")
+    publication["trusted_workflow_sha"] = workflow_sha
+  return publication
 
 
 def verify_candidate_patchset(target: dict[str, Any], workflow_sha: str) -> None:
@@ -245,7 +317,7 @@ def verify_candidate_patchset(target: dict[str, Any], workflow_sha: str) -> None
   try:
     fingerprint = patchset_fingerprint(
       worktree, target["channel"],
-      operational_files_override=manifest_path,
+      operational_files_override=manifest_path, trusted_checker=TRUSTED_CHECKER,
     )
     if fingerprint != target["patchset_sha"]:
       fail(f"{target['channel']} candidate patch-set fingerprint differs from its trusted build-run inputs")
@@ -255,28 +327,46 @@ def verify_candidate_patchset(target: dict[str, Any], workflow_sha: str) -> None
     manifest_path.unlink(missing_ok=True)
 
 
-def discover() -> list[dict[str, Any]]:
-  if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_REPOSITORY") != REPO:
-    fail("release resume discovery is restricted to this repository's trusted main ref")
+def discover() -> tuple[list[dict[str, Any]], list[str]]:
+  if os.environ.get("GITHUB_REF") != "refs/heads/main-source" or os.environ.get("GITHUB_REPOSITORY") != REPO:
+    fail("release resume discovery is restricted to this repository's trusted main-source ref")
   git("fetch", "--no-tags", "origin",
       "+refs/heads/upstream:refs/remotes/origin/upstream",
-      "+refs/heads/dev:refs/remotes/origin/dev",
-      "+refs/heads/main:refs/remotes/origin/main")
+      "+refs/heads/dev-source:refs/remotes/origin/dev-source",
+      "+refs/heads/main-source:refs/remotes/origin/main-source")
   targets = []
+  failures = []
   for channel in ("dev", "stable"):
-    item = candidate_for(channel)
-    if item is None:
-      continue
-    verify_accepted_staging(item)
-    pr_number = verify_merged_pr_and_checks(item)
-    item["pr_number"] = pr_number
-    artifact = artifact_for(item)
-    verify_candidate_patchset(item, artifact["trusted_workflow_sha"])
-    item["trusted_workflow_sha"] = artifact["trusted_workflow_sha"]
-    item["artifact_run_id"] = str(artifact["workflow_run"]["id"])
-    item["artifact_name"] = artifact["name"]
-    targets.append(item)
-  return targets
+    try:
+      target = discover_channel(channel)
+      if target is not None:
+        targets.append(target)
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+      print(f"release-resume: {channel}: {exc}", file=sys.stderr)
+      failures.append(channel)
+  return targets, failures
+
+
+def discover_channel(channel: str) -> dict[str, Any] | None:
+  item = candidate_for(channel)
+  if item is None:
+    return None
+  verify_accepted_staging(item)
+  item["pr_number"] = verify_merged_pr_and_checks(item)
+  public = public_artifact_for(item)
+  if public is not None:
+    verify_candidate_patchset(item, public["trusted_workflow_sha"])
+    item.update(artifact_source="release", release_id=public["release_id"],
+                asset_digests=public["asset_digests"], artifact_run_id=public["workflow_run_id"],
+                trusted_workflow_sha=public["trusted_workflow_sha"])
+    return item
+  artifact = artifact_for(item)
+  item["artifact_source"] = "actions"
+  verify_candidate_patchset(item, artifact["trusted_workflow_sha"])
+  item["trusted_workflow_sha"] = artifact["trusted_workflow_sha"]
+  item["artifact_run_id"] = str(artifact["workflow_run"]["id"])
+  item["artifact_name"] = artifact["name"]
+  return item
 
 
 def verify_download(target: dict[str, Any], directory: Path) -> None:
@@ -288,11 +378,20 @@ def verify_download(target: dict[str, Any], directory: Path) -> None:
   pr_number = verify_merged_pr_and_checks(target)
   if pr_number != target["pr_number"]:
     fail("candidate PR identity changed after release discovery")
-  artifact = artifact_for(target)
-  if str(artifact["workflow_run"]["id"]) != target["artifact_run_id"]:
-    fail("exact candidate artifact run changed after release discovery")
-  if artifact.get("trusted_workflow_sha") != target.get("trusted_workflow_sha"):
-    fail("candidate artifact trusted workflow source changed after release discovery")
+  if target["artifact_source"] == "release":
+    public = public_artifact_for(target, directory)
+    if public is None or any(public[key] != target[key] for key in
+                             ("release_id", "asset_digests", "trusted_workflow_sha")) or (
+        public["workflow_run_id"] != target["artifact_run_id"]):
+      fail("exact published release or provenance changed after discovery")
+  elif target["artifact_source"] == "actions":
+    artifact = artifact_for(target)
+    if str(artifact["workflow_run"]["id"]) != target["artifact_run_id"]:
+      fail("exact candidate artifact run changed after release discovery")
+    if artifact.get("trusted_workflow_sha") != target["trusted_workflow_sha"]:
+      fail("candidate artifact trusted workflow source changed after release discovery")
+  else:
+    fail("unknown release artifact source")
   verify_candidate_patchset(target, target["trusted_workflow_sha"])
   expected_files = {"prebuilt.tar.gz", "SHA256SUMS", "provenance.json"}
   if {path.name for path in directory.iterdir() if path.is_file()} != expected_files:
@@ -318,10 +417,7 @@ def verify_download(target: dict[str, Any], directory: Path) -> None:
   subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "add", "--quiet",
                   "--detach", str(candidate_worktree), target["candidate_sha"]], check=True)
   try:
-    subprocess.run([sys.executable, "scripts/narupilot/patch_stack.py", "verify",
-                    "--channel", target["channel"], "--base", target["source_sha"],
-                    "--expected", target["candidate_sha"]], cwd=candidate_worktree,
-                   env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_LFS_SKIP_PUSH": "1"}, check=True)
+    patch_replay(candidate_worktree, target["channel"], target["source_sha"], target["candidate_sha"])
   finally:
     subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
                     str(candidate_worktree)], check=True)
@@ -349,8 +445,9 @@ def main() -> int:
   try:
     mode = sys.argv[1]
     if mode == "discover":
-      targets = discover()
+      targets, failures = discover()
       with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write("failures=" + json.dumps(failures) + "\n")
         output.write("targets=" + json.dumps(targets, separators=(",", ":")) + "\n")
       print(f"Release resume discovered {len(targets)} already-merged verified channel candidate(s).")
     elif mode == "publish":

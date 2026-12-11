@@ -17,6 +17,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+try:
+  from .runtime_channel import channel_from_archive
+except ImportError:  # direct script execution from scripts/narupilot
+  from runtime_channel import channel_from_archive
+
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SOURCE_LINE = re.compile(r"^master commit: ([0-9a-f]{40})$", re.MULTILINE)
 VERSION_LINE = re.compile(r"^version: (sunnypilot v[0-9]+\.[0-9]+\.[0-9]+ \(staging\))$", re.MULTILINE)
@@ -93,16 +98,22 @@ def verify_current_staging(expected_staging_sha: str, expected_source_sha: str,
 
 
 def patchset_fingerprint(root: Path, channel: str, patch_root_override: Path | None = None,
-                         operational_files_override: Path | None = None) -> str:
+                         operational_files_override: Path | None = None,
+                         trusted_checker: Path | None = None) -> str:
   if channel not in {"dev", "stable"}:
     raise PipelineError(f"unknown channel: {channel}")
-  checker = root / "scripts/narupilot/patch_stack.py"
+  checker = trusted_checker or root / "scripts/narupilot/patch_stack.py"
   patch_root = (patch_root_override or Path(os.environ.get(
     "NARUPILOT_PATCH_ROOT", str(root / "narupilot/patches")
   ))).resolve()
   env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_LFS_SKIP_PUSH="1",
              NARUPILOT_PATCH_ROOT=str(patch_root))
-  result = subprocess.run([sys.executable, str(checker), "list", "--channel", channel],
+  python_flags = []
+  if trusted_checker is not None:
+    env = {key: value for key, value in env.items()
+           if key in {"PATH", "HOME", "RUNNER_TEMP"} or key.startswith(("GIT_LFS_", "NARUPILOT_PATCH_ROOT"))}
+    python_flags = ["-I"]
+  result = subprocess.run([sys.executable, *python_flags, str(checker), "list", "--channel", channel],
                           cwd=root, env=env, text=True, capture_output=True)
   if result.returncode:
     raise PipelineError(f"{channel} patch catalog is invalid: {result.stderr.strip() or result.stdout.strip()}")
@@ -235,14 +246,14 @@ def validate_dev_publish(repo: Path, candidate_sha: str, parent_sha: str,
   env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_LFS_SKIP_PUSH="1")
   fetch = subprocess.run(
     ["git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "origin",
-     "+refs/heads/dev:refs/remotes/origin/dev"], cwd=repo, env=env,
+     "+refs/heads/dev-source:refs/remotes/origin/dev-source"], cwd=repo, env=env,
     text=True, capture_output=True,
   )
   if fetch.returncode:
-    raise PipelineError(f"could not recheck origin/dev before publication: {fetch.stderr.strip()}")
-  current_dev = _git("rev-parse", "refs/remotes/origin/dev^{commit}", cwd=repo)
+    raise PipelineError(f"could not recheck origin/dev-source before publication: {fetch.stderr.strip()}")
+  current_dev = _git("rev-parse", "refs/remotes/origin/dev-source^{commit}", cwd=repo)
   if current_dev != dev_patch_sha:
-    raise PipelineError(f"origin/dev moved before publication ({dev_patch_sha} -> {current_dev})")
+    raise PipelineError(f"origin/dev-source moved before publication ({dev_patch_sha} -> {current_dev})")
 
   snapshot_check = subprocess.run(
     [sys.executable, str(repo / "scripts/narupilot/patch_snapshot.py"), "verify",
@@ -284,14 +295,14 @@ def validate_dev_publish(repo: Path, candidate_sha: str, parent_sha: str,
     raise PipelineError("downloaded dev patch snapshot fingerprint differs from candidate metadata")
   fetch = subprocess.run(
     ["git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "origin",
-     "+refs/heads/dev:refs/remotes/origin/dev"], cwd=repo, env=env,
+     "+refs/heads/dev-source:refs/remotes/origin/dev-source"], cwd=repo, env=env,
     text=True, capture_output=True,
   )
   if fetch.returncode:
-    raise PipelineError(f"could not recheck origin/dev after replay before publication: {fetch.stderr.strip()}")
-  final_dev = _git("rev-parse", "refs/remotes/origin/dev^{commit}", cwd=repo)
+    raise PipelineError(f"could not recheck origin/dev-source after replay before publication: {fetch.stderr.strip()}")
+  final_dev = _git("rev-parse", "refs/remotes/origin/dev-source^{commit}", cwd=repo)
   if final_dev != dev_patch_sha:
-    raise PipelineError(f"origin/dev moved during publish validation ({dev_patch_sha} -> {final_dev})")
+    raise PipelineError(f"origin/dev-source moved during publish validation ({dev_patch_sha} -> {final_dev})")
   return {"candidate_sha": candidate_sha, "dev_patch_sha": dev_patch_sha,
           "source_sha": source_sha, "patchset_sha": patchset_sha,
           "snapshot_manifest": snapshot_check.stdout.strip()}
@@ -313,6 +324,8 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
   actual = json.loads(metadata_path.read_text(encoding="utf-8"))
   if actual.get("device_validation_status") != "not_performed":
     raise PipelineError("candidate prebuilt must state device_validation_status=not_performed")
+  if actual.get("runtime_channel_schema") != 1:
+    raise PipelineError("new candidate prebuilt must declare runtime_channel_schema=1")
   for key in ("agnos_system_image_compressed_sha256", "agnos_system_image_raw_sha256"):
     if not isinstance(actual.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", actual[key]):
       raise PipelineError(f"candidate prebuilt {key} is missing or malformed")
@@ -333,6 +346,12 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
   checksum_line = checksum_file.read_text(encoding="ascii").strip().split()
   if len(checksum_line) != 2 or checksum_line[0] != expected_checksum or checksum_line[1] != "prebuilt.tar.gz":
     raise PipelineError("candidate prebuilt checksum does not match the archive bytes")
+  try:
+    runtime_channel = channel_from_archive(archive)
+  except ValueError as exc:
+    raise PipelineError(str(exc)) from exc
+  if runtime_channel != actual.get("channel") or runtime_channel != expected.get("channel"):
+    raise PipelineError("prebuilt runtime channel marker does not match the verified channel provenance")
   return {**actual, "artifact_sha256": expected_checksum}
 
 
@@ -348,7 +367,7 @@ def validate_dev_ci_event(event: dict[str, Any], repository: str, current_dev_sh
     "name": "narupilot dev Linux CI",
     "workflow_id": DEV_CI_WORKFLOW_ID,
     "event": "push",
-    "head_branch": "dev",
+    "head_branch": "dev-source",
     "conclusion": "success",
   }
   for key, value in expected.items():
@@ -369,7 +388,7 @@ def operational_source_branch(channel: str) -> str:
   """Return the matching permanent source branch for operational-file restoration."""
   if channel not in {"dev", "stable"}:
     raise PipelineError(f"unknown channel: {channel}")
-  return "dev" if channel == "dev" else "main"
+  return "dev-source" if channel == "dev" else "main-source"
 
 
 def validate_channel_patch_source(channel: str, dev_patch_sha: str | None) -> None:

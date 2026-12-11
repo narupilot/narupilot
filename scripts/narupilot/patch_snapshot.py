@@ -44,9 +44,9 @@ def _safe_snapshot_path(path: str) -> bool:
 def export_snapshot(repo: Path, commit_sha: str, destination: Path) -> dict[str, Any]:
   if not SHA_RE.fullmatch(commit_sha):
     raise SnapshotError("dev patch source must be a full commit SHA")
-  head = git(repo, "rev-parse", "--verify", "refs/remotes/origin/dev^{commit}").strip()
+  head = git(repo, "rev-parse", "--verify", "refs/remotes/origin/dev-source^{commit}").strip()
   if head != commit_sha:
-    raise SnapshotError(f"stale dev patch source: expected current origin/dev {head}, got {commit_sha}")
+    raise SnapshotError(f"stale dev patch source: expected current origin/dev-source {head}, got {commit_sha}")
   git(repo, "cat-file", "-e", f"{commit_sha}^{{commit}}")
   listing = subprocess.check_output(
     ["git", "ls-tree", "-r", "-z", commit_sha, "--", "narupilot/patches"], cwd=repo)

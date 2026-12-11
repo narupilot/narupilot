@@ -7,8 +7,111 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.narupilot import release_resume, staging_pipeline
+
+
+class ReleaseResumeArtifactTests(unittest.TestCase):
+  def test_no_op_rerun_preserves_successful_producing_attempt(self) -> None:
+    target = {"channel": "stable", "candidate_sha": "a" * 40}
+    artifact = {"name": f"narupilot-candidate-stable-{target['candidate_sha']}",
+                "created_at": "2026-12-10T14:53:01Z", "workflow_run": {"id": 123}}
+    fragments = ("Linux checks for stable", "ARM64 AGNOS prebuild for stable",
+                 "Publish validated stable source and artifact")
+    jobs = [{"name": name, "conclusion": "success", "started_at": "2026-12-10T14:53:00Z",
+             "completed_at": "2026-12-10T14:53:03Z"} for name in fragments]
+
+    def api(path: str) -> dict:
+      if "/actions/artifacts?" in path:
+        return {"artifacts": [artifact]}
+      if path.endswith("/123"):
+        return {"head_branch": "main-source", "event": "workflow_dispatch",
+                "head_sha": "b" * 40, "run_attempt": 2,
+                "path": ".github/workflows/narupilot-rebuild.yml",
+                "head_repository": {"full_name": release_resume.REPO}}
+      if "/attempts/2/" in path:
+        return {"jobs": [{**job, "conclusion": "skipped"} for job in jobs]}
+      if "/attempts/1/" in path:
+        return {"jobs": jobs}
+      self.fail(f"Unexpected API request: {path}")
+
+    with patch.object(release_resume, "gh_json", side_effect=api):
+      self.assertEqual(release_resume.artifact_for(target)["trusted_workflow_sha"], "b" * 40)
+      artifact["created_at"] = "2026-12-10T15:00:00Z"
+      with self.assertRaisesRegex(RuntimeError, "lacks successful build jobs"):
+        release_resume.artifact_for(target)
+
+
+class ReleaseResumeBoundaryTests(unittest.TestCase):
+  def test_replay_executes_trusted_code_without_publisher_token(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      worktree = root / "candidate"
+      candidate_checker = worktree / "scripts/narupilot/patch_stack.py"
+      candidate_checker.parent.mkdir(parents=True)
+      candidate_checker.write_text("raise SystemExit(19)\n", encoding="utf-8")
+      trusted = root / "trusted.py"
+      trusted.write_text(
+        "import os\n"
+        "assert 'GH_TOKEN' not in os.environ\n"
+        "assert os.environ['NARUPILOT_PATCH_ROOT'].endswith('candidate/narupilot/patches')\n",
+        encoding="utf-8",
+      )
+      with patch.object(release_resume, "TRUSTED_CHECKER", trusted), patch.dict(os.environ, {"GH_TOKEN": "fixture"}):
+        release_resume.patch_replay(worktree, "dev", "a" * 40, "b" * 40)
+
+  def test_discovery_failure_does_not_block_other_channel(self) -> None:
+    with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main-source",
+                                 "GITHUB_REPOSITORY": release_resume.REPO}), \
+         patch.object(release_resume, "git"), \
+         patch.object(release_resume, "discover_channel", side_effect=[RuntimeError("invalid fixture"), {"channel": "stable"}]):
+      self.assertEqual(release_resume.discover(), ([{"channel": "stable"}], ["dev"]))
+
+  def test_historical_main_build_run_requires_trusted_source_ancestry(self) -> None:
+    target = {"channel": "stable"}
+    fragments = ("Linux checks for stable", "ARM64 AGNOS prebuild for stable",
+                 "Publish validated stable source and artifact")
+    jobs = [{"name": name, "conclusion": "success", "started_at": "2026-12-10T14:53:00Z",
+             "completed_at": "2026-12-10T14:53:03Z"} for name in fragments]
+    details = {"head_branch": "main", "event": "workflow_dispatch", "head_sha": "b" * 40,
+               "run_attempt": 1, "path": ".github/workflows/narupilot-rebuild.yml",
+               "head_repository": {"full_name": release_resume.REPO}}
+    with patch.object(release_resume, "gh_json", side_effect=[details, {"jobs": jobs}]), \
+         patch.object(release_resume, "is_historical_source_run", return_value=True) as ancestor:
+      self.assertEqual(release_resume.verified_build_run("stable", "123"), "b" * 40)
+      ancestor.assert_called_once_with("b" * 40)
+
+    with patch.object(release_resume, "gh_json", return_value=details), \
+         patch.object(release_resume, "is_historical_source_run", return_value=False):
+      self.assertIsNone(release_resume.verified_build_run("stable", "123"))
+
+  def test_candidate_scan_uses_renamed_source_branch(self) -> None:
+    with patch.object(release_resume, "ref_sha", return_value="a" * 40) as ref, \
+         patch.object(release_resume, "git", return_value="b" * 40), \
+         patch.object(release_resume, "merged_candidate_from_tip", return_value=None):
+      self.assertIsNone(release_resume.candidate_for("dev"))
+      ref.assert_called_once_with("dev-source")
+
+  def test_durable_release_recovers_without_an_actions_artifact(self) -> None:
+    target = {"channel": "stable"}
+    publication = {"release_id": 123, "workflow_run_id": "456", "asset_digests": {"fixture": "digest"},
+                   "trusted_workflow_sha": "a" * 40}
+    with patch.object(release_resume, "candidate_for", return_value=target), \
+         patch.object(release_resume, "verify_accepted_staging"), \
+         patch.object(release_resume, "verify_merged_pr_and_checks", return_value=49), \
+         patch.object(release_resume, "public_artifact_for", return_value=publication), \
+         patch.object(release_resume, "verify_candidate_patchset") as verify, \
+         patch.object(release_resume, "artifact_for", side_effect=AssertionError("expired Actions artifact lookup")):
+      self.assertEqual(release_resume.discover_channel("stable")["artifact_source"], "release")
+      self.assertEqual(target["artifact_run_id"], "456")
+      verify.assert_called_once_with(target, "a" * 40)
+
+  def test_collection_reads_second_page(self) -> None:
+    with patch.object(release_resume, "gh_json", side_effect=[{"artifacts": [{}] * 100},
+                                                              {"artifacts": [{"id": 101}]}]) as api:
+      self.assertEqual(release_resume.gh_collection("artifacts?per_page=100", "artifacts")[-1], {"id": 101})
+      self.assertEqual(api.call_args.args[0], "artifacts?per_page=100&page=2")
 
 
 class ReleaseResumeFingerprintTests(unittest.TestCase):
@@ -79,7 +182,9 @@ class ReleaseResumeFingerprintTests(unittest.TestCase):
 
       old_cwd = Path.cwd()
       old_runner_temp = os.environ.get("RUNNER_TEMP")
+      old_checker = release_resume.TRUSTED_CHECKER
       try:
+        release_resume.TRUSTED_CHECKER = repo / "scripts/narupilot/patch_stack.py"
         os.chdir(repo)
         os.environ["RUNNER_TEMP"] = str(Path(tmp) / "runner")
         Path(os.environ["RUNNER_TEMP"]).mkdir()
@@ -95,6 +200,7 @@ class ReleaseResumeFingerprintTests(unittest.TestCase):
             main_sha,
           )
       finally:
+        release_resume.TRUSTED_CHECKER = old_checker
         os.chdir(old_cwd)
         if old_runner_temp is None:
           os.environ.pop("RUNNER_TEMP", None)
