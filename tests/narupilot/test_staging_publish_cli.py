@@ -21,7 +21,7 @@ class DevPublishCliTests(unittest.TestCase):
     self.root.mkdir()
     scripts = self.root / "scripts/narupilot"
     scripts.mkdir(parents=True)
-    for name in ("staging_pipeline.py", "patch_snapshot.py", "runtime_channel.py"):
+    for name in ("staging_pipeline.py", "patch_snapshot.py", "runtime_channel.py", "prebuilt_ref.py"):
       (scripts / name).write_bytes((ROOT / "scripts/narupilot" / name).read_bytes())
     patch_stack = (ROOT / "scripts/narupilot/patch_stack.py").read_text(encoding="utf-8")
     start = patch_stack.index("OPERATIONAL_MIGRATION_MANIFEST: dict[str, dict[str, str]] = {")

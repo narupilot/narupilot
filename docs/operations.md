@@ -101,6 +101,8 @@ staging intake를 수동 실행할 때는 공식 staging의 전체 SHA를 확인
 - 최종 run-scoped artifact 이름, `provenance.json`, `SHA256SUMS` 및 검증된 SHA-256
 - target source ref의 merge commit SHA, candidate 두 번째 부모 및 candidate와의 tree 일치 여부
 
+ARM64 산출물에는 기본 주행·운전자 모니터링과 해상도별 영상 변환 모델 총 6개가 필요합니다. 모델 복원은 공식 staging이 가리키는 소스와 모델 입력·컴파일러·소비 코드가 맞을 때만 허용합니다. 최종 압축 파일을 다시 풀어 모델과 필수 바이너리를 검사하고, 파일 해시와 모델 출처를 provenance에 기록합니다. 새 빌드 계약이 없는 구버전은 게시 재개에 재사용하지 않고 새 후보로 빌드합니다.
+
 실패·취소·미실행 검증이 있으면 해당 채널 publisher가 도달하지 않았는지 확인하고 마지막 정상 산출물을 유지합니다. ARM64 job 내부 임시 archive와 최종 artifact를 혼동하지 않습니다. 최종 artifact의 `SHA256SUMS`를 내려받은 바이트와 대조하고, provenance의 채널·candidate·source·staging·patchset 값을 같은 run과 비교합니다. 불일치 artifact는 설치하지 않고 Actions run과 파일을 보존합니다.
 
 `dev`/`main`은 검증된 채널 산출물에서만 생성·갱신됩니다. publisher는 신뢰된 main-source workflow에서 정확한 채널 artifact와 source merge SHA를 검증한 뒤 일반 non-force push를 사용합니다. 경쟁 push나 보호 규칙 거부 시 실패하며 이전 ref를 유지합니다. 산출물 메타데이터는 `device_validation_status: not_performed`를 기록합니다. comma four에서 실제 설치·업데이트·롤백까지 확인하는 자동/실기기 검증은 현재 없습니다.

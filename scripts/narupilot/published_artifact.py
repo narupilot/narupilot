@@ -113,7 +113,7 @@ def verify_publication(repo: str, channel: str, candidate_sha: str, merge_sha: s
 
 def _verify_assets(repo: str, release: dict, tag: str, asset_digests: dict, directory: Path,
                    channel: str, candidate_sha: str, merge_sha: str, source_sha: str,
-                   staging_sha: str, patchset_sha: str, staging_version: str) -> dict[str, Any]:
+                   staging_sha: str, patchset_sha: str, staging_version: str) -> dict[str, Any] | None:
   directory.mkdir(parents=True, exist_ok=True)
   _run(["gh", "release", "download", tag, "--repo", repo, "--dir", str(directory)])
   actual_names = {path.name for path in directory.iterdir() if path.is_file()}
@@ -123,6 +123,14 @@ def _verify_assets(repo: str, release: dict, tag: str, asset_digests: dict, dire
     if f"sha256:{_sha(directory / name)}" != expected:
       raise PublishedArtifactError(f"public release asset digest mismatch: {name}")
   provenance = json.loads((directory / "provenance.json").read_text(encoding="utf-8"))
+  # Historical releases without the v1 payload contract are not safe resume
+  # inputs. Treat them as absent so the caller takes the rebuild path.
+  payload_contract = provenance.get("required_payload_contract")
+  if not isinstance(payload_contract, dict) or payload_contract.get("schema_version") != prebuilt_ref.REQUIRED_PAYLOAD_CONTRACT_SCHEMA:
+    return None
+  model_contract = provenance.get("model_build_contract")
+  if not isinstance(model_contract, dict) or model_contract.get("schema_version") != prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA:
+    return None
   expected_provenance = {
     "channel": channel, "candidate_sha": candidate_sha,
     "source_sha": source_sha, "staging_sha": staging_sha, "patchset_sha": patchset_sha,
@@ -132,6 +140,10 @@ def _verify_assets(repo: str, release: dict, tag: str, asset_digests: dict, dire
   if (any(provenance.get(key) != value for key, value in expected_provenance.items())
       or provenance.get("published_merge_sha", merge_sha) != merge_sha):
     raise PublishedArtifactError("public release provenance differs from current verification inputs")
+  try:
+    prebuilt_ref.validate_model_build_contract(provenance)
+  except (OSError, ValueError, RuntimeError) as exc:
+    raise PublishedArtifactError(f"public model build contract is invalid: {exc}") from exc
   if provenance.get("artifact_sha256") != _sha(directory / "prebuilt.tar.gz"):
     raise PublishedArtifactError("public prebuilt digest differs from its provenance")
   runtime_schema = provenance.get("runtime_channel_schema")
@@ -145,7 +157,7 @@ def _verify_assets(repo: str, release: dict, tag: str, asset_digests: dict, dire
     if runtime_channel != channel or runtime_channel != provenance.get("channel"):
       raise PublishedArtifactError("public prebuilt runtime channel marker differs from its provenance")
   try:
-    prebuilt_ref.validate_archive(directory / "prebuilt.tar.gz", channel)
+    prebuilt_ref.validate_archive(directory / "prebuilt.tar.gz", channel, payload_contract)
   except (OSError, ValueError, RuntimeError) as exc:
     raise PublishedArtifactError(f"public prebuilt runtime payload is invalid: {exc}") from exc
   if not str(provenance.get("workflow_run_id", "")).isdigit():
