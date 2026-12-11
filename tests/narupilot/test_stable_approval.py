@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -11,7 +12,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.narupilot.stable_approval import ApprovalError, is_dev_experimental_catalog_sync, validate_transition
+from scripts.narupilot.stable_approval import (
+  EXPERIMENTAL_SYNC_OPERATIONAL_FIX_FILES,
+  ApprovalError,
+  is_dev_experimental_catalog_sync,
+  validate_transition,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -49,6 +55,14 @@ def files(*versions: tuple[dict, bytes, str]) -> dict[str, bytes]:
 
 
 class StableApprovalTests(unittest.TestCase):
+  SYNC_FIX_FILES = {
+    ".github/workflows/narupilot-main-ops-pr.yml",
+    ".github/workflows/narupilot-stable-approval.yml",
+    "scripts/narupilot/stable_approval.py",
+    "tests/narupilot/test_branch_migration_workflows.py",
+    "tests/narupilot/test_stable_approval.py",
+  }
+
   def setUp(self) -> None:
     self.core = version_record(CORE, "1.0.0", "approved")
     self.feature_v1 = version_record(FEATURE, "1.0.0", "experimental", [f"{CORE}@1.0.0"])
@@ -110,9 +124,30 @@ class StableApprovalTests(unittest.TestCase):
       "narupilot/patches/versions/lane-monitoring/1.1.0.patch",
       "README.md",
       "docs/patches/lane-monitoring.md",
+      *self.SYNC_FIX_FILES,
     }
+    self.assertEqual(EXPERIMENTAL_SYNC_OPERATIONAL_FIX_FILES, self.SYNC_FIX_FILES)
     self.assertTrue(self.is_experimental_sync(
       new_records={CORE: [self.core[0]], FEATURE: [self.feature_v1[0], self.feature_v11[0]]},
+      new_artifacts={**self.old_artifacts,
+                     self.feature_v1[2]: self.feature_v1[1],
+                     self.feature_v11[2]: self.feature_v11[1]},
+      changed=changed,
+    ))
+
+  def test_mixed_sync_does_not_skip_malicious_existing_stable_metadata_change(self) -> None:
+    changed = {
+      "narupilot/patches/catalog.json",
+      "narupilot/patches/versions/lane-monitoring/1.0.0.patch",
+      "narupilot/patches/versions/lane-monitoring/1.1.0.patch",
+      "README.md",
+      "docs/patches/lane-monitoring.md",
+      *self.SYNC_FIX_FILES,
+    }
+    tampered_core = copy.deepcopy(self.core[0])
+    tampered_core["approval"]["evidence"] = "changed approved evidence"
+    self.assertFalse(self.is_experimental_sync(
+      new_records={CORE: [tampered_core], FEATURE: [self.feature_v1[0], self.feature_v11[0]]},
       new_artifacts={**self.old_artifacts,
                      self.feature_v1[2]: self.feature_v1[1],
                      self.feature_v11[2]: self.feature_v11[1]},

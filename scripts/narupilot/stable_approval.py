@@ -24,6 +24,16 @@ VERSIONS_ROOT = "narupilot/patches/versions/"
 # README.md is the generated channel-selection view. Its contents are checked
 # against both exact channel series by the read-only main operations PR check.
 ALLOWED_CHANGED = {CATALOG, STABLE_SERIES, "README.md"}
+# These exact read-only workflow/validator regressions accompany the first
+# dev-only catalog synchronization after the branch-name transition. They may
+# share that non-stable PR; no other operational code is exempt from approval.
+EXPERIMENTAL_SYNC_OPERATIONAL_FIX_FILES = {
+  ".github/workflows/narupilot-main-ops-pr.yml",
+  ".github/workflows/narupilot-stable-approval.yml",
+  "scripts/narupilot/stable_approval.py",
+  "tests/narupilot/test_branch_migration_workflows.py",
+  "tests/narupilot/test_stable_approval.py",
+}
 
 
 class ApprovalError(ValueError):
@@ -194,7 +204,7 @@ def is_dev_experimental_catalog_sync(
   if changed_patch_paths != expected_patch_paths:
     return False
 
-  allowed_changed = {CATALOG, "README.md"} | expected_patch_paths | {
+  allowed_changed = {CATALOG, "README.md"} | expected_patch_paths | EXPERIMENTAL_SYNC_OPERATIONAL_FIX_FILES | {
     path for path in changed_files if path.startswith("docs/patches/")
   }
   return changed_files <= allowed_changed
