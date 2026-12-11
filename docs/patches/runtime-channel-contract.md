@@ -15,7 +15,7 @@ summary: 빌드에 고정된 Narupilot 채널 메타데이터로 개발·안정 
 
 ## 작동 원리
 
-ARM64/AGNOS 빌드가 신뢰된 채널 입력 `dev` 또는 `stable`을 `narupilot-channel.json`으로 산출물에 기록합니다. 런타임 `BuildMetadata`는 이 명시 정보를 우선 사용하며, marker가 없는 과거 이미지에서는 상속된 브랜치 이름 fallback을 유지합니다. marker가 있으나 형식이 잘못되면 분류를 추측하지 않고 실패합니다. Narupilot 원격 updater는 분기 목록에서 `dev`와 `main`만 노출하고 다른 target 설정을 거부합니다.
+ARM64/AGNOS 빌드가 신뢰된 채널 입력 `dev` 또는 `stable`을 `narupilot-channel.json`으로 산출물에 기록합니다. 런타임 `BuildMetadata`는 이 명시 정보를 우선 사용하며, marker가 없는 과거 이미지에서는 상속된 브랜치 이름 fallback을 유지합니다. marker가 있으나 형식이 잘못되면 분류를 추측하지 않고 실패합니다. marker가 있는 Narupilot 배포 updater는 분기 목록에서 `dev`와 `main`만 노출하고 다른 target 설정을 거부합니다. marker 없는 소스 체크아웃과 sunnypilot은 기존 브랜치 분류 및 마이그레이션 동작을 유지합니다.
 
 ## 변경 범위
 
@@ -59,4 +59,34 @@ ARM64/AGNOS 빌드가 신뢰된 채널 입력 `dev` 또는 `stable`을 `narupilo
 - [`1.0.0.patch`](../../narupilot/patches/versions/runtime-channel-contract/1.0.0.patch)
 - SHA-256: `f8bbcb6ee04be53861d49eceaa50b91a7f4cbbd37e9f4c0ebdcef43f1b69f0f0`
 - 패치 작성 커밋: `65b4ac6f19b51f635b1a7e7912d2ca74020b423d`
+- 적용 기준: `upstream` 브랜치의 원본 파일
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+- 업데이트 대상 검증은 빌드에 포함된 유효한 `narupilot-channel.json` marker가 있을 때만 적용합니다. marker 없는 소스 트리에서 sunnypilot의 기존 `staging-tici`, `master-tici`, `release-tizi` 등 브랜치 마이그레이션 테스트와 동작을 보존합니다.
+- 검증 시 존재하지 않을 수 있는 `/data/safe_staging/merged` 경로에서 origin을 읽지 않고 실제 설치 소스인 `BASEDIR`을 사용합니다.
+- 분기 목록도 marker가 있는 Narupilot 이미지에만 `dev`/`main` 필터를 적용합니다.
+
+### 의존성
+
+없음. 이는 `runtime-channel-contract@1.0.0`의 완전한 대체 버전입니다. `1.0.0` 패치 바이트와 해시는 변경하지 않았습니다.
+
+### 안전 영향
+
+marker가 포함된 Narupilot 배포 이미지는 계속 `dev`/`main`만 선택할 수 있으며, 금지된 source target은 fail-closed 합니다. marker 없는 sunnypilot 및 소스 테스트에서는 기존 분류가 유지됩니다. 차량 제어, 안전 제한, 운전자 모니터링과 실기기 검증 상태는 변경하지 않습니다.
+
+### 검증 결과
+
+- sunnypilot의 `test_sp_branch_migrations.py`가 marker 없는 소스 checkout에서 기존 파라미터별 branch migration 결과를 유지하는지 검사합니다.
+- `test_narupilot_version.py`가 Narupilot 배포용 target 필터 및 금지 branch 거부를 검증합니다.
+- PR의 Linux·ARM64/AGNOS 채널 검증이 다시 실행되어야 합니다. 현재 stable 승인과 실기기 검증은 완료되지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/runtime-channel-contract/1.0.1.patch)
+- SHA-256: `c88d1c19d56b9fb191bd61ca63ced223cb6b1d9f8c507c50ce0d9a6eed936263`
+- 패치 작성 커밋: `5df82418b4016ccefbfb3d9b707e71d22bf98ccc`
 - 적용 기준: `upstream` 브랜치의 원본 파일
