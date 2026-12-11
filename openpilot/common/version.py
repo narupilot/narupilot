@@ -40,6 +40,9 @@ SP_BRANCH_MIGRATIONS = {
 }
 
 BUILD_METADATA_FILENAME = "build.json"
+NARUPILOT_CHANNEL_FILENAME = "narupilot-channel.json"
+NARUPILOT_CHANNELS = {"dev", "stable"}
+NARUPILOT_UPDATE_BRANCHES = {"dev", "main"}
 
 training_version: str = "2"
 terms_version: str = "2"
@@ -57,6 +60,28 @@ def get_version(path: str = BASEDIR) -> str:
 def get_release_notes(path: str = BASEDIR) -> str:
   with open(os.path.join(path, "CHANGELOG.md")) as f:
     return f.read().split('\n\n', 1)[0]
+
+
+def is_narupilot_origin(origin: str) -> bool:
+  normalized = origin.strip().lower()
+  for scheme in ("https://", "http://", "ssh://"):
+    normalized = normalized.removeprefix(scheme)
+  normalized = normalized.replace("git@", "").replace(":", "/").rstrip("/").removesuffix(".git")
+  return normalized in {"github.com/narupilot/narupilot", "github.com/narupilot/openpilot"}
+
+
+def filter_update_branches(branches: dict[str, str], origin: str) -> dict[str, str]:
+  """Limit Narupilot devices to published deployment refs, hiding source refs."""
+  if not is_narupilot_origin(origin):
+    return branches
+  return {name: sha for name, sha in branches.items() if name in NARUPILOT_UPDATE_BRANCHES}
+
+
+def validate_update_target_branch(branch: str, origin: str) -> str:
+  """Fail closed if a Narupilot device is configured to update from a source ref."""
+  if is_narupilot_origin(origin) and branch not in NARUPILOT_UPDATE_BRANCHES:
+    raise ValueError(f"invalid Narupilot update target {branch!r}; choose dev or main")
+  return branch
 
 
 @cache
@@ -130,6 +155,7 @@ class OpenpilotMetadata:
 class BuildMetadata:
   channel: str
   openpilot: OpenpilotMetadata
+  narupilot_channel: str | None = None
 
   @property
   def tested_channel(self) -> bool:
@@ -157,12 +183,20 @@ class BuildMetadata:
 
   @property
   def development_channel(self) -> bool:
+    if self.narupilot_channel is not None:
+      return self.narupilot_channel == "dev"
     return self.channel == "dev" or self.channel.startswith("dev-") or self.channel.endswith("-prebuilt")
+
+  @property
+  def narupilot_stable_channel(self) -> bool:
+    return self.narupilot_channel == "stable"
 
   @property
   def channel_type(self) -> str:
     if self.channel.endswith("-tici"):
       return "tici"
+    elif self.narupilot_stable_channel:
+      return "release"
     elif self.development_channel:
       return "development"
     elif self.tested_channel:
@@ -175,7 +209,7 @@ class BuildMetadata:
       return "feature"
 
 
-def build_metadata_from_dict(build_metadata: dict) -> BuildMetadata:
+def build_metadata_from_dict(build_metadata: dict, narupilot_channel: str | None = None) -> BuildMetadata:
   channel = build_metadata.get("channel", "unknown")
   openpilot_metadata = build_metadata.get("openpilot", {})
   version = openpilot_metadata.get("version", "unknown")
@@ -192,15 +226,35 @@ def build_metadata_from_dict(build_metadata: dict) -> BuildMetadata:
               git_origin=git_origin,
               git_commit_date=git_commit_date,
               build_style=build_style,
-              is_dirty=False))
+              is_dirty=False),
+            narupilot_channel)
+
+
+def _read_narupilot_channel(path: pathlib.Path) -> str | None:
+  """Read the trusted build-time Narupilot channel marker when present.
+
+  Older Sunnypilot and Narupilot images do not have this file; they retain the
+  inherited branch-name classification. A present but invalid marker is an
+  error so a corrupt or unknown channel never silently changes classification.
+  """
+  marker = path / NARUPILOT_CHANNEL_FILENAME
+  if not marker.exists():
+    return None
+  data = json.loads(marker.read_text(encoding="utf-8"))
+  channel = data.get("channel") if isinstance(data, dict) else None
+  if not isinstance(data, dict) or data.get("schema_version") != 1 or channel not in NARUPILOT_CHANNELS:
+    raise ValueError(f"invalid Narupilot runtime channel marker: {marker}")
+  return channel
 
 
 def get_build_metadata(path: str = BASEDIR) -> BuildMetadata:
+  root = pathlib.Path(path)
+  narupilot_channel = _read_narupilot_channel(root)
   build_metadata_path = pathlib.Path(path) / BUILD_METADATA_FILENAME
 
   if build_metadata_path.exists():
     build_metadata = json.loads(build_metadata_path.read_text())
-    return build_metadata_from_dict(build_metadata)
+    return build_metadata_from_dict(build_metadata, narupilot_channel)
 
   git_folder = pathlib.Path(path) / ".git"
 
@@ -213,7 +267,8 @@ def get_build_metadata(path: str = BASEDIR) -> BuildMetadata:
                       git_origin=get_origin(path),
                       git_commit_date=get_commit_date(path),
                       build_style="unknown",
-                      is_dirty=is_dirty(path)))
+                      is_dirty=is_dirty(path)),
+                    narupilot_channel)
 
   cloudlog.exception("unable to get build metadata")
   raise Exception("invalid build metadata")
