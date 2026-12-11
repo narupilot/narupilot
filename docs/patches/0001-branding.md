@@ -2,12 +2,12 @@
 id: 0001-branding
 category: product
 name: narupilot UI 워드마크
-summary: 기본·sunnypilot 홈, 화면 보호기와 소프트웨어 삭제 메뉴의 표시명을 narupilot으로 통일합니다.
+summary: 기본·sunnypilot 홈, 화면 보호기, 소프트웨어 삭제 메뉴와 Mici 초기 교육의 제품명을 narupilot으로 통일합니다.
 -->
 
 # 0001-branding — narupilot UI 워드마크
 
-Comma Four에서 사용자가 직접 보는 일부 제품명을 `narupilot`으로 표시하는 제품 패치입니다. sunnypilot 기반 버전, 내부 식별자, 주행 화면 및 차량 동작은 변경하지 않습니다.
+Comma Four에서 사용자가 직접 보는 제품명을 `narupilot`으로 표시하는 제품 패치입니다. sunnypilot 기반 버전, 내부 식별자, 주행 화면 및 차량 동작은 변경하지 않습니다.
 
 ## 개발 목적
 
@@ -26,7 +26,7 @@ Comma Four에서 사용자가 직접 보는 일부 제품명을 `narupilot`으�
 | `openpilot/system/ui/sunnypilot/widgets/screen_saver.py` | 제품명과 서체만 변경. 크기·이동·닫기 동작 유지 |
 | `openpilot/selfdrive/ui/mici/layouts/settings/software.py` | 삭제 메뉴의 표시명을 변경하고 동작은 유지 |
 
-부팅 로고, 온보딩, 이용약관, sunnylink, 내부 식별자, 주행 화면, 차량 제어 및 안전 정책은 범위에 포함하지 않습니다.
+버전 1.0.0에서는 부팅 로고, 온보딩, 이용약관, sunnylink, 내부 식별자, 주행 화면, 차량 제어 및 안전 정책을 변경하지 않았습니다. 1.1.0은 Mici 온보딩의 제품 표시명과 삭제 설명만 확장하며, 기존 서비스명·약관 링크·동의 조건 및 안전 동작은 보존합니다.
 
 <a id="version-1-0-0"></a>
 ## 버전 1.0.0
@@ -57,3 +57,30 @@ Comma Four에서 사용자가 직접 보는 일부 제품명을 `narupilot`으�
 - [`1.0.0.patch`](../../narupilot/patches/versions/0001-branding/1.0.0.patch)
 - SHA-256: `a5dc1711bda7a5b9067e2dbd7ba5a855884f410c3d97249879c4817cfa279b9c`
 - 원본 커밋: `7892ef827a7be3f86205ee77cd4599aae2d72d63`
+
+<a id="version-1-1-0"></a>
+## 버전 1.1.0
+
+### 변경 사항
+
+- 1.0.0의 홈, 화면 보호기 및 삭제 메뉴 브랜딩을 모두 유지합니다.
+- Mici 초기 교육의 환영, 주의사항, 활성화, 차선 변경, 속도 제어 및 운전자 모니터링 안내에 narupilot 제품명을 적용합니다.
+- 소프트웨어 삭제 설명의 제품명을 narupilot으로 표시합니다. sunnypilot 이용약관의 실제 출처, SunnyLink 및 comma 데이터 제공처 표기는 유지합니다.
+
+### 의존성
+
+없음. 1.0.0을 대체하는 완전한 패치이며 dev.series에서만 선택합니다.
+
+### 안전 영향
+
+표시 문자열만 추가 변경합니다. 운전자 모니터링 진행 조건, 이용약관 동의 조건, 데이터 수집 설정, 차량 제어 및 안전 제한을 변경하지 않습니다.
+
+### 검증 결과
+
+원격 원본 커밋과 변경 경로 및 diff를 확인했습니다. Linux 패치 재생, 렌더링 및 회귀 검증은 해당 dev-source PR에서 수행하며 실제 기기 설치·초기 교육·재부팅·주행은 별도로 확인해야 합니다.
+
+### 실제 패치 파일
+
+- [`1.1.0.patch`](../../narupilot/patches/versions/0001-branding/1.1.0.patch)
+- SHA-256: `357b0c095b83adc4bba7fd710e42b7d91552d096a3883292631c53727119f8ce`
+- 원본 커밋: `f3af9cb94ec6a2423d987bedfc969197ed5b8bc1`
