@@ -65,6 +65,42 @@ jobs:
             echo "::error::Fetched dev or upstream ref is not a full commit SHA."; exit 1;
           }
 
+          transition_kind=$(python3 - "$BASE_SHA" "$HEAD_SHA" "$DEV_SHA" <<'PY'
+          import subprocess
+          import sys
+          from scripts.narupilot.stable_approval import (
+              DEV_SERIES, STABLE_SERIES, _snapshot, is_dev_experimental_catalog_sync,
+          )
+
+          base_sha, head_sha, dev_sha = sys.argv[1:]
+          changed = set(subprocess.check_output(
+              ["git", "diff", "--name-only", f"{base_sha}...{head_sha}"], text=True
+          ).splitlines())
+          old_catalog, old_series, old_artifacts = _snapshot(base_sha, STABLE_SERIES)
+          new_catalog, new_series, new_artifacts = _snapshot(head_sha, STABLE_SERIES)
+          dev_catalog, dev_series, dev_artifacts = _snapshot(dev_sha, DEV_SERIES)
+          if is_dev_experimental_catalog_sync(
+              old_catalog=old_catalog, new_catalog=new_catalog,
+              old_series=old_series, new_series=new_series,
+              old_artifacts=old_artifacts, new_artifacts=new_artifacts,
+              dev_catalog=dev_catalog, dev_series=dev_series, dev_artifacts=dev_artifacts,
+              changed_files=changed,
+          ):
+              print("dev-experimental-catalog-sync")
+          else:
+              print("stable-transition")
+          PY
+          )
+          case "$transition_kind" in
+            dev-experimental-catalog-sync)
+              echo "Dev-only experimental catalog synchronization; stable approval transition checks are not applicable."
+              echo "Dev-only experimental catalog/artifact sync validated against exact current dev bytes; no stable approval or selection changed." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+              ;;
+            stable-transition) ;;
+            *) echo "::error::Unknown stable approval transition classification."; exit 1 ;;
+          esac
+
           runs_file="$RUNNER_TEMP/dev-ci-runs.json"
           export DEV_BRANCH="$dev_branch"
           export ALLOW_PRE_RENAME_DEV_BRANCH="false"

@@ -24,6 +24,16 @@ VERSIONS_ROOT = "narupilot/patches/versions/"
 # README.md is the generated channel-selection view. Its contents are checked
 # against both exact channel series by the read-only main operations PR check.
 ALLOWED_CHANGED = {CATALOG, STABLE_SERIES, "README.md"}
+# These exact read-only workflow/validator regressions accompany the first
+# dev-only catalog synchronization after the branch-name transition. They may
+# share that non-stable PR; no other operational code is exempt from approval.
+EXPERIMENTAL_SYNC_OPERATIONAL_FIX_FILES = {
+  ".github/workflows/narupilot-main-ops-pr.yml",
+  ".github/workflows/narupilot-stable-approval.yml",
+  "scripts/narupilot/stable_approval.py",
+  "tests/narupilot/test_branch_migration_workflows.py",
+  "tests/narupilot/test_stable_approval.py",
+}
 
 
 class ApprovalError(ValueError):
@@ -130,6 +140,74 @@ def _bind_verified_dev_run(value: dict[str, Any], actor: str, dev_sha: str, run_
     raise ApprovalError("approval author does not match PR author")
   if approval.get("dev_ci_sha") != dev_sha or approval.get("dev_ci_run_id") != run_id:
     raise ApprovalError("approval metadata must pin the exact successful current dev CI SHA and run ID")
+
+
+def is_dev_experimental_catalog_sync(
+  *,
+  old_catalog: bytes,
+  new_catalog: bytes,
+  old_series: bytes,
+  new_series: bytes,
+  old_artifacts: dict[str, bytes],
+  new_artifacts: dict[str, bytes],
+  dev_catalog: bytes,
+  dev_series: bytes,
+  dev_artifacts: dict[str, bytes],
+  changed_files: set[str],
+) -> bool:
+  """Identify a pure synchronization of current dev-only experimental versions.
+
+  This is the only catalog-changing PR shape that may skip the stable approval
+  transition validator. Existing records, stable selection, approval state,
+  and patch bytes must remain unchanged. New experimental records must be exact
+  copies of versions present in the current dev catalog.
+  """
+  if old_series != new_series or CATALOG not in changed_files:
+    return False
+
+  old = _catalog_versions(old_catalog, lambda path: old_artifacts[path], "base")
+  new = _catalog_versions(new_catalog, lambda path: new_artifacts[path], "PR")
+  # Validate the current selection file, but use the full catalog below:
+  # historical experimental versions can be synchronized even when no longer
+  # selected by dev.series.
+  parse_series(dev_series, "verified dev.series")
+  dev = _catalog_versions(dev_catalog, lambda path: dev_artifacts[path], "dev")
+  stable_refs = parse_series(old_series, "base stable.series")
+  if parse_series(new_series, "PR stable.series") != stable_refs:
+    return False
+  for ref, prior in old.items():
+    current = new.get(ref)
+    if current is None or current.value != prior.value or current.artifact != prior.artifact:
+      return False
+
+  additions = set(new) - set(old)
+  if not additions or additions & set(stable_refs):
+    return False
+  for ref in additions:
+    current = new[ref]
+    tested = dev.get(ref)
+    approval = current.value.get("approval")
+    if (
+      tested is None
+      or current.value != tested.value
+      or current.artifact != tested.artifact
+      or not isinstance(approval, dict)
+      or approval.get("status") != "experimental"
+    ):
+      return False
+
+  expected_patch_paths = {
+    f"narupilot/patches/versions/{new[ref].patch_id}/{new[ref].version}.patch"
+    for ref in additions
+  }
+  changed_patch_paths = {path for path in changed_files if path.startswith(VERSIONS_ROOT)}
+  if changed_patch_paths != expected_patch_paths:
+    return False
+
+  allowed_changed = {CATALOG, "README.md"} | expected_patch_paths | EXPERIMENTAL_SYNC_OPERATIONAL_FIX_FILES | {
+    path for path in changed_files if path.startswith("docs/patches/")
+  }
+  return changed_files <= allowed_changed
 
 
 def validate_transition(
