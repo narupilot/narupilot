@@ -1005,52 +1005,32 @@ jobs:
           from scripts.narupilot.prebuilt_ref import extract_archive
           extract_archive(Path(sys.argv[1]), Path(sys.argv[2]))
           PY
-          # Validate only the assembled package at its real installation path.
-          # Mount the build's Python dependencies, not the source or original build tree.
-          docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=150m \
+          # Validate the archive at its actual install path, with no source-tree
+          # fallback. The pinned Tinygrad mock support is test-only and provides
+          # only the test namespace; product modules come from the archive.
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m \
             -v "$RUNNER_TEMP/prebuilt/package:/data/openpilot:ro" \
             -v /data/media/0/github:/data/media/0/github:ro \
-            -w /data/openpilot agnos bash -lc 'set -euo pipefail
+            -v "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/runtime_elf_check.py:/narupilot-runtime-check.py:ro" \
+            -v "$GITHUB_WORKSPACE/tinygrad_repo/test:/narupilot-mock-support/test:ro" \
+            -w /data/openpilot agnos bash -c 'set -euo pipefail
             export HOME=/tmp UV_PROJECT_ENVIRONMENT=/data/media/0/github/venv VIRTUAL_ENV=/data/media/0/github/venv
-            export PATH="$VIRTUAL_ENV/bin:$PATH" PYTHONPATH=/data/openpilot:/data/openpilot/tinygrad_repo:/data/openpilot/msgq_repo:/data/openpilot/opendbc_repo:/data/openpilot/rednose_repo:/data/openpilot/teleoprtc_repo PYTHONDONTWRITEBYTECODE=1 LC_ALL=C
+            export PATH="$VIRTUAL_ENV/bin:$PATH" PYTHONPATH=/data/openpilot:/data/openpilot/tinygrad_repo:/data/openpilot/msgq_repo:/data/openpilot/opendbc_repo:/data/openpilot/rednose_repo:/data/openpilot/teleoprtc_repo:/narupilot-mock-support PYTHONDONTWRITEBYTECODE=1 LC_ALL=C
+            unset LD_LIBRARY_PATH LD_PRELOAD
             command -v readelf >/dev/null
             command -v ldd >/dev/null
-            python3 - <<"PY"
-          import pathlib, re, subprocess, sys
-          root = pathlib.Path("/data/openpilot")
-          checked = 0
-          firmware = []
-          for path in sorted(p for p in root.rglob("*") if p.is_file()):
-            header = subprocess.run(["readelf", "-h", str(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-            if header.returncode != 0:
-              continue
-            machine_match = re.search(r"^\s*Machine:\s*(.+)$", header.stdout, re.MULTILINE)
-            machine = machine_match.group(1).strip() if machine_match else ""
-            relative = path.relative_to(root).as_posix()
-            if machine == "ARM" and relative.startswith("panda/"):
-              firmware.append(relative)
-              continue
-            if machine != "AArch64":
-              print(f"unexpected ELF machine {machine!r}: {relative}", file=sys.stderr)
-              sys.exit(1)
-            dynamic = subprocess.run(["readelf", "-d", str(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-            if dynamic.returncode != 0 or "(NEEDED)" not in dynamic.stdout:
-              continue
-            checked += 1
-            result = subprocess.run(["ldd", str(path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            if result.returncode != 0 or "not found" in result.stdout:
-              print(f"unresolved runtime dependencies for {relative}:\n{result.stdout}", file=sys.stderr)
-              sys.exit(1)
-          if not checked:
-            print("no dynamically linked AArch64 ELF payload was checked", file=sys.stderr)
-            sys.exit(1)
-          print(f"resolved dynamic dependencies for {checked} ELF payloads")
-          print("excluded panda MCU firmware ELF files from Linux loader checks: " + ", ".join(firmware))
-          PY
-            python3 - <<"PY"
+            result=0
+            python3 /narupilot-runtime-check.py /data/openpilot || result=1
+            DEV=MOCK+QCOM HCQ_RUNTIME_DEV=CPU:LLVM:arm64,cortex-a75,fp-armv8,sha2,lse,neon,crc,aes IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 python3 - << "PY" || result=1
           from pathlib import Path
-          from tinygrad import Context
-          from examples.openpilot.helpers import load_pickle
+          from tinygrad import Device
+          from tinygrad_repo.examples.openpilot.helpers import load_pickle
+          import tinygrad
+          import tinygrad.runtime.support.system as system
+          root = Path("/data/openpilot").resolve()
+          assert Path(tinygrad.__file__).resolve().is_relative_to(root), "Tinygrad must be from the packaged tree"
+          assert system.FileIOInterface.__name__ == "MockFileIOInterface", "QCOM smoke requires the pinned mock backend"
+          assert Device.DEFAULT == "QCOM", "QCOM buffer allocation must use the mock backend"
           models = (
             ("openpilot/selfdrive/modeld/models/driving_tinygrad.pkl", True),
             ("openpilot/selfdrive/modeld/models/dmonitoring_model_tinygrad.pkl", True),
@@ -1059,13 +1039,21 @@ jobs:
             ("openpilot/selfdrive/modeld/models/driving_warp_1344x760_tinygrad.pkl", False),
             ("openpilot/selfdrive/modeld/models/driving_warp_1928x1208_tinygrad.pkl", False),
           )
-          with Context(DEV="CPU:LLVM"):
-            for relative, out_of_band in models:
-              artifact = load_pickle(Path("/data/openpilot") / relative, out_of_band=out_of_band)
-              if not isinstance(artifact, dict) or not callable(artifact.get("run")):
-                raise SystemExit(f"model loader returned an invalid artifact structure: {relative}")
-          print("loaded all six model payloads via the pinned Tinygrad serializer without inference")
-          PY'
+          failures = []
+          for relative, out_of_band in models:
+            try:
+              artifact = load_pickle(root / relative, out_of_band=out_of_band)
+              if not isinstance(artifact, dict) or not callable(artifact.get("run")) or not artifact.get("input_specs"):
+                raise ValueError("invalid artifact structure")
+              if out_of_band and (not artifact.get("output_specs") or not artifact.get("metadata")):
+                raise ValueError("model output specs or metadata absent")
+              print(f"Loaded {relative} on the mock QCOM backend without inference")
+            except Exception as exc:
+              failures.append(f"{relative}: {type(exc).__name__}: {exc}")
+          if failures:
+            raise SystemExit("\n".join(failures))
+          PY
+            exit "$result"'
           rm -rf "$RUNNER_TEMP/prebuilt/package"
           jq -n --arg channel "$CHANNEL" --arg candidate_sha "$CANDIDATE_SHA" \
             --arg source_sha "$SOURCE_SHA" --arg staging_sha "$STAGING_SHA" \
@@ -1080,8 +1068,8 @@ jobs:
             > "$RUNNER_TEMP/prebuilt/build-input.json"
           (cd "$RUNNER_TEMP/prebuilt" && sha256sum prebuilt.tar.gz > SHA256SUMS)
           printf '%s\n' \
-            'The archive-wide ELF dependency smoke resolved every AArch64 DT_NEEDED entry; panda MCU ELF files were excluded from Linux loader checks.' \
-            'The pinned Tinygrad helper loaded all six model payloads without running inference.' \
+            'The archive-wide ELF dependency smoke used the real MPC consumer scope for private libraries, initialized/reset the packaged solver, and excluded Panda MCU firmware from Linux loader checks.' \
+            'The pinned Tinygrad helper loaded all six model payloads with the test-only QCOM mock backend without running inference.' \
             'Optional mapd is fetched by its runtime manifest and is not part of this packaged ELF inventory.' \
             'Real camera, panda, QCOM and vehicle behavior validation was not performed.' >> "$GITHUB_STEP_SUMMARY"
           rm "$RUNNER_TEMP/prebuilt/model-restoration.json" "$RUNNER_TEMP/prebuilt/model-contract.json"
