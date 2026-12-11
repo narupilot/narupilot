@@ -83,7 +83,7 @@ class StableApprovalTests(unittest.TestCase):
       dev_artifacts=dev_artifacts,
       changed_files=changed if changed is not None else {
         "narupilot/patches/catalog.json", "narupilot/patches/stable.series",
-        self.feature_v1[2],
+        self.feature_v1[2], "README.md",
       }, approver=APPROVER, dev_ci_succeeded=ci, dev_ci_sha="d" * 40, dev_ci_run_id="42",
     )
 
@@ -93,6 +93,16 @@ class StableApprovalTests(unittest.TestCase):
       new_series=f"{CORE}@1.0.0\n{FEATURE}@1.0.0\n".encode(),
       new_artifacts={**self.old_artifacts, self.feature_v1[2]: self.feature_v1[1]},
       changed={"narupilot/patches/catalog.json", "narupilot/patches/stable.series", self.feature_v1[2]},
+    )
+    self.assertEqual(refs, [f"{CORE}@1.0.0", f"{FEATURE}@1.0.0"])
+
+  def test_generated_readme_can_follow_stable_series_transition(self) -> None:
+    refs = self.validate(
+      new_records={CORE: [self.core[0]], FEATURE: [self.approved_v1[0]]},
+      new_series=f"{CORE}@1.0.0\n{FEATURE}@1.0.0\n".encode(),
+      new_artifacts={**self.old_artifacts, self.feature_v1[2]: self.feature_v1[1]},
+      changed={"narupilot/patches/catalog.json", "narupilot/patches/stable.series",
+               self.feature_v1[2], "README.md"},
     )
     self.assertEqual(refs, [f"{CORE}@1.0.0", f"{FEATURE}@1.0.0"])
 

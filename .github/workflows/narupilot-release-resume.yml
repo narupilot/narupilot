@@ -5,7 +5,7 @@ on:
   workflow_run:
     workflows: ["narupilot staging intake", "narupilot accepted-baseline rebuild"]
     types: [completed]
-    branches: [main]
+    branches: [main-source]
 
 permissions:
   contents: read
@@ -22,10 +22,10 @@ jobs:
     name: Discover already merged verified releases
     if: >-
       github.repository == 'narupilot/narupilot' &&
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_branch == 'main-source' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -36,7 +36,7 @@ jobs:
       - name: Check out trusted main code and full history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          ref: main
+          ref: main-source
           fetch-depth: 0
           submodules: false
           lfs: false
@@ -72,7 +72,7 @@ jobs:
       - name: Check out trusted main code and full history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          ref: main
+          ref: main-source
           fetch-depth: 0
           submodules: false
           lfs: false

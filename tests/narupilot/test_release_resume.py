@@ -26,7 +26,7 @@ class ReleaseResumeArtifactTests(unittest.TestCase):
       if "/actions/artifacts?" in path:
         return {"artifacts": [artifact]}
       if path.endswith("/123"):
-        return {"head_branch": "main", "event": "workflow_dispatch",
+        return {"head_branch": "main-source", "event": "workflow_dispatch",
                 "head_sha": "b" * 40, "run_attempt": 2,
                 "path": ".github/workflows/narupilot-rebuild.yml",
                 "head_repository": {"full_name": release_resume.REPO}}
@@ -62,11 +62,36 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
         release_resume.patch_replay(worktree, "dev", "a" * 40, "b" * 40)
 
   def test_discovery_failure_does_not_block_other_channel(self) -> None:
-    with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main",
+    with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main-source",
                                  "GITHUB_REPOSITORY": release_resume.REPO}), \
          patch.object(release_resume, "git"), \
          patch.object(release_resume, "discover_channel", side_effect=[RuntimeError("invalid fixture"), {"channel": "stable"}]):
       self.assertEqual(release_resume.discover(), ([{"channel": "stable"}], ["dev"]))
+
+  def test_historical_main_build_run_requires_trusted_source_ancestry(self) -> None:
+    target = {"channel": "stable"}
+    fragments = ("Linux checks for stable", "ARM64 AGNOS prebuild for stable",
+                 "Publish validated stable source and artifact")
+    jobs = [{"name": name, "conclusion": "success", "started_at": "2026-12-10T14:53:00Z",
+             "completed_at": "2026-12-10T14:53:03Z"} for name in fragments]
+    details = {"head_branch": "main", "event": "workflow_dispatch", "head_sha": "b" * 40,
+               "run_attempt": 1, "path": ".github/workflows/narupilot-rebuild.yml",
+               "head_repository": {"full_name": release_resume.REPO}}
+    with patch.object(release_resume, "gh_json", side_effect=[details, {"jobs": jobs}]), \
+         patch.object(release_resume, "is_historical_source_run", return_value=True) as ancestor:
+      self.assertEqual(release_resume.verified_build_run("stable", "123"), "b" * 40)
+      ancestor.assert_called_once_with("b" * 40)
+
+    with patch.object(release_resume, "gh_json", return_value=details), \
+         patch.object(release_resume, "is_historical_source_run", return_value=False):
+      self.assertIsNone(release_resume.verified_build_run("stable", "123"))
+
+  def test_candidate_scan_uses_renamed_source_branch(self) -> None:
+    with patch.object(release_resume, "ref_sha", return_value="a" * 40) as ref, \
+         patch.object(release_resume, "git", return_value="b" * 40), \
+         patch.object(release_resume, "merged_candidate_from_tip", return_value=None):
+      self.assertIsNone(release_resume.candidate_for("dev"))
+      ref.assert_called_once_with("dev-source")
 
   def test_durable_release_recovers_without_an_actions_artifact(self) -> None:
     target = {"channel": "stable"}

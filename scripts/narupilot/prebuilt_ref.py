@@ -12,6 +12,11 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
+try:
+  from .runtime_channel import channel_from_archive
+except ImportError:  # direct script execution from scripts/narupilot
+  from runtime_channel import channel_from_archive
+
 
 def extract_archive(archive: Path, destination: Path) -> None:
   """Extract regular files, directories, and safe relative symlinks only."""
@@ -80,7 +85,8 @@ def prepare_tree(repo: Path, archive: Path, provenance: dict[str, str], temp: Pa
 
 
 
-CHANNEL_BRANCHES = {"dev": "dev-prebuilt", "stable": "main-prebuilt"}
+CHANNEL_BRANCHES = {"dev": "dev", "stable": "main"}
+LEGACY_CHANNEL_BRANCHES = {"dev": "dev-prebuilt", "stable": "main-prebuilt"}
 
 
 def deployment_branch(channel: str) -> str:
@@ -104,6 +110,8 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
     raise ValueError("artifact channel does not match deployment ref")
   if provenance.get("device_validation_status") != "not_performed":
     raise ValueError("artifact must explicitly record device_validation_status=not_performed")
+  if provenance.get("runtime_channel_schema") != 1:
+    raise ValueError("new device distribution must declare runtime_channel_schema=1")
   for key, pattern in (("candidate_sha", r"[0-9a-f]{40}"), ("source_sha", r"[0-9a-f]{40}"),
                        ("staging_sha", r"[0-9a-f]{40}"), ("patchset_sha", r"[0-9a-f]{64}"),
                        ("artifact_sha256", r"[0-9a-f]{64}")):
@@ -113,6 +121,9 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
   archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
   if provenance["artifact_sha256"] != archive_digest:
     raise ValueError("artifact archive bytes do not match the provenance SHA-256")
+  runtime_channel = channel_from_archive(archive)
+  if runtime_channel != provenance.get("channel"):
+    raise ValueError("artifact runtime channel marker does not match provenance")
   git("cat-file", "-e", f"{published_merge_sha}^{{commit}}", cwd=repo)
   git("merge-base", "--is-ancestor", str(provenance["source_sha"]), published_merge_sha, cwd=repo)
   with tempfile.TemporaryDirectory(prefix="narupilot-deploy-ref-") as td:
@@ -132,6 +143,16 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
       return {"branch": branch, "commit_sha": old_sha, "status": "unchanged"}
     old_metadata = json.loads(git("show", f"{old_sha}:narupilot-release.json", cwd=repo))
     previous_merge = old_metadata.get("published_merge_sha")
+    # Renaming the ref leaves the already-published bytes intact. Compare the
+    # entire verified Git tree with only the historic metadata spelling.
+    if (previous_merge == published_merge_sha
+        and old_metadata.get("deployment_branch") == LEGACY_CHANNEL_BRANCHES[channel]
+        and f"Narupilot-Merge-SHA: {published_merge_sha}" in old_message):
+      with tempfile.TemporaryDirectory(prefix="narupilot-legacy-deploy-ref-") as td:
+        legacy_tree = prepare_tree(repo, archive, {**provenance, "published_merge_sha": published_merge_sha,
+                                                  "deployment_branch": LEGACY_CHANNEL_BRANCHES[channel]}, Path(td))
+      if old_tree == legacy_tree:
+        return {"branch": branch, "commit_sha": old_sha, "status": "unchanged"}
     if not isinstance(previous_merge, str) or not re.fullmatch(r"[0-9a-f]{40}", previous_merge):
       raise ValueError("existing deployment ref has no valid source-merge provenance")
     git("merge-base", "--is-ancestor", previous_merge, published_merge_sha, cwd=repo)

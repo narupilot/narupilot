@@ -2,7 +2,7 @@ name: narupilot accepted-baseline rebuild
 
 on:
   push:
-    branches: [main]
+    branches: [main-source]
     paths:
       - narupilot/patches/catalog.json
       - narupilot/patches/dev.series
@@ -27,7 +27,7 @@ jobs:
   classify-dev-push:
     name: Skip rebuild for non-product dev pushes
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -61,8 +61,8 @@ jobs:
             echo "::warning::Dev CI head is unavailable; fail closed and run baseline validation."
             exit 0
           }
-          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
-          if [[ "$(git rev-parse refs/remotes/origin/dev)" != "$DEV_HEAD_SHA" ]]; then
+          git fetch --no-tags origin +refs/heads/dev-source:refs/remotes/origin/dev-source
+          if [[ "$(git rev-parse refs/remotes/origin/dev-source)" != "$DEV_HEAD_SHA" ]]; then
             echo "product_change=true" >> "$GITHUB_OUTPUT"
             echo "Dev moved after this CI run; let baseline preflight reject the stale run."
             exit 0
@@ -80,13 +80,13 @@ jobs:
     needs: [classify-dev-push]
     if: >-
       always() &&
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       needs.classify-dev-push.result == 'success' &&
       needs.classify-dev-push.outputs.product_change == 'true' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' &&
         github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'dev' &&
+        github.event.workflow_run.head_branch == 'dev-source' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
@@ -114,13 +114,13 @@ jobs:
         shell: bash
         env:
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Rebuild is restricted to the trusted main workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Rebuild is restricted to the trusted main workflow."
           export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
-          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream +refs/heads/dev:refs/remotes/origin/dev || fail "origin/upstream or origin/dev is missing."
+          git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream +refs/heads/dev-source:refs/remotes/origin/dev-source || fail "origin/upstream or origin/dev-source is missing."
           git remote add sunnypilot "$UPSTREAM_URL"
           git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot             +refs/heads/master:refs/remotes/sunnypilot/master             +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not read official master/staging refs."
           staging_sha=$(git rev-parse refs/remotes/sunnypilot/staging)
@@ -161,17 +161,17 @@ jobs:
           # catalog/series too, not the copy stored on main. Capture the exact
           # current dev commit for every event; candidate and publisher jobs
           # independently recheck that the ref has not moved.
-          dev_patch_sha=$(git rev-parse refs/remotes/origin/dev) || fail "Could not capture the current dev patch-set commit."
+          dev_patch_sha=$(git rev-parse refs/remotes/origin/dev-source) || fail "Could not capture the current dev patch-set commit."
           [[ "$dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Current dev patch-set commit is malformed."
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
             ci_dev_patch_sha=$(python3 scripts/narupilot/staging_pipeline.py verify-dev-ci-event \
               --event-file "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" \
-              --current-dev-sha "$(git rev-parse refs/remotes/origin/dev)") || fail "workflow_run is not the exact current successful dev Linux CI push."
+              --current-dev-sha "$(git rev-parse refs/remotes/origin/dev-source)") || fail "workflow_run is not the exact current successful dev Linux CI push."
             [[ "$ci_dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Dev CI event has a malformed head SHA."
-            [[ "$dev_patch_sha" == "$ci_dev_patch_sha" ]] || fail "Dev CI run is stale: origin/dev moved after the successful run; no rebuild or publication will occur."
+            [[ "$dev_patch_sha" == "$ci_dev_patch_sha" ]] || fail "Dev CI run is stale: origin/dev-source moved after the successful run; no rebuild or publication will occur."
           fi
-          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev || fail "Could not recheck origin/dev before selecting the dev patch set."
-          [[ "$(git rev-parse refs/remotes/origin/dev)" == "$dev_patch_sha" ]] || fail "origin/dev moved while loading the accepted baseline; retry to rebuild the latest dev patch set."
+          git fetch --no-tags origin +refs/heads/dev-source:refs/remotes/origin/dev-source || fail "Could not recheck origin/dev-source before selecting the dev patch set."
+          [[ "$(git rev-parse refs/remotes/origin/dev-source)" == "$dev_patch_sha" ]] || fail "origin/dev-source moved while loading the accepted baseline; retry to rebuild the latest dev patch set."
           echo "staging_sha=$accepted_staging" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"
@@ -194,7 +194,7 @@ jobs:
     needs: [load-baseline]
     if: >-
       always() &&
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
       needs.load-baseline.result == 'failure'
     runs-on: ubuntu-24.04
@@ -216,11 +216,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Regression ledger writes require the trusted main rebuild workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Regression ledger writes require the trusted main rebuild workflow."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable."
           export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
           git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream
@@ -261,7 +261,7 @@ jobs:
     name: Rebuild and validate dev from accepted baseline
     needs: [load-baseline]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
       needs.load-baseline.result == 'success'
     uses: ./.github/workflows/narupilot-channel.yml
@@ -283,7 +283,7 @@ jobs:
     name: Rebuild and validate stable from accepted baseline
     needs: [load-baseline]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       needs.load-baseline.result == 'success'
     uses: ./.github/workflows/narupilot-channel.yml
@@ -304,7 +304,7 @@ jobs:
     name: Merge validated dev candidate through protected PR
     needs: [load-baseline, dev-channel]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
       needs.load-baseline.result == 'success' &&
       needs.dev-channel.result == 'success' &&
@@ -354,7 +354,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           CHANNEL: dev
-          TARGET_BRANCH: dev
+          TARGET_BRANCH: dev-source
           CANDIDATE_SHA: ${{ needs.dev-channel.outputs.candidate_sha }}
           PARENT_SHA: ${{ needs.dev-channel.outputs.parent_sha }}
           CANDIDATE_BASE_SHA: ${{ needs.dev-channel.outputs.candidate_base_sha }}
@@ -370,13 +370,13 @@ jobs:
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main accepted-baseline rebuild workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main accepted-baseline rebuild workflow."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
-          [[ "$CHANNEL" == "dev" && "$TARGET_BRANCH" == "dev" ]] || fail "Channel/target binding mismatch."
+          [[ "$CHANNEL" == "dev" && "$TARGET_BRANCH" == "dev-source" ]] || fail "Channel/target binding mismatch."
           if [[ -n "$DEV_PATCH_SHA" ]]; then
             [[ "$PARENT_SHA" == "$DEV_PATCH_SHA" ]] || fail "Dev branch candidate parent differs from the successful CI patch source."
           fi
@@ -384,8 +384,8 @@ jobs:
           [[ "$PATCHSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Validated patch-set fingerprint is malformed."
           if [[ -n "$DEV_PATCH_SHA" ]]; then
             [[ "$CHANNEL" == dev ]] || fail "Dev patch data cannot be used for the stable publisher."
-            git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev || fail "Could not recheck origin/dev."
-            [[ "$(git rev-parse refs/remotes/origin/dev)" == "$DEV_PATCH_SHA" ]] || fail "Dev patch source changed before publishing."
+            git fetch --no-tags origin +refs/heads/dev-source:refs/remotes/origin/dev-source || fail "Could not recheck origin/dev-source."
+            [[ "$(git rev-parse refs/remotes/origin/dev-source)" == "$DEV_PATCH_SHA" ]] || fail "Dev patch source changed before publishing."
           fi
           can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || fail "Token cannot read target repository permissions."
           [[ "$can_push" == true ]] || fail "NARUPILOT_AUTOMATION_TOKEN lacks push permission on $GITHUB_REPOSITORY."
@@ -448,7 +448,7 @@ jobs:
     name: Merge validated stable candidate through protected PR
     needs: [load-baseline, stable-channel]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       needs.load-baseline.result == 'success' &&
       needs.stable-channel.result == 'success' &&
@@ -491,7 +491,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           CHANNEL: stable
-          TARGET_BRANCH: main
+          TARGET_BRANCH: main-source
           CANDIDATE_SHA: ${{ needs.stable-channel.outputs.candidate_sha }}
           PARENT_SHA: ${{ needs.stable-channel.outputs.parent_sha }}
           CANDIDATE_BASE_SHA: ${{ needs.stable-channel.outputs.candidate_base_sha }}
@@ -505,13 +505,13 @@ jobs:
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main accepted-baseline rebuild workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main accepted-baseline rebuild workflow."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
-          [[ "$CHANNEL" == "stable" && "$TARGET_BRANCH" == "main" ]] || fail "Channel/target binding mismatch."
+          [[ "$CHANNEL" == "stable" && "$TARGET_BRANCH" == "main-source" ]] || fail "Channel/target binding mismatch."
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$PARENT_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Validated candidate ancestry contains a malformed SHA."
           [[ "$PATCHSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Validated patch-set fingerprint is malformed."
           can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || fail "Token cannot read target repository permissions."

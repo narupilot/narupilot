@@ -78,9 +78,9 @@ jobs:
   candidate:
     name: Prepare immutable ${{ inputs.channel }} candidate
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main'))
+      github.ref == 'refs/heads/main-source' &&
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main-source' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -122,26 +122,26 @@ jobs:
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
           case "$CHANNEL" in
-            dev) target_branch=dev; distribution_branch=dev-prebuilt ;;
-            stable) target_branch=main; distribution_branch=main-prebuilt ;;
+            dev) target_branch=dev-source; distribution_branch=dev ;;
+            stable) target_branch=main-source; distribution_branch=main ;;
             *) fail "Unknown channel: $CHANNEL" ;;
           esac
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid validated source SHA: $SOURCE_SHA"
           [[ "$STAGING_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid staging SHA: $STAGING_SHA"
           git fetch --no-tags origin \
             +refs/heads/upstream:refs/remotes/origin/upstream \
-            +refs/heads/dev:refs/remotes/origin/dev \
-            +refs/heads/main:refs/remotes/origin/main || fail "Could not fetch permanent source branches."
-          stable_docs_ref=$(git rev-parse refs/remotes/origin/main) || fail "Could not resolve the stable documentation ref."
-          dev_docs_ref=$(git rev-parse refs/remotes/origin/dev) || fail "Could not resolve the dev documentation ref."
+            +refs/heads/dev-source:refs/remotes/origin/dev-source \
+            +refs/heads/main-source:refs/remotes/origin/main-source || fail "Could not fetch permanent source branches."
+          stable_docs_ref=$(git rev-parse refs/remotes/origin/main-source) || fail "Could not resolve the stable documentation ref."
+          dev_docs_ref=$(git rev-parse refs/remotes/origin/dev-source) || fail "Could not resolve the dev documentation ref."
           printf 'stable_docs_ref=%s\ndev_docs_ref=%s\n' "$stable_docs_ref" "$dev_docs_ref" >> "$GITHUB_OUTPUT"
           python3 scripts/narupilot/patch_docs.py validate \
-            --stable-ref refs/remotes/origin/main \
-            --dev-ref refs/remotes/origin/dev || fail "Patch documentation does not match the exact stable and dev channel refs."
+            --stable-ref refs/remotes/origin/main-source \
+            --dev-ref refs/remotes/origin/dev-source || fail "Patch documentation does not match the exact stable and dev channel refs."
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "origin/upstream moved from accepted source $SOURCE_SHA before channel candidate generation."
           if [[ "$CHANNEL" == dev && -n "$DEV_PATCH_COMMIT_SHA" ]]; then
             [[ "$DEV_PATCH_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Dev patch source must be a full commit SHA."
-            [[ "$(git rev-parse refs/remotes/origin/dev)" == "$DEV_PATCH_COMMIT_SHA" ]] || fail "Dev patch commit is stale; current dev changed after successful CI."
+            [[ "$(git rev-parse refs/remotes/origin/dev-source)" == "$DEV_PATCH_COMMIT_SHA" ]] || fail "Dev patch commit is stale; current dev changed after successful CI."
             patch_snapshot="$RUNNER_TEMP/patch-snapshot"
             python3 scripts/narupilot/patch_snapshot.py export --repo "$GITHUB_WORKSPACE" \
               --commit-sha "$DEV_PATCH_COMMIT_SHA" --destination "$patch_snapshot" || fail "Could not safely export dev patch files as data."
@@ -201,7 +201,7 @@ jobs:
           git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && source_is_ancestor=true
           artifact_name="narupilot-candidate-$CHANNEL-$published_candidate_sha"
           artifact_run=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main\") | [.created_at, .workflow_run.id] | @tsv" \
+            --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main-source\") | [.created_at, .workflow_run.id] | @tsv" \
             | sort | tail -n 1 | cut -f2) || fail "Could not query retained artifacts."
           artifact_exists=false
           if [[ -n "$artifact_run" ]]; then
@@ -455,9 +455,9 @@ jobs:
     name: Linux checks for ${{ inputs.channel }}
     needs: [candidate]
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main')) &&
+      github.ref == 'refs/heads/main-source' &&
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main-source' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source')) &&
       needs.candidate.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -493,10 +493,10 @@ jobs:
           git checkout --detach "$CANDIDATE_SHA"
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
           git fetch --no-tags origin \
-            +refs/heads/main:refs/remotes/origin/main \
-            +refs/heads/dev:refs/remotes/origin/dev
-          [[ "$(git rev-parse refs/remotes/origin/main)" == "$STABLE_DOCS_REF" ]] || { echo "::error::Stable documentation ref moved after candidate generation."; exit 1; }
-          [[ "$(git rev-parse refs/remotes/origin/dev)" == "$DEV_DOCS_REF" ]] || { echo "::error::Dev documentation ref moved after candidate generation."; exit 1; }
+            +refs/heads/main-source:refs/remotes/origin/main-source \
+            +refs/heads/dev-source:refs/remotes/origin/dev-source
+          [[ "$(git rev-parse refs/remotes/origin/main-source)" == "$STABLE_DOCS_REF" ]] || { echo "::error::Stable documentation ref moved after candidate generation."; exit 1; }
+          [[ "$(git rev-parse refs/remotes/origin/dev-source)" == "$DEV_DOCS_REF" ]] || { echo "::error::Dev documentation ref moved after candidate generation."; exit 1; }
           git submodule update --init --recursive
           if git submodule status --recursive | grep -E '^[+-U]'; then
             echo "::error::Pinned recursive submodule is missing or mismatched."
@@ -538,9 +538,9 @@ jobs:
     name: ARM64 AGNOS prebuild for ${{ inputs.channel }}
     needs: [candidate]
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main')) &&
+      github.ref == 'refs/heads/main-source' &&
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main-source' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source')) &&
       needs.candidate.outputs.needs_build == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
@@ -608,6 +608,7 @@ jobs:
       - name: Build ARM64 AGNOS prebuilt in an isolated container
         env:
           BUILD_DIR: /data/openpilot
+          NARUPILOT_CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/build-agnos.sh" <<'EOF'
@@ -624,6 +625,11 @@ jobs:
           uv sync
           export PYTHONPATH="$BUILD_DIR:$BUILD_DIR/msgq_repo:$BUILD_DIR/opendbc_repo:$BUILD_DIR/rednose_repo:$BUILD_DIR/teleoprtc_repo:$BUILD_DIR/tinygrad_repo"
           ./tools/release/release_files.py | xargs -0 cp -pR --parents -t "$BUILD_DIR" --
+          case "$NARUPILOT_CHANNEL" in
+            dev|stable) ;;
+            *) echo "invalid trusted Narupilot channel: $NARUPILOT_CHANNEL" >&2; exit 1 ;;
+          esac
+          printf '{"schema_version":1,"channel":"%s"}\n' "$NARUPILOT_CHANNEL" > "$BUILD_DIR/narupilot-channel.json"
           pip install -q tinymesa==25.2.7.2
           sed -i "s/'DEV=QCOM /'DEV=MOCK+QCOM HCQ_RUNTIME_DEV=CPU:LLVM:arm64,cortex-a75,fp-armv8,sha2,lse,neon,crc,aes /" "$BUILD_DIR/openpilot/selfdrive/modeld/SConscript"
           grep -q "'DEV=MOCK+QCOM " "$BUILD_DIR/openpilot/selfdrive/modeld/SConscript"
@@ -636,7 +642,7 @@ jobs:
           EOF
           sudo mkdir -p "$BUILD_DIR"
           sudo chown -R "$(id -u):$(id -g)" /data
-          docker run --rm --privileged -e CI=true -e HOME=/data/media/0/github -e BUILD_DIR \
+          docker run --rm --privileged -e CI=true -e HOME=/data/media/0/github -e BUILD_DIR -e NARUPILOT_CHANNEL \
             --tmpfs /tmp:rw,exec,nosuid,nodev,size=150m,nr_inodes=1m,mode=1777 \
             --tmpfs /var:rw,exec,nosuid,nodev,size=128m,mode=755 \
             --tmpfs /home:rw,exec,nosuid,nodev,size=100m,mode=755 \
@@ -673,7 +679,7 @@ jobs:
             --arg raw_sha256 "$AGNOS_SYSTEM_RAW_SHA256" \
             --arg runner_os "$RUNNER_OS" --arg runner_arch "$RUNNER_ARCH" \
             --arg workflow_run_id "$GITHUB_RUN_ID" \
-            '{device_validation_status:"not_performed",channel:$channel,candidate_sha:$candidate_sha,source_sha:$source_sha,staging_sha:$staging_sha,patchset_sha:$patchset_sha,agnos_system_image_url:$system_url,agnos_system_image_compressed_sha256:$compressed_sha256,agnos_system_image_raw_sha256:$raw_sha256,build_runner_os:$runner_os,build_runner_arch:$runner_arch,workflow_run_id:$workflow_run_id}' \
+            '{device_validation_status:"not_performed",runtime_channel_schema:1,channel:$channel,candidate_sha:$candidate_sha,source_sha:$source_sha,staging_sha:$staging_sha,patchset_sha:$patchset_sha,agnos_system_image_url:$system_url,agnos_system_image_compressed_sha256:$compressed_sha256,agnos_system_image_raw_sha256:$raw_sha256,build_runner_os:$runner_os,build_runner_arch:$runner_arch,workflow_run_id:$workflow_run_id}' \
             > "$RUNNER_TEMP/prebuilt/build-input.json"
           (cd "$RUNNER_TEMP/prebuilt" && sha256sum prebuilt.tar.gz > SHA256SUMS)
 
@@ -690,9 +696,9 @@ jobs:
     needs: [candidate, linux-validation, arm64-agnos-build]
     if: >-
       needs.candidate.outputs.needs_build == 'true' &&
-      inputs.publish == true && github.ref == 'refs/heads/main' &&
-      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main') &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main')) &&
+      inputs.publish == true && github.ref == 'refs/heads/main-source' &&
+      (github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main-source' || github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || github.event_name == 'workflow_run') && github.workflow_ref == 'narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source')) &&
       needs.candidate.result == 'success' &&
       needs.linux-validation.result == 'success' &&
       needs.arm64-agnos-build.result == 'success'
@@ -764,16 +770,16 @@ jobs:
             --channel "$CHANNEL" --dev-patch-sha "$DEV_PATCH_COMMIT_SHA" || { echo "::error::Channel patch snapshot policy failed."; exit 1; }
           if [[ -n "$DEV_PATCH_COMMIT_SHA" ]]; then
             [[ "$CHANNEL" == dev ]] || { echo "::error::Only the dev channel accepts a dev patch snapshot."; exit 1; }
-            git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
-            [[ "$(git rev-parse refs/remotes/origin/dev)" == "$DEV_PATCH_COMMIT_SHA" ]] || { echo "::error::Dev patch source changed before candidate revalidation."; exit 1; }
+            git fetch --no-tags origin +refs/heads/dev-source:refs/remotes/origin/dev-source
+            [[ "$(git rev-parse refs/remotes/origin/dev-source)" == "$DEV_PATCH_COMMIT_SHA" ]] || { echo "::error::Dev patch source changed before candidate revalidation."; exit 1; }
             python3 scripts/narupilot/patch_snapshot.py verify --destination "$PATCH_SNAPSHOT" --commit-sha "$DEV_PATCH_COMMIT_SHA"
             export NARUPILOT_PATCH_ROOT="$PATCH_SNAPSHOT/narupilot/patches"
           fi
-          case "$CHANNEL" in dev) branch=dev ;; stable) branch=main ;; *) exit 1 ;; esac
+          case "$CHANNEL" in dev) branch=dev-source ;; stable) branch=main-source ;; *) exit 1 ;; esac
           git fetch --no-tags origin \
             +refs/heads/upstream:refs/remotes/origin/upstream \
-            +refs/heads/dev:refs/remotes/origin/dev \
-            +refs/heads/main:refs/remotes/origin/main
+            +refs/heads/dev-source:refs/remotes/origin/dev-source \
+            +refs/heads/main-source:refs/remotes/origin/main-source
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || { echo "::error::Accepted upstream changed after candidate validation."; exit 1; }
           if git remote get-url sunnypilot >/dev/null 2>&1; then
             [[ "$(git remote get-url sunnypilot)" == https://github.com/sunnypilot/sunnypilot.git ]] || { echo "::error::Unexpected sunnypilot remote URL."; exit 1; }

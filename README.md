@@ -4,10 +4,14 @@
 
 개발자는 패치 카탈로그를 통해 변경을 제안하고, 관리자는 업스트림 수용과 채널 운영을 맡습니다. 저장소 구조, 정책, 실제 개발 절차 및 운영 상태는 아래 문서를 기준으로 확인합니다.
 
+## 설치 주소와 저장소 브랜치
+
+comma four 설치 서비스에서 사용하는 주소는 개발 채널 [`narupilot/dev`](https://github.com/narupilot/narupilot/tree/dev)와 안정 채널 [`narupilot/main`](https://github.com/narupilot/narupilot/tree/main)입니다. 이 두 브랜치는 설치용 배포 산출물이며 소스 작업 대상이 아닙니다. 개발 PR은 `dev-source`, 안정 소스와 신뢰된 운영 자동화는 기본 브랜치 `main-source`, 승인된 원본 미러는 `upstream`에서 관리합니다. 브랜치별 역할과 이전 기록 호환성은 [업스트림 정책](docs/upstream-policy.md)을 따릅니다.
+
 ## 시작하기
 
 - 개발 에이전트 진입점: [AGENTS.md](AGENTS.md)
-- 개발·패치 제작과 dev PR: [패치 개발 안내](docs/patch-development.md)
+- 개발·패치 제작과 dev-source PR: [패치 개발 안내](docs/patch-development.md)
 - 브랜치·패치·업스트림·채널 정책: [업스트림 정책](docs/upstream-policy.md)
 - Actions 운영·장애 대응·현재 hold: [운영 안내](docs/operations.md)
 
@@ -15,7 +19,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 
 ## 자체 패치 카탈로그
 
-아래 목록은 main과 dev 카탈로그의 패치 ID 합집합을 표시하고, stable/dev 버전 열은 각 채널의 실제 series 선택을 반영합니다. 목록과 버전 링크는 자동 검증됩니다. `stable` 선택은 안정 승인 카탈로그 상태를 나타내며, 공개 릴리스 게시 완료를 뜻하지 않습니다. 승인 메타데이터는 카탈로그에서, 실제 공개 릴리스는 [GitHub Releases](https://github.com/narupilot/narupilot/releases)에서 각각 확인하세요.
+아래 목록은 main-source와 dev-source 카탈로그의 패치 ID 합집합을 표시하고, stable/dev 버전 열은 각 채널의 실제 series 선택을 반영합니다. 목록과 버전 링크는 자동 검증됩니다. `stable` 선택은 안정 승인 카탈로그 상태를 나타내며, 공개 릴리스 게시 완료를 뜻하지 않습니다. 승인 메타데이터는 카탈로그에서, 실제 공개 릴리스는 [GitHub Releases](https://github.com/narupilot/narupilot/releases)에서 각각 확인하세요.
 
 <!-- narupilot-patch-catalog:start -->
 ### 제품 패치

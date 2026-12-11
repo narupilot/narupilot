@@ -16,10 +16,14 @@ SCHEMA_VERSION = 1
 STAGING_REF = "refs/remotes/sunnypilot/staging"
 MASTER_REF = "refs/remotes/sunnypilot/master"
 UPSTREAM_REF = "refs/remotes/origin/upstream"
-STAGING_WORKFLOW_REF = "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main"
-REBUILD_WORKFLOW_REF = "narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main"
+STAGING_WORKFLOW_REF = "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main-source"
+REBUILD_WORKFLOW_REF = "narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source"
 TRUSTED_WORKFLOW_REF = STAGING_WORKFLOW_REF
 TRUSTED_WORKFLOW_REFS = {STAGING_WORKFLOW_REF, REBUILD_WORKFLOW_REF}
+HISTORICAL_WORKFLOW_REFS = {
+  "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main",
+  "narupilot/narupilot/.github/workflows/narupilot-rebuild.yml@refs/heads/main",
+}
 SAFE_REVIEW = "reviewed_not_safety_rollback"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SOURCE_RE = re.compile(r"^master commit: ([0-9a-f]{40})$", re.MULTILINE)
@@ -82,7 +86,9 @@ def _validate(ledger: Any) -> dict[str, Any]:
     if key in accepted_seen:
       raise LedgerError("accepted baseline is duplicated")
     accepted_seen.add(key)
-    _provenance(item["provenance"])
+    # Historical entries are immutable facts from the pre-migration trusted
+    # source branch. New mutations below must always use main-source.
+    _provenance(item["provenance"], allow_historical=True)
   observations = set()
   for item in ledger["regression_observations"]:
     fields = {"observation_id", "staging_sha", "source_sha", "accepted_source_sha", "reason", "staging_version", "official_master_sha", "observed_at", "provenance"}
@@ -97,7 +103,7 @@ def _validate(ledger: Any) -> dict[str, Any]:
       raise LedgerError("regression observation SHA is malformed")
     if not isinstance(item["reason"], str) or not item["reason"] or not _timestamp(item["observed_at"]):
       raise LedgerError("regression observation reason or timestamp is malformed")
-    _provenance(item["provenance"])
+    _provenance(item["provenance"], allow_historical=True)
   for item in ledger["regression_resolutions"]:
     fields = {"observation_id", "reviewed_by", "evidence_url", "evidence_text", "evidence_sha256", "disposition", "reviewed_at"}
     if not isinstance(item, dict) or set(item) != fields or item["observation_id"] not in observations:
@@ -142,17 +148,20 @@ def _save(path: Path, ledger: dict[str, Any]) -> None:
       os.unlink(temp_name)
 
 
-def _provenance(value: dict[str, Any]) -> dict[str, str]:
+def _provenance(value: dict[str, Any], *, allow_historical: bool = False) -> dict[str, str]:
   keys = ("workflow_ref", "workflow_sha", "run_id", "run_url", "event")
   if not isinstance(value, dict) or any(not isinstance(value.get(k), str) or not value[k].strip() for k in keys):
     raise LedgerError("complete trusted workflow provenance is required")
-  if value["workflow_ref"] not in TRUSTED_WORKFLOW_REFS:
-    raise LedgerError("only trusted main staging/rebuild workflows may update accepted state")
+  allowed_refs = TRUSTED_WORKFLOW_REFS | (HISTORICAL_WORKFLOW_REFS if allow_historical else set())
+  if value["workflow_ref"] not in allowed_refs:
+    raise LedgerError("only the current trusted main-source workflows may update accepted state")
   if not SHA_RE.fullmatch(value["workflow_sha"]):
     raise LedgerError("workflow_sha must be a full lowercase commit SHA")
   if not value["run_id"].isdigit() or not RUN_URL_RE.fullmatch(value["run_url"]):
     raise LedgerError("workflow run ID/URL is malformed")
-  allowed = {"schedule", "workflow_dispatch"} if value["workflow_ref"] == STAGING_WORKFLOW_REF else {"push", "workflow_dispatch", "workflow_run"}
+  is_staging = value["workflow_ref"].endswith("narupilot-staging.yml@refs/heads/main-source") or \
+      value["workflow_ref"].endswith("narupilot-staging.yml@refs/heads/main")
+  allowed = {"schedule", "workflow_dispatch"} if is_staging else {"push", "workflow_dispatch", "workflow_run"}
   if value["event"] not in allowed:
     raise LedgerError("unsupported accepted-staging provenance event")
   return {k: value[k] for k in keys}

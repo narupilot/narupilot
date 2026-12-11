@@ -23,7 +23,7 @@ jobs:
   accept-staging-source:
     name: Validate staging metadata and fast-forward upstream mirror
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -53,11 +53,11 @@ jobs:
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           EVENT_NAME: ${{ github.event_name }}
           EXPECTED_STAGING_SHA: ${{ inputs.expected_staging_sha || '' }}
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "Privileged staging intake is restricted to refs/heads/main."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" ]] || fail "Privileged staging intake is restricted to refs/heads/main-source."
           [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]] || fail "Unsupported staging intake event: $EVENT_NAME."
           [[ "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Workflow definition is not the trusted main copy: $GITHUB_WORKFLOW_REF."
           export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
@@ -69,8 +69,8 @@ jobs:
 
           git fetch --no-tags origin \
             +refs/heads/upstream:refs/remotes/origin/upstream \
-            +refs/heads/dev:refs/remotes/origin/dev || fail "origin/upstream or origin/dev is missing."
-          dev_patch_sha=$(git rev-parse refs/remotes/origin/dev) || fail "Could not capture the current dev patch-set commit."
+            +refs/heads/dev-source:refs/remotes/origin/dev-source || fail "origin/upstream or origin/dev-source is missing."
+          dev_patch_sha=$(git rev-parse refs/remotes/origin/dev-source) || fail "Could not capture the current dev patch-set commit."
           [[ "$dev_patch_sha" =~ ^[0-9a-f]{40}$ ]] || fail "Current dev patch-set commit is malformed."
           git remote add sunnypilot "$UPSTREAM_URL"
           git -c core.hooksPath="$hooks" fetch --no-tags sunnypilot \
@@ -107,10 +107,10 @@ jobs:
           rechecked_master=$(jq -r .master_tip <<<"$rechecked")
 
           # Bind every channel candidate to this exact dev patch-set commit.
-          # The reusable workflow will recheck origin/dev before replay and
+          # The reusable workflow will recheck origin/dev-source before replay and
           # again before publication, so a concurrent dev update fails closed.
-          git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev || fail "Could not recheck origin/dev before accepting the patch-set input."
-          [[ "$(git rev-parse refs/remotes/origin/dev)" == "$dev_patch_sha" ]] || fail "origin/dev moved during staging intake; retry so candidates use the newest patch set."
+          git fetch --no-tags origin +refs/heads/dev-source:refs/remotes/origin/dev-source || fail "Could not recheck origin/dev-source before accepting the patch-set input."
+          [[ "$(git rev-parse refs/remotes/origin/dev-source)" == "$dev_patch_sha" ]] || fail "origin/dev-source moved during staging intake; retry so candidates use the newest patch set."
 
           echo "staging_sha=$staging_sha" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
@@ -136,7 +136,7 @@ jobs:
     name: Update the source-only upstream mirror
     needs: [accept-staging-source]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.accept-staging-source.outputs.do_publish == 'true'
@@ -165,11 +165,11 @@ jobs:
           STAGING_SHA: ${{ needs.accept-staging-source.outputs.staging_sha }}
           EXPECTED_STAGING_VERSION: ${{ needs.accept-staging-source.outputs.staging_version }}
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "Privileged source update is restricted to refs/heads/main."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" ]] || fail "Privileged source update is restricted to refs/heads/main-source."
           [[ "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Workflow definition is not the trusted main copy."
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$STAGING_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid validated source/staging SHA."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
@@ -215,7 +215,7 @@ jobs:
     name: Append accepted staging provenance
     needs: [accept-staging-source, update-upstream-source]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
@@ -239,11 +239,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Ledger writes are restricted to the trusted main staging workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Ledger writes are restricted to the trusted main staging workflow."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable."
           export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
           git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream
@@ -278,7 +278,7 @@ jobs:
     needs: [accept-staging-source]
     if: >-
       always() &&
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'failure'
     runs-on: ubuntu-24.04
@@ -300,11 +300,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Ledger writes are restricted to the trusted main staging workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Ledger writes are restricted to the trusted main staging workflow."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable."
           export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
           git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream
@@ -338,7 +338,7 @@ jobs:
     name: Independently validate and publish dev channel
     needs: [accept-staging-source, update-upstream-source, record-accepted-staging-baseline]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
@@ -363,7 +363,7 @@ jobs:
     name: Independently validate and publish stable channel
     needs: [accept-staging-source, update-upstream-source, record-accepted-staging-baseline]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
@@ -387,7 +387,7 @@ jobs:
     name: Merge validated dev candidate through protected PR
     needs: [accept-staging-source, update-upstream-source, dev-channel]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
@@ -438,7 +438,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           CHANNEL: dev
-          TARGET_BRANCH: dev
+          TARGET_BRANCH: dev-source
           CANDIDATE_SHA: ${{ needs.dev-channel.outputs.candidate_sha }}
           PARENT_SHA: ${{ needs.dev-channel.outputs.parent_sha }}
           CANDIDATE_BASE_SHA: ${{ needs.dev-channel.outputs.candidate_base_sha }}
@@ -454,13 +454,13 @@ jobs:
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
           PATCH_SNAPSHOT: ${{ runner.temp }}/patch-snapshot
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main staging workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main staging workflow."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
-          [[ "$CHANNEL" == "dev" && "$TARGET_BRANCH" == "dev" ]] || fail "Channel/target binding mismatch."
+          [[ "$CHANNEL" == "dev" && "$TARGET_BRANCH" == "dev-source" ]] || fail "Channel/target binding mismatch."
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$PARENT_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Validated candidate ancestry contains a malformed SHA."
           [[ "$PATCHSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Validated patch-set fingerprint is malformed."
           [[ "$DEV_PATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "The staging candidate is missing its exact dev patch source SHA."
@@ -517,7 +517,7 @@ jobs:
     name: Merge validated stable candidate through protected PR
     needs: [accept-staging-source, update-upstream-source, stable-channel]
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
@@ -561,7 +561,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           CHANNEL: stable
-          TARGET_BRANCH: main
+          TARGET_BRANCH: main-source
           CANDIDATE_SHA: ${{ needs.stable-channel.outputs.candidate_sha }}
           PARENT_SHA: ${{ needs.stable-channel.outputs.parent_sha }}
           CANDIDATE_BASE_SHA: ${{ needs.stable-channel.outputs.candidate_base_sha }}
@@ -575,13 +575,13 @@ jobs:
           UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
           BUNDLE: ${{ runner.temp }}/candidate/candidate.bundle
           FINAL_ARTIFACT: ${{ runner.temp }}/final-channel-artifact
-          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main
+          TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-staging.yml@refs/heads/main-source
         run: |
           set -Eeuo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main staging workflow."
+          [[ "$GITHUB_REF" == "refs/heads/main-source" && "$GITHUB_WORKFLOW_REF" == "$TRUSTED_WORKFLOW_REF" ]] || fail "Source publication is restricted to the trusted main staging workflow."
           [[ -n "$GH_TOKEN" ]] || fail "NARUPILOT_AUTOMATION_TOKEN is unavailable to the main-only automation environment."
-          [[ "$CHANNEL" == "stable" && "$TARGET_BRANCH" == "main" ]] || fail "Channel/target binding mismatch."
+          [[ "$CHANNEL" == "stable" && "$TARGET_BRANCH" == "main-source" ]] || fail "Channel/target binding mismatch."
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$PARENT_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Validated candidate ancestry contains a malformed SHA."
           [[ "$PATCHSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Validated patch-set fingerprint is malformed."
           can_push=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false') || fail "Token cannot read target repository permissions."

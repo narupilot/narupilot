@@ -119,7 +119,7 @@ def patch_replay(worktree: Path, channel: str, source: str, expected: str) -> No
 
 
 def candidate_for(channel: str) -> dict[str, Any] | None:
-  branch = "dev" if channel == "dev" else "main"
+  branch = "dev-source" if channel == "dev" else "main-source"
   branch_tip = ref_sha(branch)
   merges = git("rev-list", "--first-parent", branch_tip).splitlines()
   match: tuple[str, dict[str, str]] | None = None
@@ -188,11 +188,15 @@ def verify_accepted_staging(target: dict[str, Any]) -> None:
 
 def verify_merged_pr_and_checks(target: dict[str, Any]) -> int:
   channel, merge_sha, candidate_sha = target["channel"], target["merge_sha"], target["candidate_sha"]
+  # Renamed source branches retain old PR records in their first-parent history.
+  # Current and historical target names are accepted only with the exact merged
+  # candidate/merge evidence returned by GitHub below.
+  base_refs = {"dev-source", "dev"} if channel == "dev" else {"main-source", "main"}
   prs = gh_json(f"repos/{REPO}/commits/{merge_sha}/pulls")
   matches = [
     pr for pr in prs
     if pr.get("merged_at") and pr.get("merge_commit_sha") == merge_sha
-    and pr.get("base", {}).get("ref") == ("dev" if channel == "dev" else "main")
+    and pr.get("base", {}).get("ref") in base_refs
     and pr.get("head", {}).get("sha") == candidate_sha
   ]
   if len(matches) != 1:
@@ -232,13 +236,16 @@ def verified_build_run(channel: str, run_id: str, uploaded_at: str | None = None
   if not run_id.isdigit():
     return None
   details = gh_json(f"repos/{REPO}/actions/runs/{run_id}")
-  if (details.get("head_branch") != "main"
+  workflow_sha = details.get("head_sha", "")
+  head_branch = details.get("head_branch")
+  current_source_run = head_branch == "main-source"
+  historical_source_run = head_branch == "main" and is_historical_source_run(workflow_sha)
+  if (not (current_source_run or historical_source_run)
       or (details.get("head_repository") or {}).get("full_name") != REPO
       or details.get("path") not in {".github/workflows/narupilot-rebuild.yml",
                                     ".github/workflows/narupilot-staging.yml"}
       or details.get("event") not in {"workflow_dispatch", "schedule", "workflow_run", "push"}):
     return None
-  workflow_sha = details.get("head_sha", "")
   if not SHA_RE.fullmatch(workflow_sha):
     return None
   required_fragments = [
@@ -261,6 +268,18 @@ def verified_build_run(channel: str, run_id: str, uploaded_at: str | None = None
     ):
       return workflow_sha
   return None
+
+
+def is_historical_source_run(workflow_sha: str) -> bool:
+  """Accept old `main` runs only when their workflow commit remains in main-source history."""
+  if not SHA_RE.fullmatch(workflow_sha):
+    return False
+  result = subprocess.run(
+    ["git", "merge-base", "--is-ancestor", workflow_sha,
+     "refs/remotes/origin/main-source"],
+    text=True, capture_output=True,
+  )
+  return result.returncode == 0
 
 
 def public_artifact_for(target: dict[str, Any], directory: Path | None = None) -> dict[str, Any] | None:
@@ -309,12 +328,12 @@ def verify_candidate_patchset(target: dict[str, Any], workflow_sha: str) -> None
 
 
 def discover() -> tuple[list[dict[str, Any]], list[str]]:
-  if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_REPOSITORY") != REPO:
-    fail("release resume discovery is restricted to this repository's trusted main ref")
+  if os.environ.get("GITHUB_REF") != "refs/heads/main-source" or os.environ.get("GITHUB_REPOSITORY") != REPO:
+    fail("release resume discovery is restricted to this repository's trusted main-source ref")
   git("fetch", "--no-tags", "origin",
       "+refs/heads/upstream:refs/remotes/origin/upstream",
-      "+refs/heads/dev:refs/remotes/origin/dev",
-      "+refs/heads/main:refs/remotes/origin/main")
+      "+refs/heads/dev-source:refs/remotes/origin/dev-source",
+      "+refs/heads/main-source:refs/remotes/origin/main-source")
   targets = []
   failures = []
   for channel in ("dev", "stable"):

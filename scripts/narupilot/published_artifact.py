@@ -12,6 +12,11 @@ import subprocess
 import tempfile
 from typing import Any
 
+try:
+  from .runtime_channel import channel_from_archive
+except ImportError:  # direct script execution from scripts/narupilot
+  from runtime_channel import channel_from_archive
+
 RELEASE_LINE = re.compile(r"^- (.+): `([^`]+)`(?: \(#\d+\))?$", re.MULTILINE)
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -127,6 +132,16 @@ def _verify_assets(repo: str, release: dict, tag: str, asset_digests: dict, dire
     raise PublishedArtifactError("public release provenance differs from current verification inputs")
   if provenance.get("artifact_sha256") != _sha(directory / "prebuilt.tar.gz"):
     raise PublishedArtifactError("public prebuilt digest differs from its provenance")
+  runtime_schema = provenance.get("runtime_channel_schema")
+  if runtime_schema is not None:
+    if runtime_schema != 1:
+      raise PublishedArtifactError("public prebuilt has an unsupported runtime channel schema")
+    try:
+      runtime_channel = channel_from_archive(directory / "prebuilt.tar.gz")
+    except ValueError as exc:
+      raise PublishedArtifactError(str(exc)) from exc
+    if runtime_channel != channel or runtime_channel != provenance.get("channel"):
+      raise PublishedArtifactError("public prebuilt runtime channel marker differs from its provenance")
   if not str(provenance.get("workflow_run_id", "")).isdigit():
     raise PublishedArtifactError("public provenance is missing its original workflow run ID")
   checksum_line = (directory / "SHA256SUMS").read_text(encoding="ascii").strip().split()

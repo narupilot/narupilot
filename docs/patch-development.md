@@ -6,7 +6,7 @@
 
 제품 변경은 `narupilot/patches/versions/<패치-id>/<버전>.patch`에만 기록합니다. 적용된 제품 트리를 직접 수정한 결과만 제출하지 않습니다. 패치는 `git format-patch` 형식이어야 하며 파일 내용 SHA-256과 원본 커밋 SHA를 카탈로그에 고정합니다.
 
-운영 문서와 제품 패치의 소유권을 혼합하지 않습니다. `AGENTS.md`, `README.md`, `docs/upstream-policy.md`, `docs/patch-development.md`, `docs/operations.md`는 dev/main 운영 브랜치가 소유하고 `operational-files.txt`에 정확히 등록합니다. 과거 불변 패치에 든 문서 seed는 고정된 legacy 예외로만 재생되며, 채널 후보 생성 단계가 각 대상 브랜치의 문서를 덮어씁니다. 신규 제품 패치는 이 경로를 변경할 수 없습니다. 패치 파일과 승인 기록은 수정하지 않습니다.
+운영 문서와 제품 패치의 소유권을 혼합하지 않습니다. `AGENTS.md`, `README.md`, `docs/upstream-policy.md`, `docs/patch-development.md`, `docs/operations.md`는 dev-source/main-source 운영 브랜치가 소유하고 `operational-files.txt`에 정확히 등록합니다. 과거 불변 패치에 든 문서 seed는 고정된 legacy 예외로만 재생되며, 채널 후보 생성 단계가 각 대상 브랜치의 문서를 덮어씁니다. 신규 제품 패치는 이 경로를 변경할 수 없습니다. 패치 파일과 승인 기록은 수정하지 않습니다.
 
 - `upstream`은 마지막으로 받아들인 staging 배포의 sunnypilot 원본 커밋입니다. 개발 기준선으로 사용합니다.
 - `dev.series`는 개발 채널에 적용할 패치 버전과 순서를 고정합니다.
@@ -15,14 +15,14 @@
 
 ## 개발 환경
 
-저장소 전체 이력이 필요합니다. shallow clone을 만들거나 `upstream`, `dev`, `main`을 강제 갱신하지 않습니다.
+저장소 전체 이력이 필요합니다. shallow clone을 만들거나 `upstream`, `dev-source`, `main-source`을 강제 갱신하지 않습니다.
 
 ```sh
 export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
 git clone https://github.com/narupilot/narupilot.git
 cd narupilot
 git fetch origin --prune
-git switch --track origin/dev
+git switch --track origin/dev-source
 git submodule update --init --recursive
 export UV_CACHE_DIR="${UV_CACHE_DIR:-${TMPDIR:-/tmp}/narupilot-uv-cache}"
 uv sync --locked --extra testing --extra tools --python "$(command -v python3.12)"
@@ -34,11 +34,11 @@ Python은 `pyproject.toml`이 요구하는 3.12 버전을 사용합니다. LFS s
 
 ## 작업 브랜치와 제품 트리 준비
 
-PR 기준 브랜치는 `dev`입니다. 동일 저장소의 ready-for-review PR은 dev Linux CI 통과 후 trusted main `workflow_run` 컨트롤러가 현재 검증된 head SHA를 확인해 일반 merge 기반 auto-merge에 등록합니다. 운영 문서 PR도 main 대상 필수 검증과 같은 컨트롤러 경로를 따르며, main 대상 stable 편입은 명시 지시가 기록된 경우에만 허용 maintainer 목록에 의해 등록됩니다. 실패한 검사, 오래된 SHA, fork PR은 등록되지 않습니다. dev CI, main 운영 검증, stable 승인, 자동 병합, staging intake·dry-run, channel publisher, release-resume 등 `.github/workflows/narupilot-*.yml` 신뢰 워크플로와 `scripts/narupilot/**`, `tests/narupilot/**`를 변경하는 PR은 자동 등록되지 않으며 독립 관리 검토가 필요합니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
+PR 기준 브랜치는 `dev-source`입니다. 동일 저장소의 ready-for-review PR은 dev-source Linux CI 통과 후 trusted main-source `workflow_run` 컨트롤러가 현재 검증된 head SHA를 확인해 일반 merge 기반 auto-merge에 등록합니다. 운영 문서 PR도 main-source 대상 필수 검증과 같은 컨트롤러 경로를 따르며, main-source 대상 stable 편입은 명시 지시가 기록된 경우에만 허용 maintainer 목록에 의해 등록됩니다. 실패한 검사, 오래된 SHA, fork PR은 등록되지 않습니다. dev-source CI, main-source 운영 검증, stable 승인, 자동 병합, staging intake·dry-run, channel publisher, release-resume 등 `.github/workflows/narupilot-*.yml` 신뢰 워크플로와 `scripts/narupilot/**`, `tests/narupilot/**`를 변경하는 PR은 자동 등록되지 않으며 독립 관리 검토가 필요합니다. 제품 패치 작성용 임시 worktree는 수용된 `origin/upstream` 기준에서 만들고, 현재 개발 패치 전체를 순서대로 재생합니다. 아래 예시의 브랜치 이름, 상위 디렉터리, `PATCH_ID`와 `VERSION`을 작업에 맞게 바꾸세요.
 
 ```sh
 git fetch origin --prune
-git switch -c codex/PATCH_ID-topic origin/dev
+git switch -c codex/PATCH_ID-topic origin/dev-source
 BASE=$(git rev-parse origin/upstream)
 PRODUCT_TREE="$(mktemp -d "${TMPDIR:-/tmp}/narupilot-product.XXXXXX")"
 git worktree add --detach "$PRODUCT_TREE" "$BASE"
@@ -98,7 +98,7 @@ PATCH_SHA256=$(.venv/bin/python -c 'import hashlib,sys;print(hashlib.sha256(open
 printf 'source_commit=%s\nsha256=%s\n' "$PATCH_SOURCE_COMMIT" "$PATCH_SHA256"
 ```
 
-패치 파일을 만든 다음 카탈로그와 `dev.series`를 새 버전 선택으로 갱신합니다. 그 전체 series를 새 기준선에서 다시 재생해 결과를 만들고, `origin/dev`의 제품 트리와 그 재생 결과 사이의 차이를 PR branch에 반영합니다. 이 방식은 후속 패치도 포함하고 버전 갱신 때 제거된 이전 동작도 정확히 반영합니다.
+패치 파일을 만든 다음 카탈로그와 `dev.series`를 새 버전 선택으로 갱신합니다. 그 전체 series를 새 기준선에서 다시 재생해 결과를 만들고, `origin/dev-source`의 제품 트리와 그 재생 결과 사이의 차이를 PR branch에 반영합니다. 이 방식은 후속 패치도 포함하고 버전 갱신 때 제거된 이전 동작도 정확히 반영합니다.
 
 ```sh
 git add "$PATCH_FILE" narupilot/patches/catalog.json narupilot/patches/dev.series
@@ -127,7 +127,7 @@ for line in (root / "dev.series").read_text(encoding="utf-8").splitlines():
 PY
 .venv/bin/python scripts/narupilot/patch_stack.py sanitize --root "$PRODUCT_CANDIDATE"
 CANDIDATE_SHA=$(git -C "$PRODUCT_CANDIDATE" rev-parse HEAD)
-git diff --binary origin/dev "$CANDIDATE_SHA" -- . \
+git diff --binary origin/dev-source "$CANDIDATE_SHA" -- . \
   ':(exclude)narupilot/patches/**' \
   ':(exclude)narupilot/deployment/staging-baseline.json' \
   ':(exclude)AGENTS.md' ':(exclude)README.md' \
@@ -178,7 +178,7 @@ git worktree remove "$PRODUCT_CANDIDATE"
 
 `list`가 실패하면 오류가 가리키는 파일 또는 metadata를 고친 뒤 다시 실행합니다. `stable` 목록은 승인된 버전이 바뀌지 않았는지 확인하기 위해 실행합니다.
 
-앞 단계의 `git apply --3way`는 임시 재생 worktree의 생성된 제품 트리 차이를 현재 `dev` 작업 브랜치에 반영합니다. 생성 결과는 `HEAD` 비교 대상이므로, 먼저 `git status --short`로 의도하지 않은 변경을 확인하고 생성된 제품 트리 변경과 패치 artifact/catalog/series를 같은 PR 브랜치에 커밋합니다. 그 뒤에만 `--expected HEAD` 검증을 실행합니다.
+앞 단계의 `git apply --3way`는 임시 재생 worktree의 생성된 제품 트리 차이를 현재 `dev-source` 작업 브랜치에 반영합니다. 생성 결과는 `HEAD` 비교 대상이므로, 먼저 `git status --short`로 의도하지 않은 변경을 확인하고 생성된 제품 트리 변경과 패치 artifact/catalog/series를 같은 PR 브랜치에 커밋합니다. 그 뒤에만 `--expected HEAD` 검증을 실행합니다.
 
 ```sh
 git status --short
@@ -197,11 +197,11 @@ git commit -m "feat: integrate <PATCH_ID> patch tree"
 
 운영 파일 및 검토된 상속 workflow는 제품 트리 비교에서 정책에 따라 처리됩니다. 검증기가 운영 파일 경로에 대한 패치 변경이나 등록되지 않은 workflow를 거부하면 이를 제품 패치로 우회하지 말고 유지 관리자에게 문의합니다.
 
-PR의 dev Linux CI가 `narupilot-dev-ci.yml`에 선언된 lint, Linux build, 통합·안전 회귀 및 fixture 검증을 정확한 PR head SHA에서 실행합니다. 로컬 환경에서 실행할 수 없는 Linux 전용 명령을 성공했다고 표시하지 않습니다. 주행·안전 동작 변경은 검토된 차량/안전 회귀와 필요한 벤치·차량 검증을 별도로 마련합니다. 배포 provenance는 `device_validation_status: not_performed`를 기록합니다. 자동 검증 통과 시 검증된 `dev-prebuilt` 또는 `main-prebuilt` ref가 갱신되지만, 이는 comma four 실기기 설치·업데이트·롤백 시험 완료를 뜻하지 않습니다.
+PR의 dev-source Linux CI가 `narupilot-dev-ci.yml`에 선언된 lint, Linux build, 통합·안전 회귀 및 fixture 검증을 정확한 PR head SHA에서 실행합니다. 로컬 환경에서 실행할 수 없는 Linux 전용 명령을 성공했다고 표시하지 않습니다. 주행·안전 동작 변경은 검토된 차량/안전 회귀와 필요한 벤치·차량 검증을 별도로 마련합니다. 배포 provenance는 `device_validation_status: not_performed`를 기록합니다. 자동 검증 통과 시 검증된 `dev` 또는 `main` ref가 갱신되지만, 이는 comma four 실기기 설치·업데이트·롤백 시험 완료를 뜻하지 않습니다.
 
 ## PR 제출과 자동 검증 확인
 
-패치, 카탈로그, `dev.series`, 해당 테스트와 필요한 개발 문서를 커밋해 `dev` 대상 PR을 엽니다. `main`을 대상으로 개발 PR을 만들거나 `dev` 전체를 main에 병합하지 않습니다.
+패치, 카탈로그, `dev.series`, 해당 테스트와 필요한 개발 문서를 커밋해 `dev-source` 대상 PR을 엽니다. `main-source`를 대상으로 개발 PR을 만들거나 `dev-source` 전체를 main-source에 병합하지 않습니다.
 
 ```sh
 PATCH_FILE="narupilot/patches/versions/PATCH_ID/VERSION.patch"
@@ -218,45 +218,45 @@ BRANCH=$(git branch --show-current)
 git push --set-upstream origin "$BRANCH"
 ```
 
-GitHub에서 draft PR의 base를 `dev`로 선택합니다. PR 본문에는 패치 ID·버전·SHA-256, 변경 요약, 의존성, 제품 기준선 SHA, 실제 로컬 테스트 결과, 안전 영향과 추가 검증 계획을 적습니다. PR의 정확한 head SHA에서 필수 Linux CI가 성공했는지 확인합니다. 채널 빌드는 staging intake 또는 승인된 baseline rebuild 이후 수행되므로 PR CI만으로 ARM64/AGNOS 채널 산출물 검증을 완료했다고 보지 않습니다. 실행이 없거나 실패·취소된 검증은 통과로 간주하지 않습니다. 실패 상세와 충돌한 upstream 경로를 기록하고 수정 버전을 새 버전으로 제출합니다.
+GitHub에서 draft PR의 base를 `dev-source`로 선택합니다. PR 본문에는 패치 ID·버전·SHA-256, 변경 요약, 의존성, 제품 기준선 SHA, 실제 로컬 테스트 결과, 안전 영향과 추가 검증 계획을 적습니다. PR의 정확한 head SHA에서 필수 Linux CI가 성공했는지 확인합니다. 채널 빌드는 staging intake 또는 승인된 baseline rebuild 이후 수행되므로 PR CI만으로 ARM64/AGNOS 채널 산출물 검증을 완료했다고 보지 않습니다. 실행이 없거나 실패·취소된 검증은 통과로 간주하지 않습니다. 실패 상세와 충돌한 upstream 경로를 기록하고 수정 버전을 새 버전으로 제출합니다.
 
 ## 패치 상세 명세와 README 목록
 
 새 패치 ID를 등록하거나 기존 패치 ID에 새 버전을 추가할 때는 `docs/patches/<패치-id>.md`를 함께 갱신합니다. 명세에는 분류(제품 또는 내부 인프라·운영), 이름, 간략 설명, 개발 목적, 작동 원리, 변경 범위, 카탈로그에 등록된 각 버전의 변경 내용·의존성·안전 영향·검증 결과·실제 `.patch` 파일 링크를 기록합니다. 버전 선택과 승인 상태를 설명 문서에 독립적으로 복제하지 않습니다. `catalog.json`과 해당 채널 `series`가 선택 버전의 기준이며, README 표는 문서 메타데이터와 채널 선택을 연결한 검토용 목록입니다. 공개 릴리스 반영 여부는 GitHub Releases에서 따로 확인합니다.
 
-문서 명세는 현재 브랜치 카탈로그의 모든 patch ID와 버전을 빠짐없이 포함해야 합니다. README는 main과 dev 카탈로그의 ID 합집합으로 행을 만들고, stable 열은 main의 `stable.series`, dev 열은 dev의 `dev.series`를 각각 읽습니다. 작업 브랜치에 상대 채널 전용 패치 명세가 없으면 해당 채널 브랜치의 상세 명세 링크를 사용합니다. 안정 승인, 채널 선택 및 실제 공개 릴리스는 서로 다른 상태이므로 문서에 합쳐 표시하지 않습니다.
+문서 명세는 현재 브랜치 카탈로그의 모든 patch ID와 버전을 빠짐없이 포함해야 합니다. README는 main-source와 dev-source 카탈로그의 ID 합집합으로 행을 만들고, stable 열은 main-source의 `stable.series`, dev 열은 dev-source의 `dev.series`를 각각 읽습니다. 작업 브랜치에 상대 채널 전용 패치 명세가 없으면 해당 채널 브랜치의 상세 명세 링크를 사용합니다. 안정 승인, 채널 선택 및 실제 공개 릴리스는 서로 다른 상태이므로 문서에 합쳐 표시하지 않습니다.
 
 새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. README의 두 버전 열은 PR 대상 브랜치와 반대 채널의 실제 기준 브랜치에서 읽습니다. 원격 기준을 먼저 가져온 뒤 대상별 명령을 실행합니다.
 
 ```sh
-git fetch origin main dev
+git fetch origin main-source dev-source
 # PR 대상이 main일 때
-.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref HEAD --dev-ref origin/dev
-.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref origin/dev
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref HEAD --dev-ref origin/dev-source
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref origin/dev-source
 
 # PR 대상이 dev일 때
-.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main --dev-ref HEAD
-.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main --dev-ref HEAD
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main-source --dev-ref HEAD
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main-source --dev-ref HEAD
 
-# main 대상 PR
-NARUPILOT_STABLE_REF=HEAD NARUPILOT_DEV_REF=origin/dev .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
-# dev 대상 PR
-NARUPILOT_STABLE_REF=origin/main NARUPILOT_DEV_REF=HEAD .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+# main-source 대상 PR
+NARUPILOT_STABLE_REF=HEAD NARUPILOT_DEV_REF=origin/dev-source .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
+# dev-source 대상 PR
+NARUPILOT_STABLE_REF=origin/main-source NARUPILOT_DEV_REF=HEAD .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
 ```
 
-`render`는 stable은 `main/stable.series`, dev는 `dev/dev.series`에서 읽어 README 목록을 갱신합니다. 반대 채널 값은 같은 로컬 복사본에서 추정하지 않습니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 문서·자동화 회귀 검증만 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main과 dev 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
+`render`는 stable은 `main-source/stable.series`, dev는 `dev-source/dev.series`에서 읽어 README 목록을 갱신합니다. 반대 채널 값은 같은 로컬 복사본에서 추정하지 않습니다. `validate`는 문서 누락, catalog/series/명세 버전 불일치, 실제 패치 바이트의 SHA-256, 로컬 링크, 분류 인덱스와 README 목록을 검사합니다. 문서 전용 변경은 문서·자동화 회귀 검증만 실행하고 제품 빌드·채널 재게시를 촉발하지 않습니다. `docs/patches/**`는 main-source와 dev-source 양쪽의 운영 문서 소유 경로에 등록해 제품 패치로 재생하지 않습니다. 승인된 패치 바이트와 해시는 수정하지 않습니다.
 
 ## Stable 승인 PR
 
-개발 PR 병합과 dev 채널 검증은 stable 승인이 아닙니다. 패치 개발자는 stable 승인 메타데이터나 `stable.series`를 dev PR에서 직접 변경하지 않습니다. 관리자는 main 대상 PR로 정확히 검증된 버전을 선택하며, 읽기 전용 승인 검증이 현재 dev에서 확인한 패치 바이트·SHA-256·의존성과 일치하는지 확인합니다. 일반적인 편입 절차는 다음과 같습니다.
+개발 PR 병합과 dev 채널 검증은 stable 승인이 아닙니다. 패치 개발자는 stable 승인 메타데이터나 `stable.series`를 dev-source PR에서 직접 변경하지 않습니다. 관리자는 main-source 대상 PR로 정확히 검증된 버전을 선택하며, 읽기 전용 승인 검증이 현재 dev-source에서 확인한 패치 바이트·SHA-256·의존성과 일치하는지 확인합니다. 일반적인 편입 절차는 다음과 같습니다.
 
-1. `dev`에서 패치 ID·버전의 불변 artifact, catalog 항목, `dev.series` 선택, 의존성 및 해당 검증의 정확한 PR/CI URL과 head SHA를 확인합니다. dev 선택이 바뀌면 해당 변경이 `dev`에 반영된 뒤 현재 dev SHA의 push 검증을 성공시킵니다. Stable approval은 GitHub Actions workflow ID `445609327`의 `event=push`, `head_branch=dev` 성공 run과 그 run SHA가 현재 `origin/dev`와 정확히 일치하는지 확인합니다. PR CI나 과거의 다른 dev SHA만으로는 대체하지 않습니다.
-2. `main`에서 stable 승인용 작업 브랜치를 만들고, 새 버전이면 dev의 해당 `.patch`와 catalog 버전 항목을 복사합니다. 기존 버전 artifact나 metadata를 고쳐 쓰지 않습니다.
+1. `dev-source`에서 패치 ID·버전의 불변 artifact, catalog 항목, `dev.series` 선택, 의존성 및 해당 검증의 정확한 PR/CI URL과 head SHA를 확인합니다. dev 선택이 바뀌면 해당 변경이 `dev-source`에 반영된 뒤 현재 dev-source SHA의 push 검증을 성공시킵니다. Stable approval은 GitHub Actions workflow ID `445609327`의 `event=push`, `head_branch=dev-source` 성공 run과 그 run SHA가 현재 `origin/dev-source`와 정확히 일치하는지 확인합니다. PR CI나 과거의 다른 dev SHA만으로는 대체하지 않습니다.
+2. `main-source`에서 stable 승인용 작업 브랜치를 만들고, 새 버전이면 dev-source의 해당 `.patch`와 catalog 버전 항목을 복사합니다. 기존 버전 artifact나 metadata를 고쳐 쓰지 않습니다.
 3. catalog의 해당 버전에 관리자의 `approval` metadata를 기록하고 `stable.series`에서 의도한 정확한 버전만 선택합니다. PR에는 검토자, 근거, dev CI 출처, patch SHA-256, 의존성 및 안전/차량 영향 자료를 설명합니다.
-4. `main` 대상 PR의 stable approval 검증이 위 dev CI 출처와 정확한 series/catalog/artifact 바이트를 확인하고, 모든 dependency가 dev에서 검증되었으며 stable에서 승인·선택 가능한지, 해시·불변성·선택 순서·전체 stable replay가 맞는지 확인하는 것을 기다립니다. 실패 시 승인 우회나 검증 생략 없이 오류를 해결합니다.
+4. `main-source` 대상 PR의 stable approval 검증이 위 dev CI 출처와 정확한 series/catalog/artifact 바이트를 확인하고, 모든 dependency가 dev에서 검증되었으며 stable에서 승인·선택 가능한지, 해시·불변성·선택 순서·전체 stable replay가 맞는지 확인하는 것을 기다립니다. 실패 시 승인 우회나 검증 생략 없이 오류를 해결합니다.
 5. PR 병합 후에도 승인은 승인 카탈로그 상태일 뿐입니다. stable 후보의 별도 Linux·안전 회귀·ARM64/AGNOS 검증 및 게시가 성공하기 전까지 stable source ref나 배포 artifact가 갱신됐다고 보고하지 않습니다. 실기기 검증을 요구하는 source/patchset별 수동 승인 게이트는 없습니다. 실기기 검증 여부는 항상 미수행으로 명시하고 자동 CI 성공과 혼동하지 않습니다.
 
-새 버전 artifact와 catalog metadata를 dev에서 가져오는 기본 명령은 다음과 같습니다. `PATCH_ID`, `VERSION`을 검증 완료된 값으로 지정하고, 의존 패치가 있으면 선행 승인 PR을 먼저 완료합니다. 아래 복사 명령은 patch 파일을 dev ref에서 그대로 가져와 해시를 대조하며, 기존 경로가 있으면 덮어쓰지 않고 실패합니다.
+새 버전 artifact와 catalog metadata를 dev-source에서 가져오는 기본 명령은 다음과 같습니다. `PATCH_ID`, `VERSION`을 검증 완료된 값으로 지정하고, 의존 패치가 있으면 선행 승인 PR을 먼저 완료합니다. 아래 복사 명령은 patch 파일을 dev-source ref에서 그대로 가져와 해시를 대조하며, 기존 경로가 있으면 덮어쓰지 않고 실패합니다.
 
 ```sh
 set -euo pipefail
@@ -264,10 +264,10 @@ git fetch origin --prune
 PATCH_ID=example-feature
 VERSION=1.0.0
 PATCH_FILE="narupilot/patches/versions/$PATCH_ID/$VERSION.patch"
-git switch -c "codex/stable-$PATCH_ID-$VERSION" origin/main
+git switch -c "codex/stable-$PATCH_ID-$VERSION" origin/main-source
 mkdir -p "$(dirname "$PATCH_FILE")"
 test ! -e "$PATCH_FILE"
-git show "origin/dev:$PATCH_FILE" > "$PATCH_FILE"
+git show "origin/dev-source:$PATCH_FILE" > "$PATCH_FILE"
 .venv/bin/python - "$PATCH_FILE" <<'PY'
 import hashlib
 import json
@@ -278,9 +278,9 @@ patch_file = sys.argv[1]
 patch_id, version = patch_file.split("/")[-2:]
 version = version.removesuffix(".patch")
 catalog = json.loads(subprocess.check_output(
-    ["git", "show", "origin/dev:narupilot/patches/catalog.json"], text=True))
+    ["git", "show", "origin/dev-source:narupilot/patches/catalog.json"], text=True))
 series = subprocess.check_output(
-    ["git", "show", "origin/dev:narupilot/patches/dev.series"], text=True).splitlines()
+    ["git", "show", "origin/dev-source:narupilot/patches/dev.series"], text=True).splitlines()
 if series.count(f"{patch_id}@{version}") != 1:
     raise SystemExit("the requested version is not selected exactly once in current dev.series")
 entry = next(p for p in catalog["patches"] if p["id"] == patch_id)
@@ -288,14 +288,14 @@ record = next(v for v in entry["versions"] if v["version"] == version)
 with open(patch_file, "rb") as patch:
     digest = hashlib.sha256(patch.read()).hexdigest()
 if digest != record["sha256"]:
-    raise SystemExit("copied patch bytes differ from the dev catalog SHA-256")
+    raise SystemExit("copied patch bytes differ from the dev-source catalog SHA-256")
 print(f"{patch_id}@{version} sha256={digest}")
 PY
 ```
 
-그다음 catalog에서 dev가 선택한 동일 patch version 객체를 복사하되 `approval.status`는 승인 검증이 요구하는 승인 metadata로 기록합니다. 기존 catalog item/version을 수정하지 않습니다. 해당 ID가 main catalog에 없을 때에만 ID entry를 추가하고, 의존성 ID/version이 이미 stable 승인 상태인지 먼저 확인합니다. 의존 패치가 안정 편입되지 않았다면 그 dependency를 먼저 별도 승인합니다. `stable.series`에는 필요한 정확한 참조를 의존성 순서로 추가합니다. stable 검증이 해당 버전의 exact source commit와 current dev CI 출처를 찾지 못하면 PR을 진행하지 않습니다. PR 파일에는 catalog, stable.series, 새 immutable version artifact만 포함해야 하며 제품 파일, dev.series, 도구, 원장, 운영 state는 포함하지 않습니다.
+그다음 catalog에서 dev-source가 선택한 동일 patch version 객체를 복사하되 `approval.status`는 승인 검증이 요구하는 승인 metadata로 기록합니다. 기존 catalog item/version을 수정하지 않습니다. 해당 ID가 main-source catalog에 없을 때에만 ID entry를 추가하고, 의존성 ID/version이 이미 stable 승인 상태인지 먼저 확인합니다. 의존 패치가 안정 편입되지 않았다면 그 dependency를 먼저 별도 승인합니다. `stable.series`에는 필요한 정확한 참조를 의존성 순서로 추가합니다. stable 검증이 해당 버전의 exact source commit와 current dev CI 출처를 찾지 못하면 PR을 진행하지 않습니다. PR 파일에는 catalog, stable.series, 새 immutable version artifact만 포함해야 하며 제품 파일, dev.series, 도구, 원장, 운영 state는 포함하지 않습니다.
 
-이전 승인 버전으로 복원할 때에는 먼저 dev PR에서 그 정확한 버전을 다시 `dev.series`에 선택합니다. 기존 catalog record·patch artifact·hash는 복원하거나 다시 기록하지 않고 바이트를 그대로 둡니다. 변경이 `dev`에 반영된 후 현재 dev SHA의 workflow ID `445609327` push 검증을 성공시켜야 합니다. 그 뒤 main PR에서 `stable.series`의 정확한 이전 승인 참조를 선택합니다. Stable validator는 과거 기록만으로 복원을 승인하지 않고, 현재 dev에서 검증된 정확한 참조와 의존성을 확인합니다. Stable에서 패치를 제거할 때는 main PR에서 `stable.series` 선택만 제거하고 승인 이력·artifact를 삭제하지 않습니다. dev에서도 제거하려면 별도 dev PR로 `dev.series` 참조를 빼고 catalog와 artifact를 보존합니다. 다른 stable 패치가 해당 버전을 의존한다면 제거를 거부하고, 의존성도 안전하게 새 버전으로 조정해 별도로 검증·승인합니다. 승인 PR의 병합, stable source 후보 게시, 배포 artifact 게시와 실기기 검증 여부는 서로 다른 상태입니다.
+이전 승인 버전으로 복원할 때에는 먼저 dev-source PR에서 그 정확한 버전을 다시 `dev.series`에 선택합니다. 기존 catalog record·patch artifact·hash는 복원하거나 다시 기록하지 않고 바이트를 그대로 둡니다. 변경이 `dev-source`에 반영된 후 현재 dev-source SHA의 workflow ID `445609327` push 검증을 성공시켜야 합니다. 그 뒤 main-source PR에서 `stable.series`의 정확한 이전 승인 참조를 선택합니다. Stable validator는 과거 기록만으로 복원을 승인하지 않고, 현재 dev-source에서 검증된 정확한 참조와 의존성을 확인합니다. Stable에서 패치를 제거할 때는 main-source PR에서 `stable.series` 선택만 제거하고 승인 이력·artifact를 삭제하지 않습니다. dev에서도 제거하려면 별도 dev-source PR로 `dev.series` 참조를 빼고 catalog와 artifact를 보존합니다. 다른 stable 패치가 해당 버전을 의존한다면 제거를 거부하고, 의존성도 안전하게 새 버전으로 조정해 별도로 검증·승인합니다. 승인 PR의 병합, stable source 후보 게시, 배포 artifact 게시와 실기기 검증 여부는 서로 다른 상태입니다.
 
 격리된 두 번째 가상 패치로 신규 등록부터 stable 편입, 새 immutable 버전 선택, upstream 기준선 전진 후 재검증, 이전 버전 복원, dev/stable 제거를 모두 연습하는 회귀 fixture는 아래 명령으로 실행합니다. 이 검사는 temporary Git 저장소만 사용하며 운영 catalog·series·영구 ref·원장·게시 경로를 수정하지 않습니다.
 
@@ -322,14 +322,14 @@ git worktree remove "$PRODUCT_TREE"
 
 ## PR 자동 병합
 
-개발 PR과 운영 PR은 검증을 자동 대기열에 연결합니다. PR은 같은 narupilot 저장소의 브랜치에서 열고, 개발 변경은 반드시 `dev`를 대상으로 합니다. `main` PR은 사용자가 stable 편입을 명시적으로 지시했거나 운영 파일의 main 동기화가 필요한 경우에만 만듭니다.
+개발 PR과 운영 PR은 검증을 자동 대기열에 연결합니다. PR은 같은 narupilot 저장소의 브랜치에서 열고, 개발 변경은 반드시 `dev-source`를 대상으로 합니다. `main-source` PR은 사용자가 stable 편입을 명시적으로 지시했거나 운영 파일의 main-source 동기화가 필요한 경우에만 만듭니다.
 
-- dev PR의 필수 체크는 `Linux build, patch replay and regression tests`입니다. 최신 `dev` 대상 커밋으로 통합 검증이 성공한 뒤 일반 merge commit으로 자동 병합됩니다.
-- stable 편입과 main 운영 파일 PR은 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 통과해야 합니다. stable 체크는 stable 카탈로그 변경이 없으면 적용 가능 여부만 검사하고, stable 변경 PR에서는 현재 dev의 정확한 성공 push, 불변 patch 바이트·해시·의존성, 승인 정책과 전체 재생을 검사합니다.
-- main PR의 자동 병합은 신뢰된 maintainer 작성자만 자동 등록합니다. stable 편입 요청을 담은 main PR이 그 명시적 요청의 감사 기록이며, 검증 통과 후 별도의 GitHub 승인 클릭은 필요하지 않습니다. 목록을 바꿀 때는 [.github/workflows/narupilot-pr-automerge.yml](../.github/workflows/narupilot-pr-automerge.yml)의 `TRUSTED_MAIN_PR_AUTHORS`를 함께 검토합니다.
-- 운영 문서만 바꾼 PR도 main 전용 읽기 전용 코드 검증을 받습니다. 변경된 PR head SHA가 바뀌면 새 SHA에 필수 검증이 다시 수행되어야 합니다.
-- PR 자동 등록은 GitHub 기본 `main`에서 실행되는 제한된 `workflow_run`입니다. PR 브랜치를 체크아웃하거나 실행하지 않고, 같은 저장소·지원 대상·신뢰된 main 작성자인지 확인한 뒤 `--auto --merge`만 요청합니다. 병합 자체는 GitHub의 필수 ruleset과 체크가 결정합니다.
-- 실패, 누락 체크, 오래된 head, 충돌, draft, 외부 fork 또는 신뢰되지 않은 main 작성자는 자동 병합하지 않습니다. PR을 수정하고 동일 검증을 다시 통과시킵니다. 보호 규칙을 우회하거나 merge method를 바꾸지 않습니다.
+- dev-source PR의 필수 체크는 `Linux build, patch replay and regression tests`입니다. 최신 `dev-source` 대상 커밋으로 통합 검증이 성공한 뒤 일반 merge commit으로 자동 병합됩니다.
+- stable 편입과 main-source 운영 파일 PR은 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 통과해야 합니다. stable 체크는 stable 카탈로그 변경이 없으면 적용 가능 여부만 검사하고, stable 변경 PR에서는 현재 dev-source의 정확한 성공 push, 불변 patch 바이트·해시·의존성, 승인 정책과 전체 재생을 검사합니다.
+- main-source PR의 자동 병합은 신뢰된 maintainer 작성자만 자동 등록합니다. stable 편입 요청을 담은 main-source PR이 그 명시적 요청의 감사 기록이며, 검증 통과 후 별도의 GitHub 승인 클릭은 필요하지 않습니다. 목록을 바꿀 때는 [.github/workflows/narupilot-pr-automerge.yml](../.github/workflows/narupilot-pr-automerge.yml)의 `TRUSTED_MAIN_PR_AUTHORS`를 함께 검토합니다.
+- 운영 문서만 바꾼 PR도 main-source 전용 읽기 전용 코드 검증을 받습니다. 변경된 PR head SHA가 바뀌면 새 SHA에 필수 검증이 다시 수행되어야 합니다.
+- PR 자동 등록은 GitHub 기본 `main-source`에서 실행되는 제한된 `workflow_run`입니다. PR 브랜치를 체크아웃하거나 실행하지 않고, 같은 저장소·지원 대상·신뢰된 main-source 작성자인지 확인한 뒤 `--auto --merge`만 요청합니다. 병합 자체는 GitHub의 필수 ruleset과 체크가 결정합니다.
+- 실패, 누락 체크, 오래된 head, 충돌, draft, 외부 fork 또는 신뢰되지 않은 main-source 작성자는 자동 병합하지 않습니다. PR을 수정하고 동일 검증을 다시 통과시킵니다. 보호 규칙을 우회하거나 merge method를 바꾸지 않습니다.
 
 병합 상태는 다음 읽기 전용 명령으로 확인할 수 있습니다.
 

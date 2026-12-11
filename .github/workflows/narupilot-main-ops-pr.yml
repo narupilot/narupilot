@@ -2,7 +2,8 @@ name: narupilot main operations PR validation
 
 on:
   pull_request:
-    branches: [main]
+    # Read-only checks remain available for legacy-base PRs until cutover.
+    branches: [main, main-source]
 
 permissions:
   contents: read
@@ -14,7 +15,9 @@ concurrency:
 jobs:
   read-only-validation:
     name: Main operations code checks (read only)
-    if: github.event.pull_request.base.ref == 'main'
+    if: >-
+      (github.event.repository.default_branch == 'main' && github.event.pull_request.base.ref == 'main') ||
+      (github.event.repository.default_branch == 'main-source' && github.event.pull_request.base.ref == 'main-source')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -61,7 +64,16 @@ jobs:
             .github/workflows/narupilot-staging-dry-run.yml
 
       - name: Fetch the current dev series for README version verification
-        run: git fetch --no-tags https://github.com/narupilot/narupilot.git +refs/heads/dev:refs/remotes/narupilot/dev
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          case "$DEFAULT_BRANCH" in
+            main) dev_branch=dev ;;
+            main-source) dev_branch=dev-source ;;
+            *) echo "::error::Unknown repository default branch; refusing README validation."; exit 1 ;;
+          esac
+          git fetch --no-tags https://github.com/narupilot/narupilot.git "+refs/heads/$dev_branch:refs/remotes/narupilot/dev"
 
       - name: Validate README against stable main and current dev series
         run: python3 scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref refs/remotes/narupilot/dev
