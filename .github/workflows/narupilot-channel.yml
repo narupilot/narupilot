@@ -734,16 +734,19 @@ jobs:
           from scripts.narupilot.prebuilt_ref import extract_archive
           extract_archive(Path(sys.argv[1]), Path(sys.argv[2]))
           PY
+          # Validate only the assembled package at its real installation path.
+          # Mount the build's Python dependencies, not the source or original build tree.
           docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=150m \
-            -v "$RUNNER_TEMP/prebuilt/package:/out:ro" -v "$GITHUB_WORKSPACE:/src:ro" -v /data:/data:ro \
-            agnos bash -lc 'set -euo pipefail
+            -v "$RUNNER_TEMP/prebuilt/package:/data/openpilot:ro" \
+            -v /data/media/0/github:/data/media/0/github:ro \
+            -w /data/openpilot agnos bash -lc 'set -euo pipefail
             export HOME=/tmp UV_PROJECT_ENVIRONMENT=/data/media/0/github/venv VIRTUAL_ENV=/data/media/0/github/venv
-            export PATH="$VIRTUAL_ENV/bin:$PATH" PYTHONPATH=/out:/src:/src/tinygrad_repo PYTHONDONTWRITEBYTECODE=1
+            export PATH="$VIRTUAL_ENV/bin:$PATH" PYTHONPATH=/data/openpilot:/data/openpilot/tinygrad_repo:/data/openpilot/msgq_repo:/data/openpilot/opendbc_repo:/data/openpilot/rednose_repo:/data/openpilot/teleoprtc_repo PYTHONDONTWRITEBYTECODE=1 LC_ALL=C
             command -v readelf >/dev/null
             command -v ldd >/dev/null
             python3 - <<"PY"
           import pathlib, re, subprocess, sys
-          root = pathlib.Path("/out")
+          root = pathlib.Path("/data/openpilot")
           checked = 0
           firmware = []
           for path in sorted(p for p in root.rglob("*") if p.is_file()):
@@ -787,7 +790,7 @@ jobs:
           )
           with Context(DEV="CPU:LLVM"):
             for relative, out_of_band in models:
-              artifact = load_pickle(Path("/out") / relative, out_of_band=out_of_band)
+              artifact = load_pickle(Path("/data/openpilot") / relative, out_of_band=out_of_band)
               if not isinstance(artifact, dict) or not callable(artifact.get("run")):
                 raise SystemExit(f"model loader returned an invalid artifact structure: {relative}")
           print("loaded all six model payloads via the pinned Tinygrad serializer without inference")
