@@ -13,12 +13,13 @@ from pathlib import Path
 
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
+from openpilot.common.git import get_origin
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.common.hardware import AGNOS, HARDWARE
-from openpilot.common.version import SP_BRANCH_MIGRATIONS
+from openpilot.common.version import SP_BRANCH_MIGRATIONS, filter_update_branches, get_build_metadata, validate_update_target_branch
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
@@ -232,7 +233,10 @@ class Updater:
     if b is None:
       b = self.get_branch(BASEDIR)
     b = SP_BRANCH_MIGRATIONS.get((HARDWARE.get_device_type(), b), b)
-    return b
+    metadata = get_build_metadata(BASEDIR)
+    if metadata.narupilot_channel is None:
+      return b
+    return validate_update_target_branch(b, get_origin(BASEDIR))
 
   @property
   def update_ready(self) -> bool:
@@ -263,7 +267,7 @@ class Updater:
     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
 
     self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
-    if len(self.branches):
+    if self.branches or get_build_metadata(BASEDIR).narupilot_channel is not None:
       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
 
     last_uptime_onroad = self.params.get("UptimeOnroad", return_default=True)
@@ -343,6 +347,10 @@ class Updater:
       x = re.fullmatch(ls_remotes_re, line.strip())
       if x is not None and x.group('branch_name') not in excluded_branches:
         self.branches[x.group('branch_name')] = x.group('commit_sha')
+
+    origin = get_origin(BASEDIR)
+    if get_build_metadata(BASEDIR).narupilot_channel is not None:
+      self.branches = defaultdict(str, filter_update_branches(self.branches, origin))
 
     cur_branch = self.get_branch(OVERLAY_MERGED)
     cur_commit = self.get_commit_hash(OVERLAY_MERGED)
