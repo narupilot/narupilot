@@ -17,8 +17,11 @@ def test_mdps_source_selects_aligned_measurement_and_latches_loss():
   selector = MdpsAngleSelector(True)
   for i in range(1, ALIGNMENT_SAMPLES + 1):
     selected = selector.update(0.4, i * 10_000_000, state(), False)
+  assert selected is not None
   assert abs(selected) < 1e-6
-  assert abs(selector.update(1.4, (ALIGNMENT_SAMPLES + 1) * 10_000_000, state(0.5), True) - 1.0) < 1e-6
+  selected = selector.update(1.4, (ALIGNMENT_SAMPLES + 1) * 10_000_000, state(0.5), True)
+  assert selected is not None
+  assert abs(selected - 1.0) < 1e-6
   assert abs(selector.rate - 100.0) < 1e-6
   assert selector.update(None, 0, state(), True) is None
   assert selector.feedback_fault

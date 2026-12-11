@@ -69,3 +69,24 @@ SAS/MDPS 실험 선호값 선택 및 저장. MDPS 실제 신호 해석, 제어 �
 - [`1.1.0.patch`](../../narupilot/patches/versions/steering-angle-source/1.1.0.patch)
 - SHA-256: `28503f8cfbfef2baacd2d899ae0c829adb28c5d80dc2d3147385dabb0f2bb50b`
 - 원본 커밋: `3398c8ae82f9b99f73820b2711a544b2e291a3d9`
+
+<a id="version-1-1-1"></a>
+## 버전 1.1.1
+
+### 변경 사항
+
+정적 분석 실패 수정: 설명 문자열을 단일 리터럴로 변경하고 선택 결과가 None이 아님을 검증한 뒤 수치 연산을 수행하도록 테스트를 정정합니다. 센서 선택 및 제어 안전 동작은 1.1.0과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.0.0`.
+
+### 안전 영향 및 검증
+
+1.1.0의 제한과 검증 필요 조건을 유지합니다. 이전 CI에서 패치 재생 및 고정 서브모듈 검증은 통과했고 정적 분석은 실패했습니다. 이 버전의 CI 및 실기기 검증은 미완료입니다.
+
+### 실제 패치 파일
+
+- [`1.1.1.patch`](../../narupilot/patches/versions/steering-angle-source/1.1.1.patch)
+- SHA-256: `bba58b50cdde72e38e0f9d0e27a3c550f6033d032545e17d032f50b3da9cff18`
+- 원본 커밋: `d424ad06ffb870ca99fb215943fc5b6d84e95037`

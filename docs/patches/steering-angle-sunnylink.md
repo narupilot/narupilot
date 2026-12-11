@@ -68,3 +68,24 @@ SAS/MDPS 선택 항목을 원격 설정에 추가하고 onroad·상태 불명·e
 - [`1.1.0.patch`](../../narupilot/patches/versions/steering-angle-sunnylink/1.1.0.patch)
 - SHA-256: `0582266889f04e484386033fba129ad6911b2d37dd7ccf724f4cf8b55c2dc012`
 - 원본 커밋: `e4ffdee4c60eb37d5cb078e48bc3e7535ebd424f`
+
+<a id="version-1-1-1"></a>
+## 버전 1.1.1
+
+### 변경 사항
+
+원격 설정 테스트의 반복 변수 바인딩 오류를 수정합니다. 센서 선택 및 제어 안전 동작은 1.1.0과 동일합니다.
+
+### 의존성
+
+`steering-angle-source@1.1.1`.
+
+### 안전 영향 및 검증
+
+1.1.0의 제한과 검증 필요 조건을 유지합니다. 이전 CI에서 패치 재생 및 고정 서브모듈 검증은 통과했고 정적 분석은 실패했습니다. 이 버전의 CI 및 실기기 검증은 미완료입니다.
+
+### 실제 패치 파일
+
+- [`1.1.1.patch`](../../narupilot/patches/versions/steering-angle-sunnylink/1.1.1.patch)
+- SHA-256: `345f8bdfee03898b7dc50c1d0c69ccededa680eca305c00a815e925089a512fa`
+- 원본 커밋: `e81f2f47e234081d545edddc6f7a0193892923fd`

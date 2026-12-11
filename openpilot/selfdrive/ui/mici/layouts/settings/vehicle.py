@@ -20,8 +20,7 @@ class SteeringLayoutMici(NavScroller):
     self._angle_source = BigMultiToggle(
       "steering angle source", list(STEERING_ANGLE_SOURCES),
       select_callback=self._save_angle_source,
-      description="Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. "
-                  "MDPS: Motor Driven Power Steering. Applies next drive after stationary validation.",
+      description="Experimental Hyundai CAN FD steering feedback. Applies next drive after stationary validation.",
     )
     self._angle_source.set_visible(lambda: is_hyundai_steering_angle_car(ui_state.CP))
     self._angle_source.set_enabled(lambda: not ui_state.started and not ui_state.ignition)
@@ -59,8 +58,7 @@ class CruiseLayoutMici(NavScroller):
     super().__init__()
     self._personality = BigMultiParamToggle(
       "driving personality", "LongitudinalPersonality", ["aggressive", "standard", "relaxed"],
-      description="Standard is recommended. Aggressive follows closer with firmer gas and braking. "
-                  "Relaxed follows at the standard distance with gentler acceleration.",
+      description="Standard is recommended. Aggressive follows closer; relaxed uses gentler acceleration.",
     )
     self._personality.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control)
     self._initial_speed = InitialCruiseSpeedButton()

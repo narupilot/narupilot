@@ -75,7 +75,7 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
       (True, False, False, b"MDPS", False, False),
     ):
       mock_params = MagicMock()
-      mock_params.get.side_effect = lambda name: offroad if name == "IsOffroad" else 0
+      mock_params.get.side_effect = lambda name, offroad=offroad: offroad if name == "IsOffroad" else 0
       mock_params.get_bool.return_value = engaged
       payload = base64.b64encode(gzip.compress(raw) if compressed else raw).decode()
       with (patch.object(sunnylinkd, "params", mock_params),
