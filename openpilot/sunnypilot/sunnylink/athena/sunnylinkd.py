@@ -61,6 +61,7 @@ BLOCKED_PARAMS = {
   "HasAcceptedTermsSP",
   "IsOffroad",  # Manager-owned state, not a remote setting
   "IsEngaged",  # Manager-owned state, not a remote setting
+  "NarupilotMdpsRoute",  # Route-owned state, not a remote setting
   "OnroadCycleRequested",      # Prevent remote cycle trigger
   "ParamsVersion",         # Device-managed version counter
 }
@@ -256,6 +257,9 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
         # preference only; it must not switch active steering inputs.
         if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
           cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires offroad")
+          continue
+        if not generate_capabilities(params)["hyundai_steering_angle_source_available"]:
+          cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires Hyundai vehicle")
           continue
         raw_value = base64.b64decode(value, validate=True)
         if compression:

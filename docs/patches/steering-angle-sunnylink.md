@@ -2,23 +2,22 @@
 id: steering-angle-sunnylink
 category: product
 name: SunnyLink 조향각 소스 설정
-summary: SunnyLink Steering에서 조향각 소스 선호값을 읽고 offroad 상태에서 변경합니다.
+summary: SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다.
 -->
 
 # steering-angle-sunnylink — SunnyLink 조향각 소스 설정
 
 ## 개발 목적
 
-기기와 SunnyLink에서 동일한 조향각 소스 선호값에 접근합니다.
+현대 계열 지원 차량의 조향각 선택을 장치와 SunnyLink 양쪽에서 변경합니다.
 
 ## 작동 원리
 
-Steering 원격 설정 페이지의 YAML과 대응 JSON에 기존 영구 파라미터를 등록합니다. 기존 getParams 경로로 읽고 saveParams에서 offroad 상태, 비활성 상태 및 허용값을 확인해 저장합니다. 실제 조향 제어에는 연결하지 않습니다.
+SunnyLink Vehicle의 Hyundai/Kia/Genesis 설정에 공통 파라미터를 노출합니다. 확인된 CarParams에 기반한 지원 조건, offroad·비활성 상태 및 허용값을 검증하여 다음 주행의 선호값을 저장합니다.
 
 ## 변경 범위
 
-- SunnyLink Steering 설정 YAML 및 JSON.
-- SunnyLink RPC 원격 저장 검증 및 회귀 테스트.
+- Vehicle 설정 YAML 및 대응 JSON, capability, 원격 저장 검증 및 회귀 테스트.
 
 <a id="version-1-0-0"></a>
 ## 버전 1.0.0
@@ -44,3 +43,28 @@ SAS/MDPS 선택 항목을 원격 설정에 추가하고 onroad·상태 불명·e
 - [`1.0.0.patch`](../../narupilot/patches/versions/steering-angle-sunnylink/1.0.0.patch)
 - SHA-256: `239001e3c7a92102ebffb78050997060258092e9c1f690ec5c2a87f08acd2d20`
 - 원본 커밋: `52e7961cb8637b9a20783242b8c6857c4c84132d`
+
+<a id="version-1-1-0"></a>
+## 버전 1.1.0
+
+### 변경 사항
+
+현대 계열 Vehicle 설정으로 이동하고 확인된 지원 차량 조건에 따라 표시 및 원격 저장을 제한합니다. 장치와 동일한 파라미터를 사용하고 내부 주행 상태의 원격 수정은 차단합니다.
+
+### 의존성
+
+`steering-angle-source@1.1.0`.
+
+### 안전 영향
+
+다음 주행의 실제 조향 피드백 선택을 변경하므로 지원 차량, offroad 및 비활성 상태를 확인합니다. offroad는 물리 시동 OFF와 동일하다고 보장되지 않습니다. 벤치·실기기 검증 전 병합 및 배포하지 않습니다.
+
+### 검증 결과
+
+원격 제품 커밋 및 YAML/JSON 변경을 확인했습니다. 회귀 테스트는 추가했으나 실행하지 않았습니다. 전체 git am 재생, Linux CI 및 SunnyLink 실연동은 미검증입니다.
+
+### 실제 패치 파일
+
+- [`1.1.0.patch`](../../narupilot/patches/versions/steering-angle-sunnylink/1.1.0.patch)
+- SHA-256: `0582266889f04e484386033fba129ad6911b2d37dd7ccf724f4cf8b55c2dc012`
+- 원본 커밋: `e4ffdee4c60eb37d5cb078e48bc3e7535ebd424f`

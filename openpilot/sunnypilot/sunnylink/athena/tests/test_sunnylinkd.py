@@ -65,19 +65,21 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
 
   def test_steering_angle_source_remote(self):
     key = "NarupilotSteeringAngleSource"
-    for offroad, engaged, raw, compressed, expected in (
-      (True, False, b"MDPS", False, True),
-      (True, False, b"SAS", True, True),
-      (False, False, b"MDPS", False, False),
-      (None, False, b"MDPS", False, False),
-      (True, True, b"MDPS", False, False),
-      (True, False, b"invalid", False, False),
+    for offroad, engaged, available, raw, compressed, expected in (
+      (True, False, True, b"MDPS", False, True),
+      (True, False, True, b"SAS", True, True),
+      (False, False, True, b"MDPS", False, False),
+      (None, False, True, b"MDPS", False, False),
+      (True, True, True, b"MDPS", False, False),
+      (True, False, True, b"invalid", False, False),
+      (True, False, False, b"MDPS", False, False),
     ):
       mock_params = MagicMock()
       mock_params.get.side_effect = lambda name: offroad if name == "IsOffroad" else 0
       mock_params.get_bool.return_value = engaged
       payload = base64.b64encode(gzip.compress(raw) if compressed else raw).decode()
-      with patch.object(sunnylinkd, "params", mock_params):
+      with (patch.object(sunnylinkd, "params", mock_params),
+            patch.object(sunnylinkd, "generate_capabilities", return_value={"hyundai_steering_angle_source_available": available})):
         sunnylinkd.saveParams({key: payload}, compression=compressed)
       writes = [call for call in mock_params.put.call_args_list if call.args[0] == key]
       if expected:
@@ -89,5 +91,5 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
     assert not self.saved_params
 
   def test_manager_state_not_remotely_writable(self):
-    sunnylinkd.saveParams({"IsOffroad": "MQ==", "IsEngaged": "MA=="})
+    sunnylinkd.saveParams({"IsOffroad": "MQ==", "IsEngaged": "MA==", "NarupilotMdpsRoute": "MQ=="})
     assert not self.saved_params
