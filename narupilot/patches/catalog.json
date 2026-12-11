@@ -198,9 +198,9 @@
             "status": "approved",
             "approved_by": "dltkddnr04",
             "approved_at": "2026-12-11",
-            "evidence": "사용자 승인에 따른 stable 편입. dev-source 8853b3db208f70dbc7b30f69c42db598b0a2cdec에서 Linux CI workflow 445609327 run 48693400576 성공; 동일 패치 바이트와 accepted upstream 재생은 stable 승인 CI에서 재검증.",
+            "evidence": "사용자 승인에 따른 stable 편입. dev-source 8853b3db208f70dbc7b30f69c42db598b0a2cdec에서 Linux CI workflow 445609327 run 48696998855 성공; 동일 패치 바이트와 accepted upstream 재생은 stable 승인 CI에서 재검증.",
             "dev_ci_sha": "8853b3db208f70dbc7b30f69c42db598b0a2cdec",
-            "dev_ci_run_id": "48693400576"
+            "dev_ci_run_id": "48696998855"
           }
         }
       ]
