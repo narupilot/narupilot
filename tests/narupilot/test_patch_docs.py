@@ -42,6 +42,12 @@ class PatchDocumentationTests(unittest.TestCase):
     (root / "narupilot/patches/stable.series").write_text(
       "0001-branding@1.0.0" + chr(10), encoding="utf-8"
     )
+    # Start each fixture from the historical branding selection even if the
+    # real development catalog has already advanced.
+    dev_series = root / "narupilot/patches/dev.series"
+    lines = dev_series.read_text(encoding="utf-8").splitlines()
+    dev_series.write_text("\n".join("0001-branding@1.0.0" if line.startswith("0001-branding@") else line
+                                    for line in lines) + "\n", encoding="utf-8")
     self.run_git(root, "init", "--quiet")
     self.run_git(root, "config", "user.name", "narupilot fixture")
     self.run_git(root, "config", "user.email", "narupilot-fixture@example.invalid")
@@ -111,13 +117,19 @@ class PatchDocumentationTests(unittest.TestCase):
     self.run_git(root, "add", ".")
     self.run_git(root, "commit", "-qm", "register dev-only fixture patch")
 
-  def update_dev_version(self, root: Path) -> None:
+  def update_dev_version(self, root: Path) -> str:
     catalog_path = root / "narupilot/patches/catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     entry = next(item for item in catalog["patches"] if item["id"] == "0001-branding")
     previous = next(item for item in entry["versions"] if item["version"] == "1.0.0")
     updated = copy.deepcopy(previous)
-    updated.update({"version": "1.1.0", "file": "versions/0001-branding/1.1.0.patch"})
+    versions = {item["version"] for item in entry["versions"]}
+    minor = 1
+    while f"1.{minor}.0" in versions:
+      minor += 1
+    version = f"1.{minor}.0"
+    anchor = version.replace(".", "-")
+    updated.update({"version": version, "file": f"versions/0001-branding/{version}.patch"})
     source = root / "narupilot/patches" / previous["file"]
     target = root / "narupilot/patches" / updated["file"]
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -129,22 +141,23 @@ class PatchDocumentationTests(unittest.TestCase):
     detail.write_text(
       detail.read_text(encoding="utf-8")
       + chr(10)
-      + f"<a id=\"version-1-1-0\"></a>\n## 버전 1.1.0\n"
+      + f"<a id=\"version-{anchor}\"></a>\n## 버전 {version}\n"
       + "### 변경 사항\n새 불변 버전 fixture.\n\n"
       + "### 의존성\n없음\n\n"
       + "### 안전 영향\n실제 제품이나 차량 제어에 영향이 없습니다.\n\n"
       + "### 검증 결과\n격리 README 생성 테스트.\n\n"
-      + f"### 실제 패치 파일\n[1.1.0.patch](../../narupilot/patches/versions/0001-branding/1.1.0.patch)\n\n"
+      + f"### 실제 패치 파일\n[{version}.patch](../../narupilot/patches/versions/0001-branding/{version}.patch)\n\n"
       + f"SHA-256: {tick}{updated['sha256']}{tick}\n\n"
       + f"원본 커밋: {tick}{updated['source_commit']}{tick}\n",
       encoding="utf-8",
     )
     series = root / "narupilot/patches/dev.series"
     lines = series.read_text(encoding="utf-8").splitlines()
-    lines = ["0001-branding@1.1.0" if line == "0001-branding@1.0.0" else line for line in lines]
+    lines = [f"0001-branding@{version}" if line.startswith("0001-branding@") else line for line in lines]
     series.write_text("\n".join(lines) + chr(10), encoding="utf-8")
     self.run_git(root, "add", ".")
     self.run_git(root, "commit", "-qm", "update dev patch version")
+    return version
 
   def include_dev_patch_in_stable(self, root: Path, patch_id: str) -> None:
     self.run_git(root, "switch", "main-fixture")
@@ -219,13 +232,14 @@ class PatchDocumentationTests(unittest.TestCase):
     temporary, root = self.copy_fixture()
     self.addCleanup(temporary.cleanup)
     self.initialize_channel_history(root)
-    self.update_dev_version(root)
+    version = self.update_dev_version(root)
+    anchor = version.replace(".", "-")
     self.run_git(root, "switch", "main-fixture")
     main_readme, dev_readme = self.render_both_channel_readmes(root)
     main_row = self.readme_row(main_readme, "0001-branding")
     dev_row = self.readme_row(dev_readme, "0001-branding")
-    self.assertIn("| [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [1.1.0](https://github.com/narupilot/narupilot/blob/dev-fixture/docs/patches/0001-branding.md#version-1-1-0) |", main_row)
-    self.assertIn("| [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [1.1.0](docs/patches/0001-branding.md#version-1-1-0) |", dev_row)
+    self.assertIn(f"| [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [{version}](https://github.com/narupilot/narupilot/blob/dev-fixture/docs/patches/0001-branding.md#version-{anchor}) |", main_row)
+    self.assertIn(f"| [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [{version}](docs/patches/0001-branding.md#version-{anchor}) |", dev_row)
 
   def test_stable_inclusion_updates_both_channel_readmes(self) -> None:
     temporary, root = self.copy_fixture()
@@ -271,7 +285,8 @@ class PatchDocumentationTests(unittest.TestCase):
     subprocess.run(["git", "commit", "-qm", "fixture base"], cwd=root, check=True)
     subprocess.run(["git", "branch", "stable-fixture"], cwd=root, check=True)
     series = root / "narupilot/patches/dev.series"
-    series.write_text(series.read_text().replace("0001-branding@1.0.0" + chr(10), ""), encoding="utf-8")
+    series.write_text("\n".join(line for line in series.read_text(encoding="utf-8").splitlines()
+                                if not line.startswith("0001-branding@")) + "\n", encoding="utf-8")
     subprocess.run(["git", "add", str(series.relative_to(root))], cwd=root, check=True)
     subprocess.run(["git", "commit", "-qm", "dev selection"], cwd=root, check=True)
     block = render_catalog_block(root, "stable-fixture", "HEAD")
