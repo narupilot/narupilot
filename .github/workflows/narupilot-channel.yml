@@ -135,9 +135,30 @@ jobs:
           stable_docs_ref=$(git rev-parse refs/remotes/origin/main-source) || fail "Could not resolve the stable documentation ref."
           dev_docs_ref=$(git rev-parse refs/remotes/origin/dev-source) || fail "Could not resolve the dev documentation ref."
           printf 'stable_docs_ref=%s\ndev_docs_ref=%s\n' "$stable_docs_ref" "$dev_docs_ref" >> "$GITHUB_OUTPUT"
-          python3 scripts/narupilot/patch_docs.py validate \
-            --stable-ref refs/remotes/origin/main-source \
-            --dev-ref refs/remotes/origin/dev-source || fail "Patch documentation does not match the exact stable and dev channel refs."
+          # The current dev PR validates its own README against both pinned
+          # series. Do not validate dev against a stale copy of the generated
+          # cross-channel catalog on main-source. Run only trusted validator code.
+          if [[ "$CHANNEL" == dev ]]; then
+            docs_tree="$RUNNER_TEMP/narupilot-dev-doc-validation"
+            GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1 git -c core.hooksPath=/dev/null \
+              worktree add --quiet --detach "$docs_tree" "$dev_docs_ref" || fail "Could not materialize exact dev documentation."
+            python3 -I - "$GITHUB_WORKSPACE/scripts/narupilot/patch_docs.py" "$docs_tree" "$stable_docs_ref" "$dev_docs_ref" <<'PY'
+          import importlib.util
+          import sys
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("trusted_patch_docs", sys.argv[1])
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          errors = module.validate(Path(sys.argv[2]), sys.argv[3], sys.argv[4])
+          if errors:
+              raise SystemExit("\n".join(errors))
+          print("Validated the exact dev-owned documentation and both pinned channel selections.")
+          PY
+            git -c core.hooksPath=/dev/null worktree remove "$docs_tree"
+          else
+            python3 scripts/narupilot/patch_docs.py validate \
+              --stable-ref "$stable_docs_ref" --dev-ref "$dev_docs_ref" || fail "Patch documentation does not match the exact stable and dev channel refs."
+          fi
           [[ "$(git rev-parse refs/remotes/origin/upstream)" == "$SOURCE_SHA" ]] || fail "origin/upstream moved from accepted source $SOURCE_SHA before channel candidate generation."
           if [[ "$CHANNEL" == dev && -n "$DEV_PATCH_COMMIT_SHA" ]]; then
             [[ "$DEV_PATCH_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Dev patch source must be a full commit SHA."
