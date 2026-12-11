@@ -22,6 +22,8 @@ jobs:
       (github.ref == 'refs/heads/dev' && github.event.repository.default_branch == 'main')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    env:
+      UV_CACHE_DIR: ${{ runner.temp }}/narupilot-uv
     permissions:
       contents: read
     steps:
@@ -106,6 +108,21 @@ jobs:
           echo "render=$render" >> "$GITHUB_OUTPUT"
           echo "Branded UI capture required: $render"
 
+      - name: Fingerprint immutable cache inputs
+        id: cache-inputs
+        if: steps.change-scope.outputs.product_change == 'true'
+        continue-on-error: true
+        run: python3 "scripts/narupilot/build_cache.py" inputs
+
+      - name: Restore Git LFS object cache
+        id: lfs-cache
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .git/lfs/objects
+          key: nrp-lfs-v1-dev-ci-${{ steps.cache-inputs.outputs.lfs }}
+
       - name: Check out pinned submodules and read-only LFS assets
         if: steps.change-scope.outputs.product_change == 'true'
         shell: bash
@@ -122,6 +139,23 @@ jobs:
           # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
           git lfs fsck --objects
 
+      - name: Save verified Git LFS object cache
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.lfs-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .git/lfs/objects
+          key: nrp-lfs-v1-dev-ci-${{ steps.cache-inputs.outputs.lfs }}
+
+      - name: Restore uv package cache
+        id: uv-cache
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/narupilot-uv
+          key: nrp-uv-v1-dev-ci-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}
+
       - name: Install Linux build dependencies
         if: steps.change-scope.outputs.product_change == 'true'
         run: ./tools/op.sh setup
@@ -130,9 +164,26 @@ jobs:
         if: steps.change-scope.outputs.product_change == 'true'
         run: scripts/lint/lint.sh
 
+      - name: Fingerprint installed Linux toolchain
+        id: toolchain
+        if: steps.change-scope.outputs.product_change == 'true'
+        continue-on-error: true
+        run: python3 "scripts/narupilot/build_cache.py" toolchain
+
+      - name: Restore SCons compiler cache
+        id: scons-cache
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /tmp/scons_cache
+          key: nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
+          restore-keys: |
+            nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-
+
       - name: Build Linux targets
         if: steps.change-scope.outputs.product_change == 'true'
-        run: tools/op.sh build
+        run: tools/op.sh build cache_dir=/tmp/scons_cache
 
       - name: Install headless raylib and screenshot dependencies
         if: steps.change-scope.outputs.product_change == 'true' && steps.ui-scope.outputs.render == 'true'
@@ -198,3 +249,20 @@ jobs:
           NARUPILOT_STABLE_REF=refs/remotes/narupilot/stable NARUPILOT_DEV_REF=HEAD python3 -m unittest discover -s tests/narupilot -v
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+      - name: Save uv package cache
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.uv-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/narupilot-uv
+          key: nrp-uv-v1-dev-ci-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}
+
+      - name: Save SCons compiler cache
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.scons-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /tmp/scons_cache
+          key: nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
+

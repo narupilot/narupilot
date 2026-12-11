@@ -135,3 +135,11 @@ fixture 또는 dry-run의 성공은 staging 수용, 실제 원격 채널 게시 
 신뢰된 자동 등록 workflow는 main-source 기본 브랜치의 `pull_request_target` 정의에서만 PR 메타데이터를 확인합니다. PR 코드나 workflow를 체크아웃하거나 실행하지 않습니다. dev-source는 같은 narupilot 저장소의 PR만 대상으로 하고, main-source는 `TRUSTED_MAIN_PR_AUTHORS`에 있는 maintainer만 대상으로 합니다. `gh pr merge --auto --merge` 요청만 보내며 직접 ref를 변경하지 않습니다. Ruleset에는 bypass actor가 없고 main-source/dev-source 모두 PR·필수 체크·최신 기준선·merge commit만 허용합니다. 외부 fork, draft, 실패·누락 체크, stale candidate, 충돌, 허용되지 않은 main 작성자는 자동 병합되지 않습니다.
 
 운영자는 PR 화면의 `autoMergeRequest`, check run, base/head SHA를 확인합니다. 자동 등록 workflow 실패는 workflow 로그에서 사유를 확인하고, 검증 원인을 해결해 새 commit으로 다시 실행합니다. 체크를 건너뛰거나 보호 규칙·merge method를 바꾸지 않습니다. `GITHUB_TOKEN`이 만든 push가 후속 workflow를 시작할 것으로 가정하지 않으며, 게시 확인은 trusted main 채널 workflow의 결과와 산출물 provenance로 별도 수행합니다.
+
+## 빌드 캐시 운영
+
+개발 Linux CI와 개발 채널 후보 빌드는 별도 키 공간에서 Git LFS 객체, uv 다운로드/빌드 패키지, SCons 컴파일 결과를 복원합니다. ARM64 AGNOS는 고정 sparse/raw SHA-256으로 압축 이미지 캐시를 구분하며 매 실행마다 sparse와 raw 해시를 검증합니다. 캐시 이미지 검증 실패 시 공식 이미지에서 다시 다운로드합니다. Linux 컴파일 키는 대상 아키텍처·실제 도구 버전·runner 이미지·고정 의존성·모델/컴파일 입력 및 후보 tree를 포함하고, ARM64는 AGNOS raw SHA와 신뢰된 workflow blob을 포함합니다. SCons의 의존성/명령 시그니처 검사와 모든 기존 안전·회귀·최종 archive/provenance 검증은 그대로 실행합니다.
+
+캐시는 성능 최적화이며 릴리스 적격성 증명이 아닙니다. PR 검사는 복원만 수행하고 dev-source의 보호된 push에서 개발 CI 캐시를 저장합니다. main-source의 신뢰된 push/수동/스케줄 빌드만 개발 배포 캐시를 저장하며 workflow_run에서는 복원만 합니다. publisher와 안정 채널은 이 캐시를 사용하지 않습니다. Git 작업 트리, 설치된 venv, 토큰, 최종 배포본, 테스트 통과 결과는 캐싱하지 않습니다. 캐시 저장 서비스 실패는 경고로 처리하지만 콘텐츠/빌드 검증 실패는 게시를 차단합니다. 캐시 용량과 실제 hit/miss 및 빌드 시간은 Actions 로그로 측정합니다.
+
+main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드를 새 workflow SHA에서 시작합니다. 안정 패치 관련 변경 또는 기존 명시적 수동 실행이 아니면 안정판 후보는 생성하지 않습니다.
