@@ -1,0 +1,98 @@
+From a6cce3244d5a552b883ff9ad3fc2c8ec54191b1d Mon Sep 17 00:00:00 2001
+From: Sang-uk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:17:38 +0000
+Subject: [PATCH] feat: add Mici Vehicle, Steering and Cruise menus
+
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/settings.py b/openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+index 2e45db8c9d5f78f7e332969c8e1a2bd407017ba8..dd718365b11513dae6b939d540f6e36e35da9ff3 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/settings.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+@@ -7,6 +7,7 @@
+ from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
+ from openpilot.selfdrive.ui.mici.layouts.settings.software import SoftwareLayoutMici
+ from openpilot.selfdrive.ui.mici.layouts.settings.firehose import FirehoseLayout
++from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import VehicleLayoutMici
+ from openpilot.system.ui.lib.application import gui_app, FontWeight
+ 
+ 
+@@ -44,12 +45,17 @@ def __init__(self):
+     firehose_btn = SettingsBigButton("firehose", "", gui_app.texture("icons_mici/settings/firehose.png", 52, 62))
+     firehose_btn.set_click_callback(lambda: gui_app.push_widget(firehose_panel))
+ 
++    vehicle_panel = VehicleLayoutMici()
++    vehicle_btn = SettingsBigButton("vehicle", "", gui_app.texture("icons_mici/wheel.png", 64, 64))
++    vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
++
+     self._scroller.add_widgets([
+       driving_btn,
+       network_btn,
+       self._device_button,
+       software_btn,
+       firehose_btn,
++      vehicle_btn,
+       developer_btn,
+     ])
+ 
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..77243e99215b3e87afb906a7f652b7f22e8bd2db
+--- /dev/null
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+@@ -0,0 +1,57 @@
++from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
++from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiParamToggle, BigParamControl
++from openpilot.selfdrive.ui.ui_state import ui_state
++from openpilot.system.ui.lib.application import gui_app
++from openpilot.system.ui.widgets.scroller import NavScroller
++
++
++class SteeringLayoutMici(NavScroller):
++  def __init__(self):
++    super().__init__()
++    self._lane_departure = BigParamControl(
++      "lane departure warnings", "IsLdwEnabled",
++      description="Warn when you drift across a detected lane line. Only above 31 mph (50 km/h), with no turn signal.",
++    )
++    self._scroller.add_widgets([
++      self._lane_departure,
++    ])
++    self._refresh()
++
++  def _refresh(self):
++    self._lane_departure.refresh()
++
++  def show_event(self):
++    super().show_event()
++    self._refresh()
++
++
++class CruiseLayoutMici(NavScroller):
++  def __init__(self):
++    super().__init__()
++    self._personality = BigMultiParamToggle(
++      "driving personality", "LongitudinalPersonality", ["aggressive", "standard", "relaxed"],
++      description="Standard is recommended. Aggressive follows closer with firmer gas and braking. "
++                  "Relaxed follows at the standard distance with gentler acceleration.",
++    )
++    self._personality.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control)
++    self._initial_speed = InitialCruiseSpeedButton()
++    self._initial_speed.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
++    self._scroller.add_widgets([self._personality, self._initial_speed])
++
++  def show_event(self):
++    super().show_event()
++    ui_state.update_params()
++    self._personality._load_value()
++    self._initial_speed.refresh()
++
++
++class VehicleLayoutMici(NavScroller):
++  def __init__(self):
++    super().__init__()
++    steering = SteeringLayoutMici()
++    cruise = CruiseLayoutMici()
++    steering_btn = BigButton("steering", "", gui_app.texture("icons_mici/wheel.png", 64, 64))
++    cruise_btn = BigButton("cruise", "", gui_app.texture("icons_mici/longitudinal/speed_dial.png", 75, 64))
++    steering_btn.set_click_callback(lambda: gui_app.push_widget(steering))
++    cruise_btn.set_click_callback(lambda: gui_app.push_widget(cruise))
++    self._scroller.add_widgets([steering_btn, cruise_btn])

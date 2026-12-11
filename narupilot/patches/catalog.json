@@ -211,6 +211,38 @@
           }
         }
       ]
+    },
+    {
+      "id": "vehicle-ui",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/vehicle-ui/1.0.0.patch",
+          "sha256": "40cc924b204e45ce25d0e6236718917cf2fcd122c9c3f96b96c65b3cc12fd2b8",
+          "source_commit": "a6cce3244d5a552b883ff9ad3fc2c8ec54191b1d",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "steering-angle-source",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/steering-angle-source/1.0.0.patch",
+          "sha256": "afd444f354b3c26d264bdcc02a0054d830ea35747805a191cb3610dc3f101767",
+          "source_commit": "0f779e021c9c22f5435e04d42ec4a1776d8e3d86",
+          "depends_on": [
+            "vehicle-ui@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {
