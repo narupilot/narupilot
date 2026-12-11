@@ -243,6 +243,23 @@
           }
         }
       ]
+    },
+    {
+      "id": "steering-angle-sunnylink",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/steering-angle-sunnylink/1.0.0.patch",
+          "sha256": "239001e3c7a92102ebffb78050997060258092e9c1f690ec5c2a87f08acd2d20",
+          "source_commit": "52e7961cb8637b9a20783242b8c6857c4c84132d",
+          "depends_on": [
+            "steering-angle-source@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {

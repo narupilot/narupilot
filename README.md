@@ -31,6 +31,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `runtime-channel-contract` | [명시적 런타임 채널 및 업데이트 대상](docs/patches/runtime-channel-contract.md) | 빌드에 고정된 Narupilot 채널 메타데이터로 개발·안정 분류를 결정하고, 설치기 업데이트 대상을 dev/main 배포 브랜치로 제한합니다. | [1.0.1](docs/patches/runtime-channel-contract.md#version-1-0-1) | [1.0.1](docs/patches/runtime-channel-contract.md#version-1-0-1) |
 | `vehicle-ui` | [Vehicle 설정 메뉴](docs/patches/vehicle-ui.md) | Mici 설정에 Vehicle과 Steering·Cruise 하위 메뉴를 추가합니다. | — | [1.0.0](docs/patches/vehicle-ui.md#version-1-0-0) |
 | `steering-angle-source` | [조향각 소스 선택 설정](docs/patches/steering-angle-source.md) | SAS·MDPS 선택값을 저장하는 실험 설정을 추가하며 실제 제어 입력은 변경하지 않습니다. | — | [1.0.0](docs/patches/steering-angle-source.md#version-1-0-0) |
+| `steering-angle-sunnylink` | [SunnyLink 조향각 소스 설정](docs/patches/steering-angle-sunnylink.md) | SunnyLink Steering에서 조향각 소스 선호값을 읽고 offroad 상태에서 변경합니다. | — | [1.0.0](docs/patches/steering-angle-sunnylink.md#version-1-0-0) |
 
 ### 내부 인프라·운영 정책 패치
 
