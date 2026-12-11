@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import hashlib
 import io
+import os
+import shutil
 import subprocess
 import tempfile
 import tarfile
@@ -11,6 +13,30 @@ from pathlib import Path
 
 from scripts.narupilot import staging_pipeline as pipeline
 from scripts.narupilot import prebuilt_ref
+
+
+def populate_runtime_payload(root: Path, channel: str = "dev") -> None:
+  """Create the minimum ARM64 runtime payload expected in production archives."""
+  payloads = {
+    "prebuilt": b"",
+    "openpilot/common/libparams_c.so": b"params-library",
+    "openpilot/system/camerad/camerad": b"camerad-executable",
+    "openpilot/system/loggerd/loggerd": b"loggerd-executable",
+    "openpilot/system/loggerd/encoderd": b"encoderd-executable",
+    "openpilot/system/loggerd/bootlog": b"bootlog-executable",
+    "openpilot/selfdrive/pandad/pandad": b"pandad-executable",
+    "openpilot/common/hardware/comma/updater": b"comma-updater-executable",
+    "msgq_repo/msgq/_ipc.cpython-312-aarch64-linux-gnu.so": b"ipc-extension",
+    "msgq_repo/msgq/visionipc/_visionipc.cpython-312-aarch64-linux-gnu.so": b"visionipc-extension",
+  }
+  for relative, data in payloads.items():
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    if relative in prebuilt_ref.REQUIRED_RUNTIME_EXECUTABLES:
+      path.chmod(0o755)
+  marker = root / "narupilot-channel.json"
+  marker.write_text(json.dumps({"schema_version": 1, "channel": channel}) + "\n", encoding="utf-8")
 
 
 class StagingMetadataTests(unittest.TestCase):
@@ -226,11 +252,11 @@ class ChannelPolicyTests(unittest.TestCase):
     with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-test-") as tmp:
       root = Path(tmp)
       archive = root / "prebuilt.tar.gz"
+      content = root / "runtime"
+      content.mkdir()
+      populate_runtime_payload(content, "stable")
       with tarfile.open(archive, "w:gz") as tf:
-        marker = b'{"schema_version":1,"channel":"stable"}\n'
-        info = tarfile.TarInfo("./narupilot-channel.json")
-        info.size = len(marker)
-        tf.addfile(info, io.BytesIO(marker))
+        tf.add(content, arcname=".")
       expected = {
         "channel": "stable",
         "candidate_sha": "a" * 40,
@@ -260,10 +286,9 @@ class ChannelPolicyTests(unittest.TestCase):
       with self.assertRaisesRegex(pipeline.PipelineError, "raw_sha256 is missing or malformed"):
         pipeline.verify_build_provenance(root, expected)
       wrong_channel = b'{"schema_version":1,"channel":"dev"}\n'
+      (content / "narupilot-channel.json").write_bytes(wrong_channel)
       with tarfile.open(archive, "w:gz") as tf:
-        info = tarfile.TarInfo("./narupilot-channel.json")
-        info.size = len(wrong_channel)
-        tf.addfile(info, io.BytesIO(wrong_channel))
+        tf.add(content, arcname=".")
       (root / "build-input.json").write_text(json.dumps(expected), encoding="utf-8")
       digest = hashlib.sha256(archive.read_bytes()).hexdigest()
       (root / "SHA256SUMS").write_text(f"{digest}  prebuilt.tar.gz\n", encoding="ascii")
@@ -276,8 +301,7 @@ class ChannelPolicyTests(unittest.TestCase):
       archive = root / "release.tar.gz"
       content = root / "content"
       content.mkdir()
-      (content / "bin").mkdir()
-      (content / "bin/app").write_text("release\n", encoding="utf-8")
+      populate_runtime_payload(content)
       import tarfile
       with tarfile.open(archive, "w:gz") as tf:
         # Mirrors the real pipeline's `tar czf prebuilt.tar.gz .` root entry.
@@ -289,11 +313,91 @@ class ChannelPolicyTests(unittest.TestCase):
       temp.mkdir()
       tree = prebuilt_ref.prepare_tree(repo, archive, {"candidate_sha": "a" * 40}, temp)
       self.assertEqual(subprocess.check_output(["git", "rev-parse", tree], cwd=repo, text=True).strip(), tree)
+      self.assertIn("openpilot/common/libparams_c.so", subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", tree], cwd=repo, text=True))
       (content / ".gitmodules").write_text("bad", encoding="utf-8")
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(content / ".gitmodules", arcname=".gitmodules")
       with self.assertRaisesRegex(ValueError, "prohibited Git metadata"):
         prebuilt_ref.extract_archive(archive, root / "unsafe")
+      reserved = root / "narupilot-release.json"
+      reserved.write_text('{"untrusted":true}\n', encoding="utf-8")
+      with tarfile.open(archive, "w:gz") as tf:
+        tf.add(reserved, arcname="narupilot-release.json")
+      with self.assertRaisesRegex(ValueError, "reserved Narupilot deployment provenance path"):
+        prebuilt_ref.extract_archive(archive, root / "unsafe-reserved")
+
+  def test_ignored_native_artifacts_are_force_added_with_exact_path_mode_and_symlink_parity(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-parity-test-") as tmp:
+      root = Path(tmp)
+      content = root / "content"
+      content.mkdir()
+      populate_runtime_payload(content)
+      ignored_binary = content / "openpilot/system/camerad/camerad"
+      ignored_library = content / "openpilot/common/libparams_c.so"
+      (content / ".gitignore").write_text("*.so\nopenpilot/system/camerad/camerad\nopenpilot/system/loggerd/loggerd\n", encoding="utf-8")
+      link_dir = content / "openpilot/system/camerad"
+      (link_dir / "active-camera").symlink_to("camerad")
+      archive = root / "release.tar.gz"
+      with tarfile.open(archive, "w:gz") as tf:
+        tf.add(content, arcname=".")
+      repo = root / "repo"
+      repo.mkdir()
+      subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+      (repo / ".gitignore").write_text("*.so\nopenpilot/system/camerad/camerad\nopenpilot/system/loggerd/loggerd\n", encoding="utf-8")
+      temp = root / "tmp"
+      temp.mkdir()
+      tree = prebuilt_ref.prepare_tree(repo, archive, {"candidate_sha": "b" * 40}, temp)
+      entries = subprocess.check_output(["git", "ls-tree", "-r", "-z", tree], cwd=repo)
+      decoded = {}
+      for entry in entries.split(b"\0"):
+        if entry:
+          header, name = entry.split(b"\t", 1)
+          mode, object_type, oid = header.decode("ascii").split(" ", 2)
+          decoded[name.decode()] = (mode, object_type, oid)
+      self.assertIn("openpilot/system/camerad/camerad", decoded)
+      self.assertIn("openpilot/common/libparams_c.so", decoded)
+      self.assertIn("msgq_repo/msgq/_ipc.cpython-312-aarch64-linux-gnu.so", decoded)
+      self.assertEqual(decoded["openpilot/system/camerad/camerad"][0], "100755")
+      self.assertEqual(decoded["openpilot/system/camerad/active-camera"][0], "120000")
+      self.assertEqual(subprocess.check_output(["git", "cat-file", "blob", decoded["openpilot/common/libparams_c.so"][2]], cwd=repo),
+                       ignored_library.read_bytes())
+      self.assertEqual(subprocess.check_output(["git", "cat-file", "blob", decoded["openpilot/system/camerad/camerad"][2]], cwd=repo),
+                       ignored_binary.read_bytes())
+      prebuilt_ref.verify_tree_matches_content(repo, tree, temp / "content")
+
+  def test_archive_validation_requires_native_runtime_libraries_and_executables(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-required-test-") as tmp:
+      root = Path(tmp)
+      content = root / "content"
+      content.mkdir()
+      populate_runtime_payload(content, "stable")
+      prebuilt_ref.validate_runtime_payload(content)
+      (content / "openpilot/system/camerad/camerad").unlink()
+      with self.assertRaisesRegex(ValueError, "missing required runtime file: openpilot/system/camerad/camerad"):
+        prebuilt_ref.validate_runtime_payload(content)
+      populate_runtime_payload(content, "stable")
+      (content / "openpilot/system/loggerd/loggerd").chmod(0o644)
+      with self.assertRaisesRegex(ValueError, "required runtime executable is not executable: openpilot/system/loggerd/loggerd"):
+        prebuilt_ref.validate_runtime_payload(content)
+
+  def test_ignored_file_missing_from_git_tree_fails_exact_parity_check(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-parity-failure-") as tmp:
+      root = Path(tmp)
+      content = root / "content"
+      content.mkdir()
+      populate_runtime_payload(content)
+      repo = root / "repo"
+      repo.mkdir()
+      subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+      (content / "extra.so").write_bytes(b"ignored if force-add is omitted")
+      (content / ".gitignore").write_text("*.so\n", encoding="utf-8")
+      env = dict(__import__("os").environ, GIT_INDEX_FILE=str(root / "empty-index"))
+      subprocess.run(["git", "read-tree", "--empty"], cwd=repo, env=env, check=True)
+      subprocess.run(["git", "--work-tree", str(content), "add", "-A", "--", "."], cwd=repo, env=env, check=True)
+      tree = subprocess.check_output(["git", "write-tree"], cwd=repo, env=env, text=True).strip()
+      with self.assertRaisesRegex(ValueError, "prebuilt Git tree differs from archive contents"):
+        prebuilt_ref.verify_tree_matches_content(repo, tree, content)
 
 
 if __name__ == "__main__":
@@ -396,14 +500,11 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       import tarfile
       payload = root / "payload"
       payload.mkdir()
+      populate_runtime_payload(payload)
       (payload / "bin").mkdir()
       (payload / "bin/device").write_text("build one\n", encoding="utf-8")
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(payload, arcname=".")
-        marker = b'{"schema_version":1,"channel":"dev"}\n'
-        info = tarfile.TarInfo("./narupilot-channel.json")
-        info.size = len(marker)
-        tf.addfile(info, io.BytesIO(marker))
       valid_archive = archive.read_bytes()
       import hashlib
       def provenance(source: str) -> dict[str, str]:
@@ -426,11 +527,9 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
 
       (payload / "bin/device").write_text("build one\n", encoding="utf-8")
       wrong_marker = b'{"schema_version":1,"channel":"stable"}\n'
+      (payload / "narupilot-channel.json").write_bytes(wrong_marker)
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(payload, arcname=".")
-        info = tarfile.TarInfo("./narupilot-channel.json")
-        info.size = len(wrong_marker)
-        tf.addfile(info, io.BytesIO(wrong_marker))
       with self.assertRaisesRegex(ValueError, "runtime channel marker"):
         prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_one), "dev", first_merge)
 
@@ -449,13 +548,10 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       second_merge = git("rev-parse", "HEAD")
       git("push", "origin", "HEAD:refs/heads/main-source")
       (payload / "bin/device").write_text("build two\n", encoding="utf-8")
+      (payload / "narupilot-channel.json").write_text('{"schema_version":1,"channel":"dev"}\n', encoding="utf-8")
       with tarfile.open(archive, "w:gz") as tf:
         tf.add(payload, arcname=".")
-        info = tarfile.TarInfo("./narupilot-channel.json")
         # Keep the deployment marker bound to the dev provenance.
-        marker_stream = io.BytesIO(b'{"schema_version":1,"channel":"dev"}\n')
-        info.size = len(marker_stream.getvalue())
-        tf.addfile(info, marker_stream)
       with self.assertRaisesRegex(RuntimeError, "simulated source race"):
         prebuilt_ref.publish_distribution_ref(
           repo, archive, provenance(upstream_two), "dev", second_merge,
@@ -469,6 +565,40 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
       self.assertEqual(parents, [first_tip, second_merge])
       self.assertEqual(git("ls-remote", "--heads", "origin", "refs/heads/dev").split()[0],
                        second["commit_sha"])
+      self.assertTrue(prebuilt_ref.deployment_ref_matches(repo, archive, provenance(upstream_two), "dev", second_merge))
+
+      # Simulate the prior bug: publish an otherwise well-formed deployment
+      # commit whose Git tree omitted an ignored native library.
+      malformed = root / "malformed-payload"
+      shutil.copytree(payload, malformed)
+      (malformed / "openpilot/common/libparams_c.so").unlink()
+      malformed_metadata = {**provenance(upstream_two), "published_merge_sha": second_merge,
+                            "deployment_branch": "dev"}
+      (malformed / "narupilot-release.json").write_text(
+        json.dumps(malformed_metadata, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+      bad_index = root / "malformed-index"
+      bad_env = dict(os.environ, GIT_INDEX_FILE=str(bad_index))
+      subprocess.run(["git", "read-tree", "--empty"], cwd=repo, env=bad_env, check=True)
+      subprocess.run(["git", "--work-tree", str(malformed), "add", "-f", "-A", "--", "."],
+                     cwd=repo, env=bad_env, check=True)
+      bad_tree = subprocess.check_output(["git", "write-tree"], cwd=repo, env=bad_env, text=True).strip()
+      bad_message = "\n".join((
+        "narupilot: publish verified dev prebuilt", "", "Narupilot-Channel: dev",
+        f"Narupilot-Candidate-SHA: {second_merge}", f"Narupilot-Merge-SHA: {second_merge}",
+        f"Narupilot-Source-SHA: {provenance(upstream_two)['source_sha']}",
+        f"Narupilot-Staging-SHA: {provenance(upstream_two)['staging_sha']}",
+        f"Narupilot-Patchset-SHA: {provenance(upstream_two)['patchset_sha']}",
+        f"Narupilot-Artifact-SHA256: {provenance(upstream_two)['artifact_sha256']}",
+        "Narupilot-Device-Validation: not_performed"))
+      bad_commit = git("commit-tree", bad_tree, "-p", second["commit_sha"], "-p", second_merge, "-m", bad_message)
+      git("push", "origin", f"{bad_commit}:refs/heads/dev")
+      self.assertFalse(prebuilt_ref.deployment_ref_matches(repo, archive, provenance(upstream_two), "dev", second_merge))
+      self.assertEqual(pipeline.candidate_decision(
+        bad_message, upstream_two, upstream_two, "b" * 64, True, True,
+        deployment_ref_matches=False, artifact_exists=True), "resume")
+      repaired = prebuilt_ref.publish_distribution_ref(repo, archive, provenance(upstream_two), "dev", second_merge)
+      self.assertEqual(repaired["status"], "published")
+      self.assertTrue(prebuilt_ref.deployment_ref_matches(repo, archive, provenance(upstream_two), "dev", second_merge))
       with self.assertRaisesRegex(ValueError, "device_validation_status=not_performed"):
         prebuilt_ref.publish_distribution_ref(repo, archive,
           {**provenance(upstream_two), "device_validation_status": "passed"}, "dev", second_merge)

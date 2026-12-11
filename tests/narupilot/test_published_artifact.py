@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.narupilot import published_artifact
+from scripts.narupilot import prebuilt_ref
 
 
 class PublishedArtifactTests(unittest.TestCase):
@@ -18,11 +19,7 @@ class PublishedArtifactTests(unittest.TestCase):
     self.temp = tempfile.TemporaryDirectory(prefix="narupilot-published-artifact-")
     self.directory = Path(self.temp.name)
     archive_file = self.directory / "fixture.tar.gz"
-    with tarfile.open(archive_file, "w:gz") as archive:
-      marker = b'{"schema_version":1,"channel":"stable"}\n'
-      member = tarfile.TarInfo("./narupilot-channel.json")
-      member.size = len(marker)
-      archive.addfile(member, io.BytesIO(marker))
+    self.write_runtime_archive(archive_file, "stable")
     self.archive = archive_file.read_bytes()
     archive_sha = hashlib.sha256(self.archive).hexdigest()
     self.provenance = {
@@ -52,6 +49,32 @@ class PublishedArtifactTests(unittest.TestCase):
   def tearDown(self) -> None:
     self.temp.cleanup()
 
+  def write_runtime_archive(self, archive_file: Path, channel: str) -> None:
+    runtime = self.directory / f"runtime-{channel}"
+    runtime.mkdir(exist_ok=True)
+    files = {
+      "prebuilt": b"",
+      "openpilot/common/libparams_c.so": b"params",
+      "openpilot/system/camerad/camerad": b"camerad",
+      "openpilot/system/loggerd/loggerd": b"loggerd",
+      "openpilot/system/loggerd/encoderd": b"encoderd",
+      "openpilot/system/loggerd/bootlog": b"bootlog",
+      "openpilot/selfdrive/pandad/pandad": b"pandad",
+      "openpilot/common/hardware/comma/updater": b"updater",
+      "msgq_repo/msgq/_ipc.cpython-312-aarch64-linux-gnu.so": b"ipc",
+      "msgq_repo/msgq/visionipc/_visionipc.cpython-312-aarch64-linux-gnu.so": b"visionipc",
+    }
+    for relative, data in files.items():
+      path = runtime / relative
+      path.parent.mkdir(parents=True, exist_ok=True)
+      path.write_bytes(data)
+      if relative in prebuilt_ref.REQUIRED_RUNTIME_EXECUTABLES:
+        path.chmod(0o755)
+    (runtime / "narupilot-channel.json").write_text(
+      json.dumps({"schema_version": 1, "channel": channel}) + "\n", encoding="utf-8")
+    with tarfile.open(archive_file, "w:gz") as archive:
+      archive.add(runtime, arcname=".")
+
   def run_api(self, args: list[str], **kwargs):
     if "releases?per_page=100" in args[-1]:
       return subprocess.CompletedProcess(args, 0, json.dumps([[self.release]]), "")
@@ -80,11 +103,7 @@ class PublishedArtifactTests(unittest.TestCase):
 
   def test_runtime_channel_marker_must_match_release_channel(self) -> None:
     archive_file = self.directory / "wrong.tar.gz"
-    with tarfile.open(archive_file, "w:gz") as archive:
-      marker = b'{"schema_version":1,"channel":"dev"}\n'
-      member = tarfile.TarInfo("./narupilot-channel.json")
-      member.size = len(marker)
-      archive.addfile(member, io.BytesIO(marker))
+    self.write_runtime_archive(archive_file, "dev")
     self.archive = archive_file.read_bytes()
     digest = hashlib.sha256(self.archive).hexdigest()
     self.provenance["artifact_sha256"] = digest
@@ -99,7 +118,9 @@ class PublishedArtifactTests(unittest.TestCase):
         self.verify(self.directory / "assets-wrong-channel")
 
   def test_legacy_release_without_runtime_contract_remains_verifiable(self) -> None:
-    self.archive = b"immutable artifact from before runtime channel schema"
+    archive_file = self.directory / "legacy-runtime.tar.gz"
+    self.write_runtime_archive(archive_file, "stable")
+    self.archive = archive_file.read_bytes()
     self.provenance.pop("runtime_channel_schema")
     digest = hashlib.sha256(self.archive).hexdigest()
     self.provenance["artifact_sha256"] = digest

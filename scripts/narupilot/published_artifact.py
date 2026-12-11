@@ -14,8 +14,10 @@ from typing import Any
 
 try:
   from .runtime_channel import channel_from_archive
+  from . import prebuilt_ref
 except ImportError:  # direct script execution from scripts/narupilot
   from runtime_channel import channel_from_archive
+  import prebuilt_ref
 
 RELEASE_LINE = re.compile(r"^- (.+): `([^`]+)`(?: \(#\d+\))?$", re.MULTILINE)
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -142,6 +144,10 @@ def _verify_assets(repo: str, release: dict, tag: str, asset_digests: dict, dire
       raise PublishedArtifactError(str(exc)) from exc
     if runtime_channel != channel or runtime_channel != provenance.get("channel"):
       raise PublishedArtifactError("public prebuilt runtime channel marker differs from its provenance")
+  try:
+    prebuilt_ref.validate_archive(directory / "prebuilt.tar.gz", channel)
+  except (OSError, ValueError, RuntimeError) as exc:
+    raise PublishedArtifactError(f"public prebuilt runtime payload is invalid: {exc}") from exc
   if not str(provenance.get("workflow_run_id", "")).isdigit():
     raise PublishedArtifactError("public provenance is missing its original workflow run ID")
   checksum_line = (directory / "SHA256SUMS").read_text(encoding="ascii").strip().split()
