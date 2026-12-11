@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import pickle
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import tarfile
@@ -11,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.narupilot import published_artifact
+from scripts.narupilot import prebuilt_ref
 
 
 class PublishedArtifactTests(unittest.TestCase):
@@ -18,11 +21,7 @@ class PublishedArtifactTests(unittest.TestCase):
     self.temp = tempfile.TemporaryDirectory(prefix="narupilot-published-artifact-")
     self.directory = Path(self.temp.name)
     archive_file = self.directory / "fixture.tar.gz"
-    with tarfile.open(archive_file, "w:gz") as archive:
-      marker = b'{"schema_version":1,"channel":"stable"}\n'
-      member = tarfile.TarInfo("./narupilot-channel.json")
-      member.size = len(marker)
-      archive.addfile(member, io.BytesIO(marker))
+    self.write_runtime_archive(archive_file, "stable")
     self.archive = archive_file.read_bytes()
     archive_sha = hashlib.sha256(self.archive).hexdigest()
     self.provenance = {
@@ -32,6 +31,8 @@ class PublishedArtifactTests(unittest.TestCase):
       "device_validation_status": "not_performed", "linux_ci": "passed",
       "arm64_agnos_build": "passed", "artifact_sha256": archive_sha, "workflow_run_id": "101",
       "runtime_channel_schema": 1,
+      "required_payload_contract": self.payload_contract,
+      "model_build_contract": self.model_contract,
     }
     self.payloads = {
       "prebuilt.tar.gz": self.archive,
@@ -51,6 +52,63 @@ class PublishedArtifactTests(unittest.TestCase):
 
   def tearDown(self) -> None:
     self.temp.cleanup()
+
+  def write_runtime_archive(self, archive_file: Path, channel: str) -> None:
+    runtime = self.directory / f"runtime-{channel}"
+    runtime.mkdir(exist_ok=True)
+    def elf64_aarch64() -> bytes:
+      data = bytearray(120)
+      data[:16] = b"\x7fELF" + bytes((2, 1, 1, 0)) + bytes(8)
+      struct.pack_into("<HHIQQQIHHHHHH", data, 16, 3, 183, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+      struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, 0, 0, len(data), len(data), 0x1000)
+      return bytes(data)
+
+    def pickle_artifact(relative: str) -> bytes:
+      if relative.endswith(("driving_tinygrad.pkl", "dmonitoring_model_tinygrad.pkl")):
+        opcodes = b"\x80\x04K\x01K\x00\x86\x94Q."
+        return len(opcodes).to_bytes(8, "little", signed=True) + opcodes + b"x"
+      return pickle.dumps({"model": relative}, protocol=4)
+
+    files = {
+      "prebuilt": b"",
+      **{relative: elf64_aarch64() for relative in prebuilt_ref.REQUIRED_RUNTIME_ELF_FILES},
+      **{relative: pickle_artifact(relative) for relative in prebuilt_ref.REQUIRED_MODEL_ARTIFACTS},
+    }
+    for relative, data in files.items():
+      path = runtime / relative
+      path.parent.mkdir(parents=True, exist_ok=True)
+      path.write_bytes(data)
+      if relative in prebuilt_ref.REQUIRED_RUNTIME_EXECUTABLES:
+        path.chmod(0o755)
+    (runtime / "narupilot-channel.json").write_text(
+      json.dumps({"schema_version": 1, "channel": channel}) + "\n", encoding="utf-8")
+    with tarfile.open(archive_file, "w:gz") as archive:
+      archive.add(runtime, arcname=".")
+    self.payload_contract = prebuilt_ref.required_payload_contract(runtime)
+    restored = tuple(path for path in prebuilt_ref.REQUIRED_MODEL_ARTIFACTS if "driving_warp_" not in path)
+    self.model_contract = {
+      "schema_version": 1,
+      "official_staging_sha": "d" * 40,
+      "official_source_sha": "c" * 40,
+      "staging_version": "sunnypilot v2026.003.000 (staging)",
+      "tinygrad_gitlink_sha": "1" * 40,
+      "onnx_lfs_oid": {path: "2" * 64 for path in prebuilt_ref.REQUIRED_MODEL_INPUTS},
+      "model_source_sha256": {path: "3" * 64 for path in prebuilt_ref.REQUIRED_MODEL_SOURCE_HASHES},
+      "model_consumer_sha256": {path: "3" * 64 for path in prebuilt_ref.REQUIRED_MODEL_CONSUMERS},
+      "tinygrad_compiler_sha256": {path: "4" * 64 for path in prebuilt_ref.REQUIRED_TINYGRAD_COMPILERS},
+      "model_workflow_sha256": {path: "5" * 64 for path in prebuilt_ref.REQUIRED_MODEL_WORKFLOWS},
+      "target_hardware": "Qualcomm AGNOS ARM64",
+      "target_runtime": "DEV=QCOM",
+      "compile_flags": {"scons_runtime": "DEV=QCOM", "artifact_compiler": "DEV=MOCK+QCOM"},
+      "artifact_origin": {path: ("compiled" if "driving_warp_" in path else "restored")
+                          for path in prebuilt_ref.REQUIRED_MODEL_ARTIFACTS},
+      "restored_model_artifact_sha256": {path: self.payload_contract["model_artifact_sha256"][path]
+                                          for path in restored},
+      "model_artifact_sha256": self.payload_contract["model_artifact_sha256"],
+    }
+    if hasattr(self, "provenance"):
+      self.provenance["required_payload_contract"] = self.payload_contract
+      self.provenance["model_build_contract"] = self.model_contract
 
   def run_api(self, args: list[str], **kwargs):
     if "releases?per_page=100" in args[-1]:
@@ -80,11 +138,7 @@ class PublishedArtifactTests(unittest.TestCase):
 
   def test_runtime_channel_marker_must_match_release_channel(self) -> None:
     archive_file = self.directory / "wrong.tar.gz"
-    with tarfile.open(archive_file, "w:gz") as archive:
-      marker = b'{"schema_version":1,"channel":"dev"}\n'
-      member = tarfile.TarInfo("./narupilot-channel.json")
-      member.size = len(marker)
-      archive.addfile(member, io.BytesIO(marker))
+    self.write_runtime_archive(archive_file, "dev")
     self.archive = archive_file.read_bytes()
     digest = hashlib.sha256(self.archive).hexdigest()
     self.provenance["artifact_sha256"] = digest
@@ -98,9 +152,11 @@ class PublishedArtifactTests(unittest.TestCase):
       with self.assertRaisesRegex(published_artifact.PublishedArtifactError, "runtime channel marker"):
         self.verify(self.directory / "assets-wrong-channel")
 
-  def test_legacy_release_without_runtime_contract_remains_verifiable(self) -> None:
-    self.archive = b"immutable artifact from before runtime channel schema"
-    self.provenance.pop("runtime_channel_schema")
+  def test_legacy_release_without_required_payload_contract_is_not_resume_eligible(self) -> None:
+    archive_file = self.directory / "legacy-runtime.tar.gz"
+    self.write_runtime_archive(archive_file, "stable")
+    self.archive = archive_file.read_bytes()
+    self.provenance.pop("required_payload_contract")
     digest = hashlib.sha256(self.archive).hexdigest()
     self.provenance["artifact_sha256"] = digest
     self.payloads["prebuilt.tar.gz"] = self.archive
@@ -111,7 +167,7 @@ class PublishedArtifactTests(unittest.TestCase):
     self.release["assets"] = self.assets
     with patch.object(published_artifact, "_run", side_effect=self.run_api):
       result = self.verify(self.directory / "assets-legacy")
-    self.assertEqual(result["workflow_run_id"], "101")
+    self.assertIsNone(result)
 
   def test_missing_release_is_distinguished_from_api_failure(self) -> None:
     with patch.object(published_artifact, "_run", return_value=subprocess.CompletedProcess([], 0, "[[]]", "")):

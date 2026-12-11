@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import Any
 
 try:
+  from .prebuilt_ref import MODEL_BUILD_CONTRACT_SCHEMA
   from .runtime_channel import channel_from_archive
 except ImportError:  # direct script execution from scripts/narupilot
+  from prebuilt_ref import MODEL_BUILD_CONTRACT_SCHEMA
   from runtime_channel import channel_from_archive
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -197,6 +199,7 @@ def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
     f"Narupilot-Source-SHA: {source_sha}",
     f"Narupilot-Staging-SHA: {staging_sha}",
     f"Narupilot-Patchset-SHA: {patchset_sha}",
+    f"Narupilot-Model-Build-Contract: {MODEL_BUILD_CONTRACT_SCHEMA}",
   )
   lines = set(parent_message.splitlines())
   same_input = source_is_ancestor and all(line in lines for line in required)
@@ -326,6 +329,16 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
     raise PipelineError("candidate prebuilt must state device_validation_status=not_performed")
   if actual.get("runtime_channel_schema") != 1:
     raise PipelineError("new candidate prebuilt must declare runtime_channel_schema=1")
+  if actual.get("required_payload_contract") is None:
+    raise PipelineError("candidate prebuilt is missing required_payload_contract")
+  try:
+    try:
+      from . import prebuilt_ref
+    except ImportError:  # direct script execution from scripts/narupilot
+      import prebuilt_ref
+    prebuilt_ref.validate_model_build_contract(actual)
+  except (OSError, ValueError, RuntimeError) as exc:
+    raise PipelineError(f"candidate model build contract is invalid: {exc}") from exc
   for key in ("agnos_system_image_compressed_sha256", "agnos_system_image_raw_sha256"):
     if not isinstance(actual.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", actual[key]):
       raise PipelineError(f"candidate prebuilt {key} is missing or malformed")
@@ -352,6 +365,15 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
     raise PipelineError(str(exc)) from exc
   if runtime_channel != actual.get("channel") or runtime_channel != expected.get("channel"):
     raise PipelineError("prebuilt runtime channel marker does not match the verified channel provenance")
+  try:
+    try:
+      from . import prebuilt_ref
+    except ImportError:  # direct script execution from scripts/narupilot
+      import prebuilt_ref
+    prebuilt_ref.validate_archive(archive, str(expected.get("channel", "")),
+                                  actual.get("required_payload_contract"))
+  except (OSError, ValueError, RuntimeError) as exc:
+    raise PipelineError(f"candidate prebuilt runtime payload validation failed: {exc}") from exc
   return {**actual, "artifact_sha256": expected_checksum}
 
 
