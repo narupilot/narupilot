@@ -22,27 +22,31 @@
 
 이 표는 소스의 gitlink SHA를 설명하며, fresh checkout에서 `git submodule update --init --recursive`와 접근성 확인을 반복합니다. 모델/이미지 LFS는 포인터만 clone하고 필요한 항목을 명시해 읽습니다.
 
-## 영구 소스 브랜치
+## 영구 브랜치와 설치 주소
 
-세 영구 소스 브랜치는 다음 역할만 가집니다.
+소스 계보와 comma 설치용 배포 ref는 별개입니다. 영구 브랜치는 아래 다섯 개이며, `dev`와 `main`은 소스 브랜치가 아닙니다.
 
 | 브랜치 | 역할 |
 | --- | --- |
 | `upstream` | 마지막으로 수용한 staging에 대응하는 sunnypilot 원본 소스만 추적 |
-| `dev` | 개발 중인 패치 버전을 적용한 제품 소스와 개발 채널 |
-| `main` | GitHub 기본 브랜치이자 마지막으로 검증·게시된 안정 제품 소스. `stable.series`는 안정 승인 카탈로그입니다. |
+| `dev-source` | 개발 패치 버전을 적용한 개발 제품 소스. 개발 PR의 대상 |
+| `main-source` | 안정 제품 소스 및 신뢰된 운영 자동화의 기준. GitHub 기본 브랜치 |
+| `dev` | comma four 개발 채널 설치 주소 `narupilot/dev`에 대응하는 검증된 배포 산출물 |
+| `main` | comma four 안정 채널 설치 주소 `narupilot/main`에 대응하는 검증된 배포 산출물 |
 
-`origin`은 narupilot이고 `upstream` 원격은 sunnypilot입니다. sunnypilot 원격은 fetch 전용입니다. dev PR은 `dev`를 대상으로 합니다. `dev` 전체를 `main`에 병합하거나 fast-forward하지 않습니다. 검증된 안정 채널 갱신은 같은 기준선에 `stable.series`를 적용해 별도로 생성합니다. staging/rebuild publisher는 검증된 후보 SHA를 `narupilot-publish-<channel>-<candidate SHA>` 임시 브랜치에만 올리고 `dev` 또는 `main` 대상 PR을 엽니다. protected ref에는 직접 push하지 않습니다.
+`origin`은 narupilot이고 `upstream` 원격은 sunnypilot입니다. sunnypilot 원격은 fetch 전용입니다. 개발 PR은 `dev-source`를, stable 승인 및 운영 PR은 `main-source`를 대상으로 합니다. `dev-source` 전체를 `main-source`에 병합하거나 fast-forward하지 않습니다. 검증된 안정 채널 갱신은 같은 기준선에 승인된 `stable.series`를 적용해 별도로 생성합니다. staging/rebuild publisher는 검증된 후보 SHA를 `narupilot-publish-<channel>-<candidate SHA>` 임시 소스 브랜치에만 올리고 `dev-source` 또는 `main-source` 대상 PR을 엽니다. 보호된 소스 ref에는 직접 push하지 않습니다. 게시자는 검증 후 배포 ref `dev` 또는 `main`을 갱신합니다.
+
+기존 실행 기록, 원장, provenance 및 workflow run에는 이전 이름(`dev`, `main`, `dev-prebuilt`, `main-prebuilt`)이 기록되어 있을 수 있습니다. 이들은 기록 당시 역할을 가리키는 역사적 스냅샷으로 보존하며 새 이름으로 고쳐 쓰지 않습니다. 검증기는 기록 시점의 workflow/ref 문맥을 보존한 채 다음 호환 매핑으로 의미를 판별합니다: 과거 소스 `dev` → 현재 `dev-source`, 과거 소스 `main` → 현재 `main-source`, 과거 배포 `dev-prebuilt` → 현재 `dev`, 과거 배포 `main-prebuilt` → 현재 `main`. 과거 bare `dev`/`main` 레코드는 필드가 소스인지 배포 ref인지 확인하지 못하면 추측해 변환하지 않고 검증을 실패시킵니다. 이름 변경만으로 빌드·재게시를 유발하지 않습니다.
 
 장기 소스 브랜치의 이력, 커밋 SHA와 작성자 정보를 보존합니다. 강제 push, squash/rebase로 장기 브랜치 계보를 재작성하거나 기여도 집계 목적으로 작성자를 바꾸지 않습니다.
 
-`narupilot-automation-write-boundary`의 직접 ref update 제한은 자동 source mirror 기록이 필요한 `upstream`에만 적용합니다. `main`과 `dev`는 각각의 활성 ruleset으로 직접 push와 강제 갱신을 차단하고, PR·정확한 필수 체크·최신 기준선·merge commit만 허용합니다. 두 규칙은 함께 유지되어 PR 병합은 허용하면서 보호된 ref의 직접 쓰기는 허용하지 않습니다.
+`narupilot-automation-write-boundary`의 직접 ref update 제한은 자동 source mirror 기록이 필요한 `upstream`에만 적용합니다. `main-source`와 `dev-source`는 각각의 활성 ruleset으로 직접 push와 강제 갱신을 차단하고, PR·정확한 필수 체크·최신 기준선·merge commit만 허용합니다. 배포 브랜치 `dev`와 `main`은 별도의 서버 측 규칙으로 force update와 삭제, 비인가 쓰기를 막되 신뢰된 게시자의 검증된 fast-forward 갱신을 허용합니다. 각 규칙은 승인된 자동 게시에 필요한 최소 권한만 부여합니다.
 
 ### PR 필수 검증과 병합
 
-`main`은 GitHub 기본 브랜치이자 stable 제품 채널이고 `dev`는 개발 통합 브랜치입니다. 두 영구 브랜치 모두 PR을 통해서만 변경하며, PR head는 병합 직전의 최신 대상 브랜치와 동기화되고 규칙에 등록된 필수 검사를 통과해야 합니다. dev는 `Linux build, patch replay and regression tests`를 요구합니다. main은 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 모두 요구합니다. main 운영 문서 변경에도 같은 검증을 수행하며, stable 검사는 stable 카탈로그 변경이 없는 경우에만 변경 없음으로 성공 처리합니다. 자동 생성된 channel source PR은 generic auto-merge controller가 합치지 않습니다. trusted publisher가 정확한 PR head의 필수 check를 기다리고 staging/source/target parent를 다시 검증한 뒤 PR의 일반 merge API를 요청합니다. GitHub merge commit은 검증된 candidate commit을 두 번째 부모로 보존하고 candidate와 동일한 제품 tree를 가져야 합니다.
+`main-source`는 GitHub 기본 브랜치이자 안정 소스 및 신뢰 경로이고 `dev-source`는 개발 통합 브랜치입니다. 두 소스 브랜치는 PR을 통해서만 변경하며, PR head는 병합 직전 최신 대상과 동기화되고 필수 검사를 통과해야 합니다. dev-source는 `Linux build, patch replay and regression tests`를, main-source는 `Main operations code checks (read only)`와 `Validate immutable stable patch approval`을 요구합니다. main-source 운영 문서 변경에도 같은 검증을 수행하며, stable 검사는 stable 카탈로그 변경이 없을 때만 변경 없음으로 성공 처리합니다. 자동 생성된 channel source PR은 generic auto-merge controller가 합치지 않습니다. trusted publisher가 정확한 PR head의 필수 checks를 기다리고 staging/source/target parent를 다시 검증한 뒤 PR 일반 merge API를 요청합니다. GitHub merge commit은 검증된 candidate commit을 두 번째 부모로 보존하고 candidate와 동일한 제품 tree를 가져야 합니다.
 
-신뢰된 자동화는 기본 브랜치 `main`의 `workflow_run` 컨트롤러가 성공한 narupilot PR 검증 실행만 받아 동일 저장소의 현재 head SHA·대상 브랜치·작성자·고정 workflow ID를 다시 확인한 뒤 native auto-merge를 `merge` 방식으로 등록합니다. `pull_request_target`은 공개 저장소 정책에 막혀 있으므로 사용하지 않습니다. 컨트롤러는 PR 코드를 checkout·실행하지 않고 직접 브랜치 ref를 쓰지 않으며, PR metadata 쓰기에는 `narupilot-automation` 환경의 `NARUPILOT_AUTOMATION_TOKEN`만 사용합니다. GitHub가 필수 체크, 최신성 및 기존 ruleset을 모두 만족해야 실제 merge commit을 만듭니다. dev PR은 dev Linux CI가, main PR은 운영 코드 및 stable 승인 검증이 자동 등록을 촉발합니다. main 등록은 신뢰된 maintainer 작성 PR로 제한하며, 명시적 stable 편입 지시가 해당 PR에 기록되어야 합니다. trusted workflow 또는 그 검증 도구를 변경하는 PR은 자동 등록하지 않고 별도 독립 검토가 필요합니다. 보호 규칙 bypass, squash/rebase, 강제 갱신은 허용하지 않습니다. Stable 편입은 명시 지시가 main 대상 stable PR로 기록되고, stable 검증이 통과한 뒤 자동 병합됩니다. 승인된 catalog 상태와 채널 게시 완료는 구분됩니다.
+신뢰된 자동화는 기본 브랜치 `main-source`의 `workflow_run` 컨트롤러가 성공한 narupilot PR 검증 실행만 받아 동일 저장소의 현재 head SHA·대상 브랜치·작성자·고정 workflow ID를 다시 확인한 뒤 native auto-merge를 `merge` 방식으로 등록합니다. `pull_request_target`은 공개 저장소 정책에 막혀 있으므로 사용하지 않습니다. 컨트롤러는 PR 코드를 checkout·실행하지 않고 직접 브랜치 ref를 쓰지 않으며, PR metadata 쓰기에는 `narupilot-automation` 환경의 `NARUPILOT_AUTOMATION_TOKEN`만 사용합니다. GitHub가 필수 체크, 최신성 및 기존 ruleset을 모두 만족해야 실제 merge commit을 만듭니다. dev PR은 dev Linux CI가, main PR은 운영 코드 및 stable 승인 검증이 자동 등록을 촉발합니다. main 등록은 신뢰된 maintainer 작성 PR로 제한하며, 명시적 stable 편입 지시가 해당 PR에 기록되어야 합니다. trusted workflow 또는 그 검증 도구를 변경하는 PR은 자동 등록하지 않고 별도 독립 검토가 필요합니다. 보호 규칙 bypass, squash/rebase, 강제 갱신은 허용하지 않습니다. Stable 편입은 명시 지시가 main 대상 stable PR로 기록되고, stable 검증이 통과한 뒤 자동 병합됩니다. 승인된 catalog 상태와 채널 게시 완료는 구분됩니다.
 
 ## 패치 카탈로그와 안정 승인
 
@@ -52,29 +56,29 @@
 - `dev.series`는 검토 중인 개발 버전을 포함할 수 있습니다. `stable.series`는 명시적으로 승인된 버전만 포함합니다.
 - 승인된 패치 파일·해시·승인 기록은 불변입니다. 변경·충돌 해결에는 새 버전을 만듭니다. stable은 승인된 이전 버전을 계속 선택할 수 있습니다.
 - stable 패치의 의존성도 stable에서 승인되어 선택되어야 합니다. 미승인 개발 변경이 stable에 유입되어서는 안 됩니다.
-- stable 편입은 `main` 대상 승인 PR에서 수행합니다. 승인 검증은 dev에서 검증된 정확한 patch 바이트, SHA-256 및 의존성을 확인하고, 새 버전 승인·이전 승인 버전 복원·stable 선택 해제를 구분합니다. 승인 완료는 채널 게시 완료를 뜻하지 않습니다.
-- `stable.series`가 현재 `main` 제품 트리에 게시된 patchset보다 앞서면 상태는 **게시 대기**입니다. 이 동안 `main`은 직전 정상 게시 제품 소스와 산출물을 보존합니다. 안정 후보의 전체 검증 및 trusted publisher PR merge가 성공해 `main`의 merge commit tree가 후보 tree와 일치할 때만 게시 대기가 해소됩니다. branch ref SHA는 PR merge commit을 가리키고, 정확한 candidate SHA는 그 merge commit의 두 번째 부모로 보존됩니다. 승인 카탈로그와 게시된 제품 트리의 일시적 차이는 허용되며, 이를 제품 트리 불일치나 게시 성공으로 잘못 표시하지 않습니다.
+- stable 편입은 `main-source` 대상 승인 PR에서 수행합니다. 승인 검증은 dev-source에서 검증된 정확한 patch 바이트, SHA-256 및 의존성을 확인하고, 새 버전 승인·이전 승인 버전 복원·stable 선택 해제를 구분합니다. 승인 완료는 채널 게시 완료를 뜻하지 않습니다.
+- `stable.series`가 현재 `main-source` 제품 트리에 게시된 patchset보다 앞서면 상태는 **게시 대기**입니다. 이 동안 `main-source`는 직전 정상 게시 제품 소스와 산출물을 보존합니다. 안정 후보의 전체 검증 및 trusted publisher PR merge가 성공해 `main-source`의 merge commit tree가 후보 tree와 일치할 때만 게시 대기가 해소됩니다. branch ref SHA는 PR merge commit을 가리키고, 정확한 candidate SHA는 그 merge commit의 두 번째 부모로 보존됩니다. 승인 카탈로그와 게시된 제품 트리의 일시적 차이는 허용되며, 이를 제품 트리 불일치나 게시 성공으로 잘못 표시하지 않습니다.
 - 패치 재생 후 실제 채널 제품 트리는 선택된 정확한 패치 시리즈의 결과와 일치해야 합니다. 운영 설정 파일 및 억제된 상속 workflow는 제품 패치와 별도로 관리합니다.
 
 ## 문서 및 운영 파일 소유권
 
 | 경로 | 소유 체계 | 변경 방법 |
 | --- | --- | --- |
-| `AGENTS.md`, `README.md`, `docs/upstream-policy.md`, `docs/patch-development.md`, `docs/operations.md`, `docs/patches/**` | narupilot 운영 파일 및 패치 명세 | `narupilot/patches/operational-files.txt`에 정확한 경로 또는 문서 디렉터리 패턴으로 등록하고 dev/main에 같은 내용을 유지합니다. 제품 patch는 이 경로를 새로 변경할 수 없습니다. |
+| `AGENTS.md`, `README.md`, `docs/upstream-policy.md`, `docs/patch-development.md`, `docs/operations.md`, `docs/patches/**` | narupilot 운영 파일 및 패치 명세 | `narupilot/patches/operational-files.txt`에 정확한 경로 또는 문서 디렉터리 패턴으로 등록하고 dev-source/main-source에 같은 내용을 유지합니다. 제품 patch는 이 경로를 새로 변경할 수 없습니다. |
 | `scripts/narupilot/**`, `.github/workflows/narupilot-*.yml`, `tests/narupilot/**` | narupilot 자동화·검증 | 명시된 운영 경로로 관리하며, 제품 패치 재생과 채널 후보 생성에서 보존 여부를 회귀 테스트합니다. |
 
-각 경로는 한 관리 체계에서만 소유합니다. 기존 불변 패치에 남아 있는 문서 seed는 정확한 패치 ID·버전·파일 SHA로 고정한 마이그레이션 예외로만 재생할 수 있습니다. 후보 생성은 선택한 dev/main 운영 브랜치의 문서를 제품 트리 위에 덮어씁니다. 새 패치는 이 경로들을 건드릴 수 없고, 기존 승인 패치 파일과 해시는 변경하지 않습니다.
+각 경로는 한 관리 체계에서만 소유합니다. 기존 불변 패치에 남아 있는 문서 seed는 정확한 패치 ID·버전·파일 SHA로 고정한 마이그레이션 예외로만 재생할 수 있습니다. 후보 생성은 선택한 dev-source/main-source 운영 소스 브랜치의 문서를 제품 트리 위에 덮어씁니다. 새 패치는 이 경로들을 건드릴 수 없고, 기존 승인 패치 파일과 해시는 변경하지 않습니다.
 
 ## 통합과 채널 배포
 
-새 staging 기준선을 받은 뒤 upstream, dev, stable 후보를 검증합니다. dev 후보는 해당 staging 기준에서 최신 검증된 `dev.series`와 그 정확한 카탈로그·패치 바이트를 사용합니다. main 변경이나 자체 재빌드가 dev의 패치 선택을 이전 상태로 되돌리거나 dev 전용 패치를 잃게 해서는 안 됩니다. stable 후보는 `main`의 `stable.series`와 승인된 버전만 사용하며 dev 전용 변경을 가져오지 않습니다. 두 채널은 각자의 패치 집합, 제품 후보, Linux CI, ARM64/AGNOS 빌드, 회귀 검사, 산출물 provenance와 체크섬을 독립적으로 검증합니다.
+새 staging 기준선을 받은 뒤 upstream, dev-source, stable 후보를 검증합니다. dev-source 후보는 해당 staging 기준에서 최신 검증된 `dev.series`와 그 정확한 카탈로그·패치 바이트를 사용합니다. main-source 변경이나 자체 재빌드가 dev-source의 패치 선택을 이전 상태로 되돌리거나 dev-source 전용 패치를 잃게 해서는 안 됩니다. stable 후보는 `main-source`의 `stable.series`와 승인된 버전만 사용하며 dev-source 전용 변경을 가져오지 않습니다. 두 채널은 각자의 패치 집합, 제품 후보, Linux CI, ARM64/AGNOS 빌드, 회귀 검사, 산출물 provenance와 체크섬을 독립적으로 검증합니다.
 
 - 공통 staging 메타데이터·원본 계보·원장 검증이 실패하면 두 채널을 막습니다.
 - 공통 검증 후 한 채널의 패치·빌드·테스트 실패가 다른 채널의 독립 성공을 막지 않습니다.
 - 검증에 통과한 정확한 후보 SHA, 부모 계보, upstream SHA, patchset fingerprint와 산출물만 해당 채널 PR에 사용합니다. 필수 PR checks 성공 뒤 target/source/staging 상태를 재검증하고 일반 merge를 요청합니다. 게시 확인은 target ref의 GitHub merge SHA, candidate가 두 번째 부모인지, merge tree와 candidate tree가 같은지로 합니다.
 - 패치 안정 승인과 해당 패치 집합의 새 채널 후보 게시를 별도 상태로 기록합니다. 게시 게이트가 통과하기 전에는 승인만으로 source ref나 배포 artifact를 갱신하지 않습니다.
 - 실패, 취소, 누락된 필수 검증, 충돌 또는 경쟁 변경에서는 해당 채널의 기존 정상 ref와 산출물을 유지합니다. force push나 보호 규칙 완화로 복구하지 않습니다.
-- 후보 코드 실행은 쓰기 토큰 없이 격리하고, 신뢰된 `main` workflow의 최소 권한 게시 단계만 source ref나 불변 ledger 태그를 갱신합니다. 상속 workflow는 별도 검토 없이 활성화하지 않습니다.
+- 후보 코드 실행은 쓰기 토큰 없이 격리하고, 신뢰된 `main-source` workflow의 최소 권한 게시 단계만 source ref나 불변 ledger 태그를 갱신합니다. 상속 workflow는 별도 검토 없이 활성화하지 않습니다.
 
 ## 기준선 ledger와 staging 역행 hold
 
@@ -91,7 +95,7 @@
 
 ## 실기기 검증과 배포 상태
 
-source SHA나 patchset이 바뀔 때마다 관리자의 실기기 증빙과 수동 승인을 요구하는 정책은 폐지했습니다. 모든 채널 필수 자동 검증을 통과한 dev/stable 산출물은 각각의 `dev-prebuilt`/`main-prebuilt` 배포 ref 및 채널 공개 릴리스로 게시할 수 있습니다. 소스 브랜치와 배포 산출물 ref는 분리하며, 게시 ref는 검증된 소스 merge commit을 부모로 보존하고 force push 없이 fast-forward로만 갱신합니다.
+source SHA나 patchset이 바뀔 때마다 관리자의 실기기 증빙과 수동 승인을 요구하는 정책은 폐지했습니다. 모든 채널 필수 자동 검증을 통과한 dev/stable 산출물은 각각의 `dev`/`main` 배포 ref 및 채널 공개 릴리스로 게시할 수 있습니다. 소스 브랜치와 배포 산출물 ref는 분리하며, 게시 ref는 검증된 소스 merge commit을 부모로 보존하고 force push 없이 fast-forward로만 갱신합니다.
 
 실제 comma four 실기기 검증은 수행되지 않았습니다. provenance에는 `device_validation_status: "not_performed"`를 기록하며, 해당 빌드가 실기기에서 검증되었다고 표시하지 않습니다. 기존 CI는 출처·패치 호환성·Linux/ARM64/AGNOS 빌드·산출물 무결성 및 배포 ref 생성/갱신 절차만 검증합니다. 현 코드에는 comma four 설치·업데이트·롤백을 실기기 또는 완전한 장치 시뮬레이터에서 끝까지 검증하는 시험이 없습니다. `prebuilt_ref.py`의 안전한 archive 추출, provenance 기록, SHA-256 확인 및 비강제 fast-forward 게시 검증은 이 한계를 대체하지 않습니다.
 

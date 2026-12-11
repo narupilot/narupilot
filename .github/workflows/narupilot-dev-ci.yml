@@ -2,9 +2,9 @@ name: narupilot dev Linux CI
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, dev-source]
   pull_request:
-    branches: [dev]
+    branches: [dev, dev-source]
 
 concurrency:
   group: narupilot-dev-ci-${{ github.event.pull_request.number || github.sha }}
@@ -16,6 +16,10 @@ permissions:
 jobs:
   linux-validation:
     name: Linux build, patch replay and regression tests
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.ref == 'refs/heads/dev-source' ||
+      (github.ref == 'refs/heads/dev' && github.event.repository.default_branch == 'main')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -24,11 +28,14 @@ jobs:
       - name: Require dev as the pull request base
         if: github.event_name == 'pull_request'
         shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
         run: |
-          [[ '${{ github.event.pull_request.base.ref }}' == dev ]] || {
-            echo "::error::Pull requests must target dev. main is the stable channel and never receives dev merges."
-            exit 1
-          }
+          case "$DEFAULT_BRANCH:$BASE_BRANCH" in
+            main:dev|main-source:dev-source) ;;
+            *) echo "::error::Development PR base does not match the current source layout."; exit 1 ;;
+          esac
 
       - name: Check out exact candidate with full history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -181,6 +188,13 @@ jobs:
             end
           ' .github/workflows/narupilot-*.yml
           python3 -m compileall -q scripts/narupilot tests/narupilot
-          git fetch --no-tags https://github.com/narupilot/narupilot.git +refs/heads/main:refs/remotes/narupilot/main
-          python3 scripts/narupilot/patch_docs.py validate --stable-ref refs/remotes/narupilot/main --dev-ref HEAD
-          NARUPILOT_STABLE_REF=refs/remotes/narupilot/main NARUPILOT_DEV_REF=HEAD python3 -m unittest discover -s tests/narupilot -v
+          case "$DEFAULT_BRANCH" in
+            main) stable_branch=main ;;
+            main-source) stable_branch=main-source ;;
+            *) echo "::error::Unknown default branch; refusing cross-channel validation."; exit 1 ;;
+          esac
+          git fetch --no-tags https://github.com/narupilot/narupilot.git "+refs/heads/$stable_branch:refs/remotes/narupilot/stable"
+          python3 scripts/narupilot/patch_docs.py validate --stable-ref refs/remotes/narupilot/stable --dev-ref HEAD
+          NARUPILOT_STABLE_REF=refs/remotes/narupilot/stable NARUPILOT_DEV_REF=HEAD python3 -m unittest discover -s tests/narupilot -v
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

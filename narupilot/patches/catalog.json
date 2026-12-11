@@ -169,6 +169,24 @@
           }
         }
       ]
+    },
+    {
+      "id": "runtime-channel-contract",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/runtime-channel-contract/1.0.0.patch",
+          "sha256": "f8bbcb6ee04be53861d49eceaa50b91a7f4cbbd37e9f4c0ebdcef43f1b69f0f0",
+          "source_commit": "65b4ac6f19b51f635b1a7e7912d2ca74020b423d",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental",
+            "approved_by": null,
+            "approved_at": null,
+            "evidence": "초기 브랜치 명칭 전환을 위한 사용자 승인 변경. dev 검증 후 stable 편입 별도 처리."
+          }
+        }
+      ]
     }
   ],
   "migration": {
