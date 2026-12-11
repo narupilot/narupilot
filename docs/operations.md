@@ -143,3 +143,7 @@ fixture 또는 dry-run의 성공은 staging 수용, 실제 원격 채널 게시 
 캐시는 성능 최적화이며 릴리스 적격성 증명이 아닙니다. PR 검사는 복원만 수행하고 dev-source의 보호된 push에서 개발 CI 캐시를 저장합니다. main-source의 신뢰된 push/수동/스케줄 빌드만 개발 배포 캐시를 저장하며 workflow_run에서는 복원만 합니다. publisher와 안정 채널은 이 캐시를 사용하지 않습니다. Git 작업 트리, 설치된 venv, 토큰, 최종 배포본, 테스트 통과 결과는 캐싱하지 않습니다. 캐시는 기존 허용된 Actions artifact 전송으로 저장하며 최대 압축 크기는 항목당 2 GiB, 보존 기간은 3일입니다. 성공한 보호 소스 실행만 복원 대상으로 선택하며, SCons는 동일 호환 키의 최신 캐시를 사용합니다. 캐시 서비스 실패는 경고로 처리하지만 콘텐츠/빌드 검증 실패는 게시를 차단합니다. 캐시 용량과 실제 hit/miss 및 빌드 시간은 Actions 로그로 측정합니다.
 
 main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드를 새 workflow SHA에서 시작합니다. 안정 패치 관련 변경 또는 기존 명시적 수동 실행이 아니면 안정판 후보는 생성하지 않습니다.
+
+### 최종 ARM64 런타임 검증의 로더 범위
+
+종방향 MPC의 내부 acados 라이브러리는 실제 solver의 `$ORIGIN` 기반 종속성 탐색 범위에서 검사합니다. 지정된 네 개의 내부 라이브러리 외에는 별도 `LD_LIBRARY_PATH`를 사용하지 않습니다. solver와 Cython 진입점의 의존성 해석 및 실제 패키지 `LongitudinalMpc` 초기화·reset에서 네 라이브러리가 모두 배포 트리에서 로딩되는지 검사합니다. 다른 ELF 오류도 전부 모아 보고하며 실패는 게시를 차단합니다. Tinygrad 모델은 실제 GPU가 없는 runner에서 해당 고정 submodule의 test-only QCOM mock 지원으로 deserialize합니다. 제품 모듈은 최종 archive에서만 가져오며 실제 추론·카메라·차량 시험으로 간주하지 않습니다.
