@@ -11,6 +11,34 @@
       "description": "Lateral control, lane changes, and steering behavior",
       "sections": [
         {
+          "id": "narupilot_steering_angle",
+          "title": "Steering Angle Source",
+          "description": "",
+          "items": [
+            {
+              "key": "NarupilotSteeringAngleSource",
+              "widget": "multiple_button",
+              "title": "Steering Angle Source",
+              "description": "Experimental preference only. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Active steering input is unchanged.",
+              "options": [
+                {
+                  "value": "SAS",
+                  "label": "SAS"
+                },
+                {
+                  "value": "MDPS",
+                  "label": "MDPS"
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "offroad_only"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "id": "mads",
           "title": "Modular Assistive Driving System (MADS)",
           "description": "",

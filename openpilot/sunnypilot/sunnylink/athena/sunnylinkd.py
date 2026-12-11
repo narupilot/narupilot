@@ -59,6 +59,8 @@ BLOCKED_PARAMS = {
   "GithubSshKeys",   # Direct SSH key injection
   "HasAcceptedTerms",
   "HasAcceptedTermsSP",
+  "IsOffroad",  # Manager-owned state, not a remote setting
+  "IsEngaged",  # Manager-owned state, not a remote setting
   "OnroadCycleRequested",      # Prevent remote cycle trigger
   "ParamsVersion",         # Device-managed version counter
 }
@@ -249,6 +251,20 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
       continue
 
     try:
+      if key == "NarupilotSteeringAngleSource":
+        # Fail closed when manager state is unknown or onroad. This is a saved
+        # preference only; it must not switch active steering inputs.
+        if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
+          cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires offroad")
+          continue
+        raw_value = base64.b64decode(value, validate=True)
+        if compression:
+          raw_value = gzip.decompress(raw_value)
+        if raw_value not in (b"SAS", b"MDPS"):
+          cloudlog.warning("sunnylinkd.saveParams: invalid steering angle preference")
+          continue
+        params.put(key, raw_value.decode("ascii"), block=True)
+        continue
       save_param_from_base64_encoded_string(key, value, compression)
     except Exception as e:
       cloudlog.error(f"sunnylinkd.saveParams.exception {e}")
