@@ -31,9 +31,10 @@ class BuildCacheContractTests(unittest.TestCase):
   def test_cache_actions_do_not_enter_publisher(self):
     channel = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
     publisher = channel.split("\n  publish-channel:", 1)[1]
-    self.assertNotIn("actions/cache/", publisher)
+    self.assertNotIn("artifact_cache.py", publisher)
+    self.assertNotIn("uses: actions/cache/", channel)
     self.assertNotIn("cache-mode: write", channel)
-    for chunk in channel.split("uses: actions/cache/save@")[:-1]:
+    for chunk in channel.split("artifact_cache.py\" pack")[:-1]:
       self.assertIn("github.event_name != 'workflow_run'", chunk.rsplit("      - name:", 1)[1])
     self.assertIn("git lfs fsck --objects", channel)
     self.assertIn('echo "$hash_raw  $RUNNER_TEMP/system.img" | sha256sum -c', channel)
