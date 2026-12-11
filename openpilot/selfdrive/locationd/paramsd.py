@@ -253,6 +253,7 @@ def main():
   params = Params()
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
 
+  mdps_route = params.get_bool("NarupilotMdpsRoute")
   steer_ratio, stiffness_factor, angle_offset_deg, pInitial = retrieve_initial_vehicle_params(params, CP, REPLAY, DEBUG)
   learner = VehicleParamsLearner(CP, steer_ratio, stiffness_factor, np.radians(angle_offset_deg), pInitial)
 
@@ -268,7 +269,7 @@ def main():
       msg = learner.get_msg(sm.all_checks(), debug=DEBUG)
 
       msg_dat = msg.to_bytes()
-      if sm.frame % 1200 == 0:  # once a minute
+      if not mdps_route and sm.frame % 1200 == 0:  # preserve SAS learning cache on experimental routes
         params.put("LiveParametersV2", msg_dat)
 
       pm.send('vehicleParameters', msg_dat)
