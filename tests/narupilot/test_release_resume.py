@@ -88,10 +88,35 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
 
   def test_candidate_scan_uses_renamed_source_branch(self) -> None:
     with patch.object(release_resume, "ref_sha", return_value="a" * 40) as ref, \
-         patch.object(release_resume, "git", return_value="b" * 40), \
+         patch.object(release_resume, "git", side_effect=["", "a" * 40, "b" * 40]), \
          patch.object(release_resume, "merged_candidate_from_tip", return_value=None):
       self.assertIsNone(release_resume.candidate_for("dev"))
       ref.assert_called_once_with("dev-source")
+
+  def test_legacy_candidate_never_reuses_old_actions_artifact(self) -> None:
+    with patch.object(release_resume, "ref_sha", return_value="a" * 40), \
+         patch.object(release_resume, "git", side_effect=["", "a" * 40, "b" * 40, "legacy candidate"]), \
+         patch.object(release_resume, "merged_candidate_from_tip", return_value={"candidate_sha": "c" * 40}), \
+         patch.object(release_resume, "artifact_for") as artifact:
+      self.assertIsNone(release_resume.discover_channel("dev"))
+      artifact.assert_not_called()
+
+  def test_branch_moving_during_fetch_fails_closed(self) -> None:
+    with patch.object(release_resume, "ref_sha", return_value="a" * 40), \
+         patch.object(release_resume, "git", side_effect=["", "b" * 40]), \
+         patch.object(release_resume, "merged_candidate_from_tip") as candidate:
+      with self.assertRaisesRegex(RuntimeError, "moved during release discovery"):
+        release_resume.candidate_for("dev")
+      candidate.assert_not_called()
+
+  def test_missing_model_contract_rejected_before_publication(self) -> None:
+    with tempfile.TemporaryDirectory() as temp:
+      directory = Path(temp)
+      archive = directory / "prebuilt.tar.gz"
+      archive.write_bytes(b"legacy archive")
+      provenance = {"artifact_sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
+      with self.assertRaisesRegex(ValueError, "model build contract"):
+        release_resume.validate_before_publication(directory, provenance, "dev")
 
   def test_durable_release_recovers_without_an_actions_artifact(self) -> None:
     target = {"channel": "stable"}
