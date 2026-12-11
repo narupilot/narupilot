@@ -22,11 +22,13 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 아래 목록은 main-source와 dev-source 카탈로그의 패치 ID 합집합을 표시하고, stable/dev 버전 열은 각 채널의 실제 series 선택을 반영합니다. 목록과 버전 링크는 자동 검증됩니다. `stable` 선택은 안정 승인 카탈로그 상태를 나타내며, 공개 릴리스 게시 완료를 뜻하지 않습니다. 승인 메타데이터는 카탈로그에서, 실제 공개 릴리스는 [GitHub Releases](https://github.com/narupilot/narupilot/releases)에서 각각 확인하세요.
 
 <!-- narupilot-patch-catalog:start -->
+
 ### 제품 패치
 
 | ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |
 | --- | --- | --- | --- | --- |
 | `0001-branding` | [narupilot UI 워드마크](docs/patches/0001-branding.md) | 기본·sunnypilot 홈, 화면 보호기와 소프트웨어 삭제 메뉴의 표시명을 narupilot으로 통일합니다. | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) |
+| `runtime-channel-contract` | [명시적 런타임 채널 및 업데이트 대상](docs/patches/runtime-channel-contract.md) | 빌드에 고정된 Narupilot 채널 메타데이터로 개발·안정 분류를 결정하고, 설치기 업데이트 대상을 dev/main 배포 브랜치로 제한합니다. | — | [1.0.0](docs/patches/runtime-channel-contract.md#version-1-0-0) |
 
 ### 내부 인프라·운영 정책 패치
 
@@ -39,6 +41,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `patch-based-integration` | [패치 기반 업스트림 통합](docs/patches/patch-based-integration.md) | 자체 변경을 불변 patch series로 재생하고 upstream 소스와 분리합니다. | [1.0.0](docs/patches/patch-based-integration.md#version-1-0-0) | [1.0.0](docs/patches/patch-based-integration.md#version-1-0-0) |
 | `staging-independent-channels` | [staging 기반 독립 채널](docs/patches/staging-independent-channels.md) | 공식 staging 기준으로 dev와 stable을 독립 검증·게시하는 정책을 정의합니다. | [1.1.0](docs/patches/staging-independent-channels.md#version-1-1-0) | [1.1.0](docs/patches/staging-independent-channels.md#version-1-1-0) |
 | `operations-status` | [운영 상태 명세](docs/patches/operations-status.md) | 문서상 자동화 상태를 검증된 구현 및 실행 근거와 일치시킵니다. | [1.0.0](docs/patches/operations-status.md#version-1-0-0) | — |
+
 <!-- narupilot-patch-catalog:end -->
 
 패치 상세 명세는 [`docs/patches/`](docs/patches/README.md)에 있습니다. 새 패치나 버전 갱신은 상세 명세와 이 목록을 함께 갱신해야 하며, 채널별 series를 참조한 `patch_docs.py validate`가 누락·불일치·깨진 링크를 차단합니다. 정확한 refs 지정 명령은 개발 안내를 따릅니다.

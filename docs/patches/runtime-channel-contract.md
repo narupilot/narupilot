@@ -58,4 +58,5 @@ ARM64/AGNOS 빌드가 신뢰된 채널 입력 `dev` 또는 `stable`을 `narupilo
 
 - [`1.0.0.patch`](../../narupilot/patches/versions/runtime-channel-contract/1.0.0.patch)
 - SHA-256: `f8bbcb6ee04be53861d49eceaa50b91a7f4cbbd37e9f4c0ebdcef43f1b69f0f0`
-- 기준 upstream 커밋: `upstream`의 `openpilot` 파일을 기준으로 작성
+- 패치 작성 커밋: `65b4ac6f19b51f635b1a7e7912d2ca74020b423d`
+- 적용 기준: `upstream` 브랜치의 원본 파일
