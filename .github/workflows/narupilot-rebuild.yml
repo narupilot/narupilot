@@ -9,6 +9,7 @@ on:
       - narupilot/patches/stable.series
       - narupilot/patches/versions/**
       - narupilot/patches/approvals/**
+      - .github/workflows/narupilot-channel.yml
   workflow_dispatch:
   workflow_run:
     workflows: ["narupilot dev Linux CI"]
@@ -35,6 +36,7 @@ jobs:
       contents: read
     outputs:
       product_change: ${{ steps.scope.outputs.product_change }}
+      stable_requested: ${{ steps.scope.outputs.stable_requested }}
     steps:
       - name: Check out trusted main and full history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -49,13 +51,27 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
           DEV_HEAD_SHA: ${{ github.event.workflow_run.head_sha || '' }}
         run: |
           set -Eeuo pipefail
           if [[ "$EVENT_NAME" != workflow_run ]]; then
             echo "product_change=true" >> "$GITHUB_OUTPUT"
+            stable_requested=false
+            if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+              stable_requested=true
+            elif [[ "$EVENT_NAME" == push ]]; then
+              [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE_SHA^{commit}" || {
+                echo "::error::Cannot classify the protected main push."
+                exit 1
+              }
+              changed=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- narupilot/patches/catalog.json narupilot/patches/dev.series narupilot/patches/stable.series narupilot/patches/versions/ narupilot/patches/approvals/)
+              if [[ -n "$changed" ]]; then stable_requested=true; fi
+            fi
+            echo "stable_requested=$stable_requested" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          echo "stable_requested=false" >> "$GITHUB_OUTPUT"
           [[ "$DEV_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "product_change=true" >> "$GITHUB_OUTPUT"
             echo "::warning::Dev CI head is unavailable; fail closed and run baseline validation."
@@ -281,10 +297,11 @@ jobs:
 
   stable-channel:
     name: Rebuild and validate stable from accepted baseline
-    needs: [load-baseline]
+    needs: [classify-dev-push, load-baseline]
     if: >-
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.classify-dev-push.outputs.stable_requested == 'true' &&
       needs.load-baseline.result == 'success'
     uses: ./.github/workflows/narupilot-channel.yml
     with:
