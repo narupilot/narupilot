@@ -167,6 +167,17 @@
             "status": "experimental",
             "evidence": "신규 제품 패치; 사용자가 dev.series 편입을 요청했으며 stable 편입은 승인하지 않음."
           }
+        },
+        {
+          "version": "1.1.0",
+          "file": "versions/0001-branding/1.1.0.patch",
+          "sha256": "357b0c095b83adc4bba7fd710e42b7d91552d096a3883292631c53727119f8ce",
+          "source_commit": "f3af9cb94ec6a2423d987bedfc969197ed5b8bc1",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental",
+            "evidence": "사용자 지시: Mici 초기 교육 및 소프트웨어 표시명 정상화. dev 전용이며 stable 승인 없음."
+          }
         }
       ]
     },
