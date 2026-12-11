@@ -4,7 +4,9 @@ import json
 import hashlib
 import io
 import os
+import pickle
 import shutil
+import struct
 import subprocess
 import tempfile
 import tarfile
@@ -17,17 +19,23 @@ from scripts.narupilot import prebuilt_ref
 
 def populate_runtime_payload(root: Path, channel: str = "dev") -> None:
   """Create the minimum ARM64 runtime payload expected in production archives."""
+  def elf64_aarch64() -> bytes:
+    data = bytearray(120)
+    data[:16] = b"\x7fELF" + bytes((2, 1, 1, 0)) + bytes(8)
+    struct.pack_into("<HHIQQQIHHHHHH", data, 16, 3, 183, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+    struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, 0, 0, len(data), len(data), 0x1000)
+    return bytes(data)
+
+  def pickle_artifact(relative: str) -> bytes:
+    if relative.endswith(("driving_tinygrad.pkl", "dmonitoring_model_tinygrad.pkl")):
+      opcodes = b"\x80\x04K\x01K\x00\x86\x94Q."
+      return len(opcodes).to_bytes(8, "little", signed=True) + opcodes + b"x"
+    return pickle.dumps({"model": relative}, protocol=4)
+
   payloads = {
     "prebuilt": b"",
-    "openpilot/common/libparams_c.so": b"params-library",
-    "openpilot/system/camerad/camerad": b"camerad-executable",
-    "openpilot/system/loggerd/loggerd": b"loggerd-executable",
-    "openpilot/system/loggerd/encoderd": b"encoderd-executable",
-    "openpilot/system/loggerd/bootlog": b"bootlog-executable",
-    "openpilot/selfdrive/pandad/pandad": b"pandad-executable",
-    "openpilot/common/hardware/comma/updater": b"comma-updater-executable",
-    "msgq_repo/msgq/_ipc.cpython-312-aarch64-linux-gnu.so": b"ipc-extension",
-    "msgq_repo/msgq/visionipc/_visionipc.cpython-312-aarch64-linux-gnu.so": b"visionipc-extension",
+    **{relative: elf64_aarch64() for relative in prebuilt_ref.REQUIRED_RUNTIME_ELF_FILES},
+    **{relative: pickle_artifact(relative) for relative in prebuilt_ref.REQUIRED_MODEL_ARTIFACTS},
   }
   for relative, data in payloads.items():
     path = root / relative
@@ -37,6 +45,32 @@ def populate_runtime_payload(root: Path, channel: str = "dev") -> None:
       path.chmod(0o755)
   marker = root / "narupilot-channel.json"
   marker.write_text(json.dumps({"schema_version": 1, "channel": channel}) + "\n", encoding="utf-8")
+
+
+def model_build_contract(root: Path, source_sha: str, staging_sha: str,
+                         staging_version: str = "sunnypilot v2026.003.000 (staging)") -> dict:
+  payload_contract = prebuilt_ref.required_payload_contract(root)
+  restored = tuple(path for path in prebuilt_ref.REQUIRED_MODEL_ARTIFACTS if "driving_warp_" not in path)
+  return {
+    "schema_version": 1,
+    "official_staging_sha": staging_sha,
+    "official_source_sha": source_sha,
+    "staging_version": staging_version,
+    "tinygrad_gitlink_sha": "1" * 40,
+    "onnx_lfs_oid": {path: "2" * 64 for path in prebuilt_ref.REQUIRED_MODEL_INPUTS},
+    "model_source_sha256": {path: "3" * 64 for path in prebuilt_ref.REQUIRED_MODEL_SOURCE_HASHES},
+    "model_consumer_sha256": {path: "3" * 64 for path in prebuilt_ref.REQUIRED_MODEL_CONSUMERS},
+    "tinygrad_compiler_sha256": {path: "4" * 64 for path in prebuilt_ref.REQUIRED_TINYGRAD_COMPILERS},
+    "model_workflow_sha256": {path: "5" * 64 for path in prebuilt_ref.REQUIRED_MODEL_WORKFLOWS},
+    "target_hardware": "Qualcomm AGNOS ARM64",
+    "target_runtime": "DEV=QCOM",
+    "compile_flags": {"scons_runtime": "DEV=QCOM", "artifact_compiler": "DEV=MOCK+QCOM"},
+    "artifact_origin": {path: ("compiled" if "driving_warp_" in path else "restored")
+                        for path in prebuilt_ref.REQUIRED_MODEL_ARTIFACTS},
+    "restored_model_artifact_sha256": {path: payload_contract["model_artifact_sha256"][path]
+                                        for path in restored},
+    "model_artifact_sha256": payload_contract["model_artifact_sha256"],
+  }
 
 
 class StagingMetadataTests(unittest.TestCase):
@@ -230,6 +264,9 @@ class ChannelPolicyTests(unittest.TestCase):
       "Narupilot-Staging-SHA: staging",
       "Narupilot-Patchset-SHA: patchset",
     ))
+    self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True),
+                     "rebuild", "Legacy model-less release needs a new candidate identity")
+    message += f"\nNarupilot-Model-Build-Contract: {prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}"
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
                                                  artifact_exists=True), "no-op")
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
@@ -262,6 +299,7 @@ class ChannelPolicyTests(unittest.TestCase):
         "candidate_sha": "a" * 40,
         "source_sha": "b" * 40,
         "staging_sha": "c" * 40,
+        "staging_version": "sunnypilot v2026.003.000 (staging)",
         "patchset_sha": "d" * 64,
         "agnos_system_image_url": "https://example.invalid/system.img.xz",
         "agnos_system_image_compressed_sha256": "e" * 64,
@@ -271,7 +309,9 @@ class ChannelPolicyTests(unittest.TestCase):
         "workflow_run_id": "42",
         "device_validation_status": "not_performed",
         "runtime_channel_schema": 1,
+        "required_payload_contract": prebuilt_ref.required_payload_contract(content),
       }
+      expected["model_build_contract"] = model_build_contract(content, expected["source_sha"], expected["staging_sha"])
       (root / "build-input.json").write_text(json.dumps(expected), encoding="utf-8")
       digest = hashlib.sha256(archive.read_bytes()).hexdigest()
       (root / "SHA256SUMS").write_text(f"{digest}  prebuilt.tar.gz\n", encoding="ascii")
@@ -311,7 +351,13 @@ class ChannelPolicyTests(unittest.TestCase):
       subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
       temp = root / "tmp"
       temp.mkdir()
-      tree = prebuilt_ref.prepare_tree(repo, archive, {"candidate_sha": "a" * 40}, temp)
+      tree_provenance = {
+        "candidate_sha": "a" * 40, "source_sha": "c" * 40, "staging_sha": "d" * 40,
+        "staging_version": "sunnypilot v2026.003.000 (staging)",
+        "required_payload_contract": prebuilt_ref.required_payload_contract(content),
+      }
+      tree_provenance["model_build_contract"] = model_build_contract(content, "c" * 40, "d" * 40)
+      tree = prebuilt_ref.prepare_tree(repo, archive, tree_provenance, temp)
       self.assertEqual(subprocess.check_output(["git", "rev-parse", tree], cwd=repo, text=True).strip(), tree)
       self.assertIn("openpilot/common/libparams_c.so", subprocess.check_output(
         ["git", "ls-tree", "-r", "--name-only", tree], cwd=repo, text=True))
@@ -347,7 +393,13 @@ class ChannelPolicyTests(unittest.TestCase):
       (repo / ".gitignore").write_text("*.so\nopenpilot/system/camerad/camerad\nopenpilot/system/loggerd/loggerd\n", encoding="utf-8")
       temp = root / "tmp"
       temp.mkdir()
-      tree = prebuilt_ref.prepare_tree(repo, archive, {"candidate_sha": "b" * 40}, temp)
+      tree_provenance = {
+        "candidate_sha": "b" * 40, "source_sha": "c" * 40, "staging_sha": "d" * 40,
+        "staging_version": "sunnypilot v2026.003.000 (staging)",
+        "required_payload_contract": prebuilt_ref.required_payload_contract(content),
+      }
+      tree_provenance["model_build_contract"] = model_build_contract(content, "c" * 40, "d" * 40)
+      tree = prebuilt_ref.prepare_tree(repo, archive, tree_provenance, temp)
       entries = subprocess.check_output(["git", "ls-tree", "-r", "-z", tree], cwd=repo)
       decoded = {}
       for entry in entries.split(b"\0"):
@@ -380,6 +432,42 @@ class ChannelPolicyTests(unittest.TestCase):
       (content / "openpilot/system/loggerd/loggerd").chmod(0o644)
       with self.assertRaisesRegex(ValueError, "required runtime executable is not executable: openpilot/system/loggerd/loggerd"):
         prebuilt_ref.validate_runtime_payload(content)
+
+  def test_runtime_contract_rejects_non_aarch64_and_malformed_elf(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-elf-check-") as tmp:
+      content = Path(tmp)
+      populate_runtime_payload(content)
+      executable = content / prebuilt_ref.REQUIRED_RUNTIME_EXECUTABLES[0]
+      wrong_arch = bytearray(executable.read_bytes())
+      struct.pack_into("<H", wrong_arch, 18, 62)
+      executable.write_bytes(wrong_arch)
+      with self.assertRaisesRegex(ValueError, "not AArch64"):
+        prebuilt_ref.validate_runtime_payload(content)
+      populate_runtime_payload(content)
+      executable.write_bytes(executable.read_bytes()[:40])
+      with self.assertRaisesRegex(ValueError, "not a valid ELF file"):
+        prebuilt_ref.validate_runtime_payload(content)
+
+  def test_runtime_contract_rejects_lfs_corrupt_models_and_hash_mismatch(self) -> None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-model-contract-") as tmp:
+      content = Path(tmp)
+      populate_runtime_payload(content)
+      model = content / prebuilt_ref.REQUIRED_MODEL_ARTIFACTS[0]
+      contract = prebuilt_ref.required_payload_contract(content)
+      model.write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"a" * 64 + b"\nsize 10\n")
+      with self.assertRaisesRegex(ValueError, "unresolved Git LFS pointer"):
+        prebuilt_ref.validate_runtime_payload(content)
+      model.write_bytes(b"not a pickle")
+      with self.assertRaisesRegex(ValueError, "invalid opcode-stream length"):
+        prebuilt_ref.validate_runtime_payload(content)
+      opcodes = b"\x80\x04K\x01K\x00\x86\x94Q."
+      model.write_bytes(len(opcodes).to_bytes(8, "little", signed=True) + opcodes)
+      with self.assertRaisesRegex(ValueError, "persistent buffer exceeds appended data area"):
+        prebuilt_ref.validate_runtime_payload(content)
+      populate_runtime_payload(content)
+      contract["model_artifact_sha256"][prebuilt_ref.REQUIRED_MODEL_ARTIFACTS[0]] = "0" * 64
+      with self.assertRaisesRegex(ValueError, "payload contract does not match"):
+        prebuilt_ref.validate_runtime_payload(content, contract)
 
   def test_ignored_file_missing_from_git_tree_fails_exact_parity_check(self) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-parity-failure-") as tmp:
@@ -507,12 +595,15 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
         tf.add(payload, arcname=".")
       valid_archive = archive.read_bytes()
       import hashlib
-      def provenance(source: str) -> dict[str, str]:
+      def provenance(source: str) -> dict[str, object]:
         return {
           "channel": "dev", "candidate_sha": source, "source_sha": source,
           "staging_sha": source, "patchset_sha": "b" * 64,
           "artifact_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
           "device_validation_status": "not_performed", "runtime_channel_schema": 1,
+          "required_payload_contract": prebuilt_ref.required_payload_contract(payload),
+          "model_build_contract": model_build_contract(payload, source, source),
+          "staging_version": "sunnypilot v2026.003.000 (staging)",
         }
       from unittest.mock import patch
       with patch.dict(prebuilt_ref.CHANNEL_BRANCHES, {"dev": "dev-prebuilt"}):
@@ -589,6 +680,7 @@ class PrebuiltDistributionRefTests(unittest.TestCase):
         f"Narupilot-Staging-SHA: {provenance(upstream_two)['staging_sha']}",
         f"Narupilot-Patchset-SHA: {provenance(upstream_two)['patchset_sha']}",
         f"Narupilot-Artifact-SHA256: {provenance(upstream_two)['artifact_sha256']}",
+        f"Narupilot-Model-Build-Contract: {prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}",
         "Narupilot-Device-Validation: not_performed"))
       bad_commit = git("commit-tree", bad_tree, "-p", second["commit_sha"], "-p", second_merge, "-m", bad_message)
       git("push", "origin", f"{bad_commit}:refs/heads/dev")
