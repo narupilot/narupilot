@@ -64,6 +64,7 @@ jobs:
             .github/workflows/narupilot-staging-dry-run.yml
 
       - name: Fetch the current dev series for README version verification
+        id: dev_ref
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -73,12 +74,19 @@ jobs:
             main-source) dev_branch=dev-source ;;
             *) echo "::error::Unknown repository default branch; refusing README validation."; exit 1 ;;
           esac
-          git fetch --no-tags https://github.com/narupilot/narupilot.git "+refs/heads/$dev_branch:refs/remotes/narupilot/dev"
+          dev_ref="refs/remotes/narupilot/$dev_branch"
+          git fetch --no-tags https://github.com/narupilot/narupilot.git "+refs/heads/$dev_branch:$dev_ref"
+          printf 'dev_ref=%s\n' "$dev_ref" >> "$GITHUB_OUTPUT"
 
       - name: Validate README against stable main and current dev series
-        run: python3 scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref refs/remotes/narupilot/dev
+        env:
+          DEV_REF: ${{ steps.dev_ref.outputs.dev_ref }}
+        run: python3 scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref "$DEV_REF"
 
       - name: Run narupilot policy and automation regression tests
+        env:
+          NARUPILOT_STABLE_REF: HEAD
+          NARUPILOT_DEV_REF: ${{ steps.dev_ref.outputs.dev_ref }}
         run: python3 -m unittest discover -s tests/narupilot -v
 
       - name: Compile narupilot automation modules

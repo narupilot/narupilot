@@ -42,7 +42,7 @@ ARM64/AGNOS 빌드가 신뢰된 채널 입력 `dev` 또는 `stable`을 `narupilo
 
 ### 의존성
 
-없음. 이 버전은 현재 dev 채널에 등록되어 있으며 stable 편입은 별도 승인 기록과 stable.series 갱신이 필요합니다.
+없음. 채널별 선택 여부는 `catalog.json`과 해당 채널의 `series`를 기준으로 확인합니다.
 
 ### 안전 영향
 
@@ -82,7 +82,7 @@ marker가 포함된 Narupilot 배포 이미지는 계속 `dev`/`main`만 선택�
 
 - sunnypilot의 `test_sp_branch_migrations.py`가 marker 없는 소스 checkout에서 기존 파라미터별 branch migration 결과를 유지하는지 검사합니다.
 - `test_narupilot_version.py`가 Narupilot 배포용 target 필터 및 금지 branch 거부를 검증합니다.
-- PR의 Linux·ARM64/AGNOS 채널 검증이 다시 실행되어야 합니다. 현재 stable 승인과 실기기 검증은 완료되지 않았습니다.
+- PR의 Linux·ARM64/AGNOS 채널 검증이 다시 실행되어야 합니다. 실기기 검증은 수행하지 않았으며 산출물 상태는 `device_validation_status: not_performed`입니다. 채널별 선택 및 승인 상태는 `catalog.json`과 각 채널 `series`를 기준으로 확인합니다.
 
 ### 실제 패치 파일
 
