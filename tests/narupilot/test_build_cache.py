@@ -28,7 +28,7 @@ class BuildCacheTests(unittest.TestCase):
 
   def test_dev_ci_saves_only_on_protected_push_and_retains_safety_checks(self):
     workflow = (ROOT / ".github/workflows/narupilot-dev-ci.yml").read_text()
-    for chunk in workflow.split("uses: actions/cache/save@")[:-1]:
+    for chunk in workflow.split("artifact_cache.py\" pack")[:-1]:
       step = chunk.rsplit("      - name:", 1)[1]
       self.assertIn("github.event_name == 'push'", step)
       self.assertIn("github.ref == 'refs/heads/dev-source'", step)

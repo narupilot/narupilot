@@ -12,6 +12,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   linux-validation:
@@ -26,6 +27,7 @@ jobs:
       UV_CACHE_DIR: /tmp/narupilot-uv
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Require dev as the pull request base
         if: github.event_name == 'pull_request'
@@ -118,10 +120,12 @@ jobs:
         id: lfs-cache
         if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success'
         continue-on-error: true
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .git/lfs/objects
-          key: nrp-lfs-v1-dev-ci-${{ steps.cache-inputs.outputs.lfs }}
+        env:
+          CACHE_KEY: nrp-lfs-v1-dev-ci-${{ steps.cache-inputs.outputs.lfs }}
+          CACHE_SCOPE: dev-ci
+          CACHE_PATH: .git/lfs/objects
+          GH_TOKEN: ${{ github.token }}
+        run: python3 "scripts/narupilot/artifact_cache.py" restore
 
       - name: Check out pinned submodules and read-only LFS assets
         if: steps.change-scope.outputs.product_change == 'true'
@@ -139,22 +143,37 @@ jobs:
           # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
           git lfs fsck --objects
 
-      - name: Save verified Git LFS object cache
+      - name: Pack lfs build cache
+        id: pack-lfs
         if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.lfs-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        env:
+          CACHE_KEY: nrp-lfs-v1-dev-ci-${{ steps.cache-inputs.outputs.lfs }}
+          CACHE_SCOPE: dev-ci
+          CACHE_PATH: .git/lfs/objects
+        run: python3 "scripts/narupilot/artifact_cache.py" pack
+
+      - name: Upload lfs build cache artifact
+        if: steps.pack-lfs.outcome == 'success' && steps.pack-lfs.outputs.archive != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          path: .git/lfs/objects
-          key: nrp-lfs-v1-dev-ci-${{ steps.cache-inputs.outputs.lfs }}
+          name: ${{ steps.pack-lfs.outputs.name }}
+          path: ${{ steps.pack-lfs.outputs.archive }}
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Restore uv package cache
         id: uv-cache
         if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success'
         continue-on-error: true
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: /tmp/narupilot-uv
-          key: nrp-uv-v1-dev-ci-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}
+        env:
+          CACHE_KEY: nrp-uv-v1-dev-ci-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}
+          CACHE_SCOPE: dev-ci
+          CACHE_PATH: /tmp/narupilot-uv
+          GH_TOKEN: ${{ github.token }}
+        run: python3 "scripts/narupilot/artifact_cache.py" restore
 
       - name: Install Linux build dependencies
         if: steps.change-scope.outputs.product_change == 'true'
@@ -174,12 +193,12 @@ jobs:
         id: scons-cache
         if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success'
         continue-on-error: true
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: /tmp/scons_cache
-          key: nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
-          restore-keys: |
-            nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-
+        env:
+          CACHE_KEY: nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
+          CACHE_SCOPE: dev-ci
+          CACHE_PATH: /tmp/scons_cache
+          GH_TOKEN: ${{ github.token }}
+        run: python3 "scripts/narupilot/artifact_cache.py" restore
 
       - name: Build Linux targets
         if: steps.change-scope.outputs.product_change == 'true'
@@ -250,19 +269,45 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
-      - name: Save uv package cache
+      - name: Pack uv build cache
+        id: pack-uv
         if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.uv-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: /tmp/narupilot-uv
-          key: nrp-uv-v1-dev-ci-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}
+        env:
+          CACHE_KEY: nrp-uv-v1-dev-ci-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}
+          CACHE_SCOPE: dev-ci
+          CACHE_PATH: /tmp/narupilot-uv
+        run: python3 "scripts/narupilot/artifact_cache.py" pack
 
-      - name: Save SCons compiler cache
+      - name: Upload uv build cache artifact
+        if: steps.pack-uv.outcome == 'success' && steps.pack-uv.outputs.archive != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: ${{ steps.pack-uv.outputs.name }}
+          path: ${{ steps.pack-uv.outputs.archive }}
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Pack scons build cache
+        id: pack-scons
         if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.scons-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        env:
+          CACHE_KEY: nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
+          CACHE_SCOPE: dev-ci
+          CACHE_PATH: /tmp/scons_cache
+        run: python3 "scripts/narupilot/artifact_cache.py" pack
+
+      - name: Upload scons build cache artifact
+        if: steps.pack-scons.outcome == 'success' && steps.pack-scons.outputs.archive != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          path: /tmp/scons_cache
-          key: nrp-scons-v1-dev-ci-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
+          name: ${{ steps.pack-scons.outputs.name }}
+          path: ${{ steps.pack-scons.outputs.archive }}
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
 
