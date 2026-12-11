@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -35,8 +36,10 @@ def extract_archive(archive: Path, destination: Path) -> None:
       normalized = "/".join(path.parts)
       if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
         raise ValueError(f"unsafe archive path: {member.name!r}")
-      if path.parts[0] == ".git" or normalized == ".gitmodules":
+      if ".git" in path.parts or normalized == ".gitmodules":
         raise ValueError(f"archive contains prohibited Git metadata: {normalized}")
+      if normalized == "narupilot-release.json":
+        raise ValueError("archive contains the reserved Narupilot deployment provenance path")
       if normalized in seen:
         raise ValueError(f"duplicate archive path: {normalized}")
       seen.add(normalized)
@@ -62,6 +65,107 @@ def extract_archive(archive: Path, destination: Path) -> None:
       tf.extractall(destination, members=safe_members)
 
 
+REQUIRED_RUNTIME_EXECUTABLES = (
+  "openpilot/system/camerad/camerad",
+  "openpilot/system/loggerd/loggerd",
+  "openpilot/system/loggerd/encoderd",
+  "openpilot/system/loggerd/bootlog",
+  "openpilot/selfdrive/pandad/pandad",
+  "openpilot/common/hardware/comma/updater",
+)
+
+
+def validate_runtime_payload(root: Path) -> None:
+  """Require the ARM64 runtime outputs needed by the prebuilt installation."""
+  required_files = (
+    "prebuilt",
+    "openpilot/common/libparams_c.so",
+    *REQUIRED_RUNTIME_EXECUTABLES,
+  )
+  for relative in required_files:
+    path = root / relative
+    try:
+      mode = path.lstat().st_mode
+    except FileNotFoundError as exc:
+      raise ValueError(f"prebuilt archive is missing required runtime file: {relative}") from exc
+    if not stat.S_ISREG(mode) or (relative != "prebuilt" and path.stat().st_size == 0):
+      raise ValueError(f"prebuilt runtime file is missing, empty, or not regular: {relative}")
+    if relative in REQUIRED_RUNTIME_EXECUTABLES and not mode & 0o111:
+      raise ValueError(f"required runtime executable is not executable: {relative}")
+
+  msgq_extensions = (
+    root / "msgq_repo/msgq/_ipc.cpython-*-aarch64-linux-gnu.so",
+    root / "msgq_repo/msgq/visionipc/_visionipc.cpython-*-aarch64-linux-gnu.so",
+  )
+  for pattern in msgq_extensions:
+    matches = [path for path in pattern.parent.glob(pattern.name)
+               if stat.S_ISREG(path.lstat().st_mode) and path.stat().st_size > 0]
+    if len(matches) != 1:
+      raise ValueError(f"prebuilt archive must contain exactly one non-empty ARM64 msgq extension matching: {pattern.relative_to(root)}")
+
+
+def _blob_oid(object_format: str, content: bytes) -> str:
+  digest = hashlib.new(object_format)
+  digest.update(f"blob {len(content)}\0".encode("ascii"))
+  digest.update(content)
+  return digest.hexdigest()
+
+
+def _filesystem_entries(root: Path, repo: Path) -> dict[bytes, tuple[str, str]]:
+  """Return Git-representable path, mode, and blob identities without filters."""
+  object_format = git("rev-parse", "--show-object-format", cwd=repo)
+  if object_format not in {"sha1", "sha256"}:
+    raise ValueError(f"unsupported Git object format for deployment tree comparison: {object_format}")
+  entries: dict[bytes, tuple[str, str]] = {}
+  for parent, directories, files in os.walk(root, topdown=True, followlinks=False):
+    parent_path = Path(parent)
+    # Symlinked directories are Git symlinks, not traversable directories.
+    for name in list(directories):
+      path = parent_path / name
+      if path.is_symlink():
+        directories.remove(name)
+        files.append(name)
+    for name in files:
+      path = parent_path / name
+      relative = os.fsencode(path.relative_to(root).as_posix())
+      mode = path.lstat().st_mode
+      if stat.S_ISLNK(mode):
+        git_mode = "120000"
+        data = os.fsencode(os.readlink(path))
+      elif stat.S_ISREG(mode):
+        git_mode = "100755" if mode & 0o111 else "100644"
+        data = path.read_bytes()
+      else:
+        raise ValueError(f"prebuilt tree contains a non-regular filesystem entry: {os.fsdecode(relative)}")
+      entries[relative] = (git_mode, _blob_oid(object_format, data))
+  return entries
+
+
+def verify_tree_matches_content(repo: Path, tree: str, content: Path) -> None:
+  """Require exact path, blob bytes, executable bits, and symlink parity."""
+  result = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", tree],
+                          cwd=repo, capture_output=True)
+  if result.returncode:
+    raise RuntimeError(result.stderr.decode("utf-8", "replace").strip() or "git ls-tree failed")
+  actual: dict[bytes, tuple[str, str]] = {}
+  for entry in result.stdout.split(b"\0"):
+    if not entry:
+      continue
+    header, path = entry.split(b"\t", 1)
+    mode, object_type, oid = header.decode("ascii").split(" ", 2)
+    if object_type != "blob":
+      raise ValueError(f"prebuilt Git tree contains a non-blob entry: {os.fsdecode(path)}")
+    actual[path] = (mode, oid)
+  expected = _filesystem_entries(content, repo)
+  if actual != expected:
+    missing = sorted(os.fsdecode(path) for path in expected.keys() - actual.keys())
+    unexpected = sorted(os.fsdecode(path) for path in actual.keys() - expected.keys())
+    changed = sorted(os.fsdecode(path) for path in expected.keys() & actual.keys()
+                     if expected[path] != actual[path])
+    raise ValueError("prebuilt Git tree differs from archive contents "
+                     f"(missing={missing[:8]}, unexpected={unexpected[:8]}, changed={changed[:8]})")
+
+
 def git(*args: str, cwd: Path, env: dict[str, str] | None = None) -> str:
   result = subprocess.run(["git", *args], cwd=cwd, env=env, text=True, capture_output=True)
   if result.returncode:
@@ -73,15 +177,86 @@ def prepare_tree(repo: Path, archive: Path, provenance: dict[str, str], temp: Pa
   content = temp / "content"
   content.mkdir(parents=True)
   extract_archive(archive, content)
+  validate_runtime_payload(content)
   (content / "narupilot-release.json").write_text(json.dumps(provenance, sort_keys=True, indent=2) + "\n", encoding="utf-8")
   index = temp / "index"
   env = dict(os.environ, GIT_INDEX_FILE=str(index))
   git("read-tree", "--empty", cwd=repo, env=env)
-  git("--work-tree", str(content), "add", "-A", "--", ".", cwd=repo, env=env)
+  git("-c", "core.filemode=true", "--work-tree", str(content), "add", "-f", "-A", "--", ".", cwd=repo, env=env)
   staged = git("ls-files", "--stage", cwd=repo, env=env)
   if any(line.startswith("160000 ") for line in staged.splitlines()):
     raise ValueError("prebuilt tree contains a Git submodule gitlink")
-  return git("write-tree", cwd=repo, env=env)
+  tree = git("write-tree", cwd=repo, env=env)
+  verify_tree_matches_content(repo, tree, content)
+  return tree
+
+
+def validate_archive(archive: Path, channel: str) -> None:
+  """Validate the archive's required ARM64 runtime files and explicit channel marker."""
+  with tempfile.TemporaryDirectory(prefix="narupilot-archive-check-") as td:
+    content = Path(td) / "content"
+    content.mkdir()
+    extract_archive(archive, content)
+    validate_runtime_payload(content)
+  actual_channel = channel_from_archive(archive)
+  if actual_channel != channel:
+    raise ValueError(f"archive runtime channel {actual_channel!r} does not match expected channel {channel!r}")
+
+
+def deployment_ref_matches(repo: Path, archive: Path, provenance: dict[str, str],
+                           channel: str, published_merge_sha: str) -> bool:
+  """Verify an existing distribution ref against the exact public archive tree."""
+  import re
+
+  if channel not in CHANNEL_BRANCHES or not re.fullmatch(r"[0-9a-f]{40}", published_merge_sha):
+    raise ValueError("invalid channel or published merge SHA")
+  branch = deployment_branch(channel)
+  if provenance.get("channel") != channel:
+    raise ValueError("archive provenance channel does not match deployment ref")
+  archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+  if provenance.get("artifact_sha256") != archive_digest:
+    raise ValueError("archive bytes do not match their verified provenance SHA-256")
+  validate_archive(archive, channel)
+  with tempfile.TemporaryDirectory(prefix="narupilot-check-deployment-") as td:
+    tree = prepare_tree(repo, archive, {**provenance, "published_merge_sha": published_merge_sha,
+                                       "deployment_branch": branch}, Path(td))
+  listing = git("ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=repo)
+  rows = [line.split() for line in listing.splitlines() if line.strip()]
+  if not rows:
+    return False
+  if len(rows) != 1 or len(rows[0]) != 2 or rows[0][1] != f"refs/heads/{branch}" or not re.fullmatch(r"[0-9a-f]{40}", rows[0][0]):
+    raise ValueError(f"remote deployment ref {branch} did not resolve to exactly one full commit SHA")
+  remote_sha = rows[0][0]
+  tracking_ref = f"refs/remotes/narupilot/deployment/{branch}"
+  git("fetch", "--no-tags", "origin", f"+refs/heads/{branch}:{tracking_ref}", cwd=repo)
+  fetched_sha = git("rev-parse", f"{tracking_ref}^{{commit}}", cwd=repo)
+  if fetched_sha != remote_sha:
+    raise ValueError("deployment ref moved while its tree was being verified")
+  if git("rev-parse", f"{remote_sha}^{{tree}}", cwd=repo) != tree:
+    return False
+  try:
+    deployed = json.loads(git("show", f"{remote_sha}:narupilot-release.json", cwd=repo))
+  except (json.JSONDecodeError, RuntimeError) as exc:
+    raise ValueError("deployment ref has invalid narupilot-release.json provenance") from exc
+  expected = {**provenance, "published_merge_sha": published_merge_sha, "deployment_branch": branch}
+  if deployed != expected:
+    return False
+  message = git("show", "-s", "--format=%B", remote_sha, cwd=repo)
+  expected_lines = {
+    f"Narupilot-Channel: {channel}",
+    f"Narupilot-Candidate-SHA: {published_merge_sha}",
+    f"Narupilot-Merge-SHA: {published_merge_sha}",
+    f"Narupilot-Source-SHA: {provenance.get('source_sha', '')}",
+    f"Narupilot-Staging-SHA: {provenance.get('staging_sha', '')}",
+    f"Narupilot-Patchset-SHA: {provenance.get('patchset_sha', '')}",
+    f"Narupilot-Artifact-SHA256: {provenance.get('artifact_sha256', '')}",
+    "Narupilot-Device-Validation: not_performed",
+  }
+  lines = message.splitlines()
+  if any(lines.count(line) != 1 for line in expected_lines):
+    return False
+  parents = git("rev-list", "--parents", "-n", "1", remote_sha, cwd=repo).split()[1:]
+  return published_merge_sha in parents
 
 
 
@@ -132,11 +307,16 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
                                        "deployment_branch": branch}, temp)
   remote_ref = f"refs/heads/{branch}"
   listing = git("ls-remote", "--heads", "origin", remote_ref, cwd=repo)
-  old_sha = listing.split()[0] if listing.strip() else ""
+  rows = [line.split() for line in listing.splitlines() if line.strip()]
+  if len(rows) > 1 or (rows and (len(rows[0]) != 2 or rows[0][1] != remote_ref
+                                 or not re.fullmatch(r"[0-9a-f]{40}", rows[0][0]))):
+    raise ValueError(f"remote deployment ref {branch} did not resolve to exactly one full commit SHA")
+  old_sha = rows[0][0] if rows else ""
   parents: list[str] = []
   if old_sha:
-    git("fetch", "--no-tags", "origin", f"+{remote_ref}:refs/remotes/narupilot/deployment", cwd=repo)
-    old_sha = git("rev-parse", "refs/remotes/narupilot/deployment", cwd=repo)
+    tracking_ref = f"refs/remotes/narupilot/deployment/{branch}"
+    git("fetch", "--no-tags", "origin", f"+{remote_ref}:{tracking_ref}", cwd=repo)
+    old_sha = git("rev-parse", tracking_ref, cwd=repo)
     old_tree = git("rev-parse", f"{old_sha}^{{tree}}", cwd=repo)
     old_message = git("show", "-s", "--format=%B", old_sha, cwd=repo)
     if old_tree == tree and f"Narupilot-Merge-SHA: {published_merge_sha}" in old_message:
@@ -189,16 +369,34 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
 
 def main() -> int:
   parser = argparse.ArgumentParser()
-  parser.add_argument("--repo", type=Path, required=True)
-  parser.add_argument("--archive", type=Path, required=True)
-  parser.add_argument("--provenance", type=Path, required=True)
-  parser.add_argument("--output", type=Path, required=True)
+  sub = parser.add_subparsers(dest="command", required=True)
+  prepare = sub.add_parser("prepare-tree")
+  prepare.add_argument("--repo", type=Path, required=True)
+  prepare.add_argument("--archive", type=Path, required=True)
+  prepare.add_argument("--provenance", type=Path, required=True)
+  prepare.add_argument("--output", type=Path, required=True)
+  validate = sub.add_parser("validate-archive")
+  validate.add_argument("--archive", type=Path, required=True)
+  validate.add_argument("--channel", choices=sorted(CHANNEL_BRANCHES), required=True)
+  check = sub.add_parser("check-deployment")
+  check.add_argument("--repo", type=Path, required=True)
+  check.add_argument("--archive", type=Path, required=True)
+  check.add_argument("--provenance", type=Path, required=True)
+  check.add_argument("--channel", choices=sorted(CHANNEL_BRANCHES), required=True)
+  check.add_argument("--merge-sha", required=True)
   args = parser.parse_args()
-  provenance = json.loads(args.provenance.read_text(encoding="utf-8"))
-  with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-") as td:
-    tree = prepare_tree(args.repo, args.archive, provenance, Path(td))
-  args.output.write_text(tree + "\n", encoding="ascii")
-  print(tree)
+  if args.command == "validate-archive":
+    validate_archive(args.archive, args.channel)
+    print("valid")
+  elif args.command == "check-deployment":
+    provenance = json.loads(args.provenance.read_text(encoding="utf-8"))
+    print("true" if deployment_ref_matches(args.repo, args.archive, provenance, args.channel, args.merge_sha) else "false")
+  else:
+    provenance = json.loads(args.provenance.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="narupilot-prebuilt-") as td:
+      tree = prepare_tree(args.repo, args.archive, provenance, Path(td))
+    args.output.write_text(tree + "\n", encoding="ascii")
+    print(tree)
   return 0
 
 

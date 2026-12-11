@@ -200,12 +200,14 @@ jobs:
           source_is_ancestor=false
           git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && source_is_ancestor=true
           artifact_name="narupilot-candidate-$CHANNEL-$published_candidate_sha"
+          retained="$RUNNER_TEMP/retained-channel-artifact"
           artifact_run=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
             --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main-source\") | [.created_at, .workflow_run.id] | @tsv" \
             | sort | tail -n 1 | cut -f2) || fail "Could not query retained artifacts."
           artifact_exists=false
           if [[ -n "$artifact_run" ]]; then
-            retained="$RUNNER_TEMP/retained-channel-artifact"
+            rm -rf "$retained"
+            mkdir -p "$retained"
             gh run download "$artifact_run" --name "$artifact_name" --dir "$retained" || fail "Could not download the retained artifact."
             if jq -e --arg version "$STAGING_VERSION" --arg channel "$CHANNEL" \
               --arg candidate "$published_candidate_sha" --arg source "$SOURCE_SHA" \
@@ -219,7 +221,9 @@ jobs:
               (cd "$retained" &&
                 digest=$(sha256sum prebuilt.tar.gz | cut -d' ' -f1) &&
                 [[ "$digest" == "$(jq -r .artifact_sha256 provenance.json)" ]] &&
-                cmp -s SHA256SUMS <(printf '%s  prebuilt.tar.gz\n' "$digest")); then
+                cmp -s SHA256SUMS <(printf '%s  prebuilt.tar.gz\n' "$digest") &&
+                python3 "$GITHUB_WORKSPACE/scripts/narupilot/prebuilt_ref.py" validate-archive \
+                  --archive "$retained/prebuilt.tar.gz" --channel "$CHANNEL" >/dev/null); then
               artifact_exists=true
             else
               echo "Retained artifact does not satisfy the current provenance contract."
@@ -230,11 +234,14 @@ jobs:
             grep -Fxq "Narupilot-Staging-SHA: $STAGING_SHA" <<<"$current_message" &&
             grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$current_message"; then
             published="$RUNNER_TEMP/published-release-$CHANNEL.json"
+            rm -rf "$retained"
+            mkdir -p "$retained"
             if python3 "$GITHUB_WORKSPACE/scripts/narupilot/published_artifact.py" verify \
               --repo "$GITHUB_REPOSITORY" --channel "$CHANNEL" \
               --candidate-sha "$published_candidate_sha" --merge-sha "$published_merge_sha" \
               --source-sha "$SOURCE_SHA" --staging-sha "$STAGING_SHA" \
-              --patchset-sha "$patchset_sha" --staging-version "$STAGING_VERSION" > "$published"; then
+              --patchset-sha "$patchset_sha" --staging-version "$STAGING_VERSION" \
+              --artifact-dir "$retained" > "$published"; then
               if jq -e '.published == true' "$published" >/dev/null; then
                 artifact_exists=true
                 echo "A verified public Release retains the exact candidate build after Actions artifact expiry."
@@ -243,16 +250,12 @@ jobs:
               fail "Could not verify the exact public Release for $CHANNEL after the Actions artifact lookup."
             fi
           fi
-          deployment_ref_matches=true
-          distribution_sha=$(git ls-remote origin "refs/heads/$distribution_branch" | awk '{print $1}')
-          if [[ -z "$distribution_sha" ]]; then
-            deployment_ref_matches=false
-          else
-            git fetch --no-tags origin "+refs/heads/$distribution_branch:refs/remotes/origin/$distribution_branch"
-            distribution_message=$(git show -s --format=%B "refs/remotes/origin/$distribution_branch")
-            grep -Fxq "Narupilot-Merge-SHA: $published_merge_sha" <<<"$distribution_message" || deployment_ref_matches=false
-            grep -Fxq "Narupilot-Source-SHA: $SOURCE_SHA" <<<"$distribution_message" || deployment_ref_matches=false
-            grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$distribution_message" || deployment_ref_matches=false
+          deployment_ref_matches=false
+          if [[ "$artifact_exists" == true ]]; then
+            deployment_ref_matches=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/prebuilt_ref.py" check-deployment \
+              --repo "$GITHUB_WORKSPACE" --archive "$retained/prebuilt.tar.gz" \
+              --provenance "$retained/provenance.json" --channel "$CHANNEL" \
+              --merge-sha "$published_merge_sha") || fail "Could not validate the deployed Git tree for $CHANNEL."
           fi
           decision=$(python3 "$GITHUB_WORKSPACE/scripts/narupilot/staging_pipeline.py" candidate-decision \
             --parent-message-file "$message_file" --source-sha "$SOURCE_SHA" \
