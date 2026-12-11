@@ -121,6 +121,10 @@ def patch_replay(worktree: Path, channel: str, source: str, expected: str) -> No
 def candidate_for(channel: str) -> dict[str, Any] | None:
   branch = "dev-source" if channel == "dev" else "main-source"
   branch_tip = ref_sha(branch)
+  tracking_ref = f"refs/remotes/origin/{branch}"
+  git("fetch", "--no-tags", "origin", f"+refs/heads/{branch}:{tracking_ref}")
+  if git("rev-parse", tracking_ref) != branch_tip:
+    fail(f"{branch} moved during release discovery; retry with the new protected tip")
   merges = git("rev-list", "--first-parent", branch_tip).splitlines()
   match: tuple[str, dict[str, str]] | None = None
   for merge_sha in merges:
@@ -132,6 +136,14 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
     return None
   merge_sha, merged = match
   candidate_sha = merged["candidate_sha"]
+  markers = [line for line in git("show", "-s", "--format=%B", candidate_sha).splitlines()
+             if line.startswith("Narupilot-Model-Build-Contract:")]
+  if not markers:
+    print(f"release-resume: {channel}: historical candidate predates the complete model contract; rebuild required.",
+          file=sys.stderr)
+    return None
+  if markers != [f"Narupilot-Model-Build-Contract: {prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}"]:
+    fail(f"{channel} candidate has a malformed or unsupported model build contract marker")
   baseline = latest_ledger_baseline()
   if merged["staging_sha"] != baseline["staging_sha"] or merged["source_sha"] != baseline["source_sha"]:
     fail(f"{channel} candidate does not match the latest accepted staging baseline")
@@ -369,6 +381,15 @@ def discover_channel(channel: str) -> dict[str, Any] | None:
   return item
 
 
+def validate_before_publication(directory: Path, provenance: dict[str, Any], channel: str) -> None:
+  """Check complete model/runtime payload before any public release mutation."""
+  archive = directory / "prebuilt.tar.gz"
+  if provenance.get("artifact_sha256") != hashlib.sha256(archive.read_bytes()).hexdigest():
+    fail("downloaded archive differs from its provenance SHA-256")
+  prebuilt_ref.validate_model_build_contract(provenance)
+  prebuilt_ref.validate_archive(archive, channel, provenance.get("required_payload_contract"))
+
+
 def verify_download(target: dict[str, Any], directory: Path) -> None:
   target_now = candidate_for(target["channel"])
   if not target_now or any(target_now.get(key) != target.get(key) for key in
@@ -411,6 +432,7 @@ def verify_download(target: dict[str, Any], directory: Path) -> None:
       fail(f"artifact provenance mismatch for field {key}")
   if provenance.get("linux_ci") != "passed" or provenance.get("arm64_agnos_build") != "passed":
     fail("artifact provenance does not record both required channel builds as passed")
+  validate_before_publication(directory, provenance, target["channel"])
   candidate_worktree = Path(os.environ["RUNNER_TEMP"]) / f"release-check-{target['channel']}"
   hooks = Path(os.environ["RUNNER_TEMP"]) / "release-resume-no-hooks"
   hooks.mkdir(exist_ok=True)
