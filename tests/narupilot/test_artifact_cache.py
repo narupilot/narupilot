@@ -12,6 +12,47 @@ from scripts.narupilot import artifact_cache
 
 
 class ArtifactCacheTests(unittest.TestCase):
+  def test_linux_restore_waits_for_both_and_separates_results(self):
+    import subprocess
+    import textwrap
+
+    workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+    for name in ("dev-ci", "channel"):
+      path = workflows / f"narupilot-{name}.yml"
+      if not path.exists():
+        continue
+      step = path.read_text().split("name: Restore independent Linux LFS and uv caches", 1)[1].split("\n      - name:", 1)[0]
+      script = textwrap.dedent(step.split("run: |\n", 1)[1])
+      with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        output = root / "output"
+        tools = "narupilot-cache-tools" if name == "dev-ci" else "narupilot-build-tools"
+        helper = root / tools / "scripts/narupilot/artifact_cache.py"
+        helper.parent.mkdir(parents=True)
+        helper.write_text(textwrap.dedent("""
+          import os, time
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          key = os.environ["CACHE_KEY"]
+          (root / key).touch()
+          for _ in range(100):
+            if (root / "lfs").exists() and (root / "uv").exists():
+              break
+            time.sleep(.02)
+          else:
+            raise SystemExit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as report:
+            print("cache-hit=true", file=report)
+          if key == "uv":
+            raise SystemExit(1)
+          time.sleep(.05)
+          (root / "finished").touch()
+        """))
+        env = dict(os.environ, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output), LFS_KEY="lfs", UV_KEY="uv")
+        subprocess.run(["bash", "-c", script], env=env, check=True, timeout=10)
+        self.assertTrue((root / "finished").exists())
+        self.assertEqual(output.read_text(), "lfs=true\n")
+
   def test_lfs_is_shared_across_trusted_runner_scopes(self):
     key = "nrp-lfs-v2-" + "a" * 64
     linux = artifact_cache.identity(key, "dev-ci")

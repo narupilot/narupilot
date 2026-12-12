@@ -138,7 +138,7 @@ fixture 또는 dry-run의 성공은 staging 수용, 실제 원격 채널 게시 
 
 ## CI 준비·캐시 운영
 
-dev Linux CI와 channel Linux 후보는 checkout 단계에서 submodule/LFS 자동 checkout을 하지 않습니다. Git LFS 캐시를 복원한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 실행하며, 이는 pinned recursive submodule, Linux 의존성 및 LFS asset을 준비하는 유일한 Linux setup 단계입니다. 다음 verify step에서 recursive submodule SHA와 `git lfs fsck --objects`를 확인하고 나서만 LFS cache를 저장합니다. cache restore가 실패해도 이 setup은 정상 pull을 수행합니다. Setup step을 생략한 상태로 빌드하지 않습니다. ARM64/AGNOS job은 `op.sh setup` 경로를 쓰지 않으므로 별도 submodule/LFS 준비와 같은 검증을 유지합니다.
+dev Linux CI와 channel Linux 후보는 checkout 단계에서 submodule/LFS 자동 checkout을 하지 않습니다. 독립된 Git LFS와 uv 캐시를 병렬로 복원하고 두 작업의 종료를 확인한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 실행하며, 이는 pinned recursive submodule, Linux 의존성 및 LFS asset을 준비하는 유일한 Linux setup 단계입니다. 다음 verify step에서 recursive submodule SHA와 `git lfs fsck --objects`를 확인하고 나서만 LFS cache를 저장합니다. cache restore가 실패해도 이 setup은 정상 pull을 수행합니다. Setup step을 생략한 상태로 빌드하지 않습니다. ARM64/AGNOS job은 `op.sh setup` 경로를 쓰지 않으므로 별도 submodule/LFS 준비와 같은 검증을 유지합니다.
 
 LFS, uv, SCons, Linux tinygrad 모델 빌드, AGNOS image cache는 입력 호환성에 따라 선택적으로 복원합니다. Linux dev CI와 channel-dev Linux가 같은 호환 입력을 사용하면 검증된 cache artifact를 교환할 수 있습니다. ARM64는 CPU architecture와 AGNOS image를 키에 묶고 별도 분리합니다. SCons, LFS, uv 및 모델 cache가 없어도 정상 설치·전체 Linux build·테스트 경로는 실행됩니다. Linux model cache는 `dmonitoring_model_tinygrad.pkl`, `driving_tinygrad.pkl` 및 해상도별 4개 tinygrad warp pickle target의 SCons 중간 노드만 담습니다. 모델 cache hit는 해당 SCons target의 빌드 재사용이며 전체 SCons build, model archive 검사 또는 provenance 검증을 건너뛰지 않습니다. `model_build_cache.py`가 Linux/CPU/LLVM, tinygrad commit, 고정 입력 파일, compiler와 실행 환경을 fingerprint할 수 없으면 전용 model cache를 건너뜁니다.
 
