@@ -224,6 +224,17 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.1.0",
+          "file": "versions/vehicle-ui/1.1.0.patch",
+          "sha256": "717835cf718477c7881e041920b4555684724b2ead591073abf1882c1e2d9e15",
+          "source_commit": "a98c2ebcec4c6ffa51f903e913a9b6682e134aef",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental",
+            "evidence": "Mici Vehicle, Steering and Cruise settings plus guarded settings completion; steering angle source controls are owned by steering-angle-source."
+          }
         }
       ]
     },
@@ -264,6 +275,19 @@
           ],
           "approval": {
             "status": "experimental"
+          }
+        },
+        {
+          "version": "1.2.0",
+          "file": "versions/steering-angle-source/1.2.0.patch",
+          "sha256": "d3dab04efa980466f53eb2d7e1c7bd16bfc31f397c357c25cdc3c0279f352828",
+          "source_commit": "1c785241dd5da55888fe720dd41fefec49a46e34",
+          "depends_on": [
+            "vehicle-ui@1.1.0"
+          ],
+          "approval": {
+            "status": "experimental",
+            "evidence": "Consolidates steering angle source selection, SunnyLink exposure, and validated engagement-time switching; dev only."
           }
         }
       ]
