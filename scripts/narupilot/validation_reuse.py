@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+"""Conservatively reuse a successful full PR Linux validation run.
+
+This helper treats artifacts as inert JSON. GitHub's run, PR, artifact, job, and
+step APIs are authoritative for identity and success; evidence JSON contains
+only tree and toolchain facts collected after the run's checks completed.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import zipfile
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+
+SCHEMA = 1
+EVIDENCE_FILE = "evidence.json"
+WORKFLOW_PATH = ".github/workflows/narupilot-dev-ci.yml"
+POLICY_PATHS = (
+  WORKFLOW_PATH,
+  ".github/workflows/narupilot-rebuild.yml",
+  ".github/workflows/narupilot-channel.yml",
+  "scripts/narupilot/build_cache.py",
+  "scripts/narupilot/artifact_cache.py",
+  "scripts/narupilot/model_artifact_restore.py",
+  "scripts/narupilot/model_build_cache.py",
+  "scripts/narupilot/change_scope.py",
+  "scripts/narupilot/patch_stack.py",
+  "scripts/narupilot/validation_reuse.py",
+  "scripts/narupilot/model_cache.py",
+  "pyproject.toml",
+  "uv.lock",
+  "SConstruct",
+)
+MAX_EVIDENCE_BYTES = 64 * 1024
+DEFAULT_MAX_AGE_SECONDS = 24 * 60 * 60
+REQUIRED_STEPS = (
+  "Static analysis",
+  "Build Linux targets",
+  "Run unit and integration tests",
+  "Run safety and vehicle regression tests",
+  "Run narupilot documentation and automation regression checks",
+)
+RENDER_STEP = "Render Mici branding screens with upstream replay"
+FULL_JOB_NAME = "Linux build, patch replay and regression tests"
+
+
+@dataclass(frozen=True)
+class Decision:
+  reuse: bool
+  reasons: tuple[str, ...] = ()
+
+
+def _parse_time(value: str | None) -> dt.datetime | None:
+  if not value:
+    return None
+  try:
+    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+  except ValueError:
+    return None
+  if parsed.tzinfo is None:
+    parsed = parsed.replace(tzinfo=dt.timezone.utc)
+  return parsed.astimezone(dt.timezone.utc)
+
+
+def _required_step_conclusions(job: dict[str, Any], render_required: bool) -> dict[str, str | None]:
+  names: list[str] = []
+  for item in REQUIRED_STEPS:
+    names.append(item)
+  if render_required:
+    names.append(RENDER_STEP)
+  actual_steps = job.get("steps", [])
+  return {
+    name: matches[0].get("conclusion") if len(matches) == 1 else None
+    for name in names
+    for matches in [[step for step in actual_steps if step.get("name") == name]]
+  }
+
+
+def evaluate_reuse(
+  *,
+  evidence: dict[str, Any],
+  source_run: dict[str, Any],
+  source_job: dict[str, Any] | None,
+  artifact: dict[str, Any],
+  target: dict[str, Any],
+  now: dt.datetime | None = None,
+  max_age_seconds: int = DEFAULT_MAX_AGE_SECONDS,
+) -> Decision:
+  """Check all reusable-run invariants from API data and inert evidence."""
+  reasons: list[str] = []
+  if evidence.get("schema") != SCHEMA:
+    reasons.append("unsupported evidence schema")
+  run_id = source_run.get("id")
+  attempt = source_run.get("run_attempt")
+  if evidence.get("run_id") != run_id or evidence.get("attempt") != attempt:
+    reasons.append("evidence run id/attempt does not match GitHub run")
+  if (artifact.get("workflow_run") or {}).get("id") != run_id or artifact.get("name") != f"linux-evidence-{run_id}-{attempt}":
+    reasons.append("evidence artifact is not attached to this exact run attempt")
+  if artifact.get("expired") is True:
+    reasons.append("evidence artifact expired")
+  if source_run.get("status") != "completed" or source_run.get("conclusion") != "success":
+    reasons.append("source workflow run did not complete successfully")
+  if source_run.get("event") != "pull_request" or evidence.get("event") != "pull_request":
+    reasons.append("evidence must come from a full pull_request run; chained proofs are rejected")
+  if target.get("event") not in {"push", "pull_request"}:
+    reasons.append("target event type is not eligible for reuse")
+  if source_job is None:
+    reasons.append("full Linux CI job is missing")
+  elif source_job.get("name") != FULL_JOB_NAME or source_job.get("status") != "completed" or source_job.get("conclusion") != "success":
+    reasons.append("full Linux CI job did not complete successfully")
+
+  source_repo = source_run.get("repository") or {}
+  target_repo = target.get("repository") or {}
+  if not source_repo or source_repo.get("full_name") != target_repo.get("full_name"):
+    reasons.append("source and target repositories differ")
+  head_repo = source_run.get("head_repository") or {}
+  if head_repo.get("full_name") != (source_repo.get("full_name") or target_repo.get("full_name")):
+    reasons.append("fork-originated run is not reusable")
+
+  workflow_id = source_run.get("workflow_id")
+  workflow_path = source_run.get("path")
+  if workflow_id != target.get("workflow_id") or workflow_path != target.get("workflow_path"):
+    reasons.append("workflow id/path changed")
+  if evidence.get("workflow_id") != workflow_id or evidence.get("workflow_path") != workflow_path:
+    reasons.append("evidence workflow id/path does not match GitHub run")
+  if evidence.get("repo") != (source_repo.get("full_name") or target_repo.get("full_name")):
+    reasons.append("evidence repository does not match GitHub run")
+
+  source_pr = target.get("source_pr")
+  if source_pr is None:
+    reasons.append("source workflow run has no matching GitHub PR association")
+  else:
+    if not source_pr.get("merged_at") or source_pr.get("number") != evidence.get("pr_number"):
+      reasons.append("source PR is not the merged PR recorded by the run")
+    if source_pr.get("head", {}).get("sha") != source_run.get("head_sha"):
+      reasons.append("source PR head SHA differs from run head SHA")
+    if source_pr.get("head", {}).get("sha") != evidence.get("head_sha"):
+      reasons.append("source PR API head differs from evidence head")
+    if source_pr.get("base", {}).get("ref") != evidence.get("base_ref"):
+      reasons.append("source PR base differs from recorded base")
+    if source_pr.get("base", {}).get("ref") != target.get("trusted_base_ref"):
+      reasons.append("source PR base does not match the verifier's trusted base")
+    if source_run.get("head_repository", {}).get("full_name") != source_repo.get("full_name"):
+      reasons.append("source PR head is not from this repository")
+    if source_pr.get("head", {}).get("repo", {}).get("full_name") != source_repo.get("full_name"):
+      reasons.append("source PR is from a fork")
+
+  if evidence.get("head_sha") != target.get("source_head_sha"):
+    reasons.append("PR head is not the protected merge's verified source head")
+  if evidence.get("test_tree_sha") != target.get("test_tree_sha"):
+    reasons.append("tested tree differs from target tree")
+  if evidence.get("workflow_blob") != target.get("workflow_blob"):
+    reasons.append("CI workflow blob differs from protected verifier")
+  if evidence.get("policy_base_hashes") != evidence.get("policy_test_hashes"):
+    reasons.append("PR changed a validation/cache policy file")
+  if evidence.get("policy_base_hashes") != target.get("policy_base_hashes"):
+    reasons.append("validation/cache policy differs from trusted base")
+
+  target_base_ref = target.get("target_base_ref")
+  if target_base_ref is not None and target_base_ref != target.get("trusted_base_ref"):
+    reasons.append("target branch does not match the verifier's trusted base")
+  if evidence.get("base_sha") != target.get("trusted_source_base_sha"):
+    reasons.append("source validation base is not the protected PR base")
+
+  image = evidence.get("runner_image") or {}
+  if image.get("os") != target.get("image_os") or image.get("version") != target.get("image_version"):
+    reasons.append("GitHub runner image changed")
+  for key in ("toolchain_digest", "dependency_digest"):
+    if not evidence.get(key) or evidence.get(key) != target.get(key):
+      reasons.append(f"{key.replace('_', ' ')} differs or is missing")
+
+  render_required = bool(target.get("render_required"))
+  if bool(evidence.get("render_required")) != render_required:
+    reasons.append("render requirement changed")
+  if source_job is not None:
+    for name, conclusion in _required_step_conclusions(source_job, render_required).items():
+      if conclusion != "success":
+        reasons.append(f"required full-validation step was missing, skipped, or failed: {name}")
+
+  source_time = _parse_time(source_run.get("created_at"))
+  now = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
+  if source_time is None or (now - source_time).total_seconds() > max_age_seconds or source_time > now:
+    reasons.append("validation evidence is stale or has an invalid timestamp")
+  return Decision(not reasons, tuple(dict.fromkeys(reasons)))
+
+
+def _run(command: list[str], *, check: bool = True, binary: bool = False) -> bytes | str:
+  proc = subprocess.run(command, check=False, capture_output=True, text=not binary)
+  if check and proc.returncode:
+    stderr = proc.stderr.decode(errors="replace") if isinstance(proc.stderr, bytes) else proc.stderr
+    raise RuntimeError(stderr.strip() or "command failed: " + " ".join(command))
+  if binary:
+    return proc.stdout
+  return proc.stdout.strip()
+
+
+def _gh_api(endpoint: str, *, binary: bool = False) -> Any:
+  result = _run(["gh", "api", endpoint], binary=binary)
+  if binary:
+    return result
+  return json.loads(result)
+
+
+def _git(ref: str) -> str:
+  return str(_run(["git", "rev-parse", "--verify", ref]))
+
+
+def _blob_map(ref: str, paths: tuple[str, ...] = POLICY_PATHS) -> dict[str, str | None]:
+  values: dict[str, str | None] = {}
+  for path in paths:
+    result = _run(["git", "rev-parse", "--verify", f"{ref}:{path}"], check=False)
+    values[path] = result if result else None
+  return values
+
+
+def _event(path: str) -> dict[str, Any]:
+  return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _bool_env(name: str) -> bool:
+  return os.environ.get(name, "false").strip().lower() in {"1", "true", "yes"}
+
+
+def _required_source_job(jobs: list[dict[str, Any]], render_required: bool) -> dict[str, Any] | None:
+  candidates = [job for job in jobs if job.get("name") == FULL_JOB_NAME]
+  if len(candidates) != 1:
+    return None
+  job = candidates[0]
+  required = _required_step_conclusions(job, render_required)
+  return job if job.get("status") == "completed" and job.get("conclusion") == "success" and all(
+    value == "success" for value in required.values()
+  ) else None
+
+
+def _record(args: argparse.Namespace) -> None:
+  repo = os.environ["GITHUB_REPOSITORY"]
+  run_id = int(os.environ["GITHUB_RUN_ID"])
+  attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+  event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+  if event_name != "pull_request":
+    raise RuntimeError("record accepts only pull_request CI runs")
+  event = _event(os.environ["GITHUB_EVENT_PATH"])
+  pr = event.get("pull_request") or {}
+  base, head = pr.get("base") or {}, pr.get("head") or {}
+  if not pr or not base.get("sha") or not head.get("sha"):
+    raise RuntimeError("GitHub event has no complete pull_request base/head identity")
+  run = _gh_api(f"repos/{repo}/actions/runs/{run_id}")
+  if run.get("event") != "pull_request" or run.get("run_attempt") != attempt or run.get("head_sha") != head.get("sha"):
+    raise RuntimeError("current GitHub run does not match PR event identity")
+  if run.get("repository", {}).get("full_name") != repo or run.get("head_repository", {}).get("full_name") != repo:
+    raise RuntimeError("cross-repository PR runs cannot produce reusable evidence")
+  # The record step runs before the job completes. The consumer rechecks the
+  # completed job and each required step through the GitHub API.
+  workflow_path = run.get("path")
+  if not workflow_path:
+    raise RuntimeError("GitHub run did not report workflow path")
+  # This workflow deliberately checks out pull_request.head.sha (not the
+  # synthetic github.sha merge ref), so HEAD is the exact tree that ran CI.
+  test_sha = _git("HEAD")
+  test_tree = _git(f"{test_sha}^{{tree}}")
+  head_sha = head["sha"]
+  if test_sha != head_sha:
+    raise RuntimeError("checkout changed after PR validation")
+  head_tree = _git(f"{head_sha}^{{tree}}")
+  base_sha = base["sha"]
+  base_tree = _git(f"{base_sha}^{{tree}}")
+  policy_base = _blob_map(base_sha)
+  policy_test = _blob_map(test_sha)
+  evidence = {
+    "schema": SCHEMA,
+    "repo": repo,
+    "run_id": run_id,
+    "attempt": attempt,
+    "workflow_id": run.get("workflow_id"),
+    "workflow_path": workflow_path,
+    "event": event_name,
+    "pr_number": pr.get("number"),
+    "base_ref": base.get("ref"),
+    "base_sha": base_sha,
+    "target_base_sha": base_sha,
+    "base_tree_sha": base_tree,
+    "head_sha": head_sha,
+    "head_tree_sha": head_tree,
+    "test_sha": test_sha,
+    "test_tree_sha": test_tree,
+    "workflow_blob": _blob_map(test_sha, (workflow_path,)).get(workflow_path),
+    "policy_base_hashes": policy_base,
+    "policy_test_hashes": policy_test,
+    "runner_image": {"os": os.environ.get("ImageOS"), "version": os.environ.get("ImageVersion")},
+    "toolchain_digest": os.environ.get("NARUPILOT_TOOLCHAIN"),
+    "dependency_digest": os.environ.get("NARUPILOT_DEPS"),
+    "render_required": render_required,
+    "created_at": run.get("created_at"),
+  }
+  if not evidence["runner_image"]["os"] or not evidence["runner_image"]["version"]:
+    raise RuntimeError("runner image identity is missing")
+  if not evidence["toolchain_digest"] or not evidence["dependency_digest"]:
+    raise RuntimeError("toolchain or dependency digest is missing")
+  args.output.parent.mkdir(parents=True, exist_ok=True)
+  args.output.write_text(json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def _pull_request_for_commit(repo: str, merge_sha: str, expected_head: str | None = None) -> dict[str, Any] | None:
+  pulls = _gh_api(f"repos/{repo}/commits/{merge_sha}/pulls?per_page=100")
+  if not isinstance(pulls, list):
+    return None
+  matches = [pr for pr in pulls if pr.get("merged_at") and pr.get("merge_commit_sha") == merge_sha
+             and (expected_head is None or (pr.get("head") or {}).get("sha") == expected_head)]
+  return matches[0] if len(matches) == 1 else None
+
+
+def _pull_request_by_number(repo: str, number: int) -> dict[str, Any] | None:
+  try:
+    return _gh_api(f"repos/{repo}/pulls/{number}")
+  except Exception:
+    return None
+
+
+def _source_pr_from_evidence(repo: str, evidence: dict[str, Any]) -> dict[str, Any] | None:
+  """Resolve the recorded PR directly; workflow-run pull_requests can be empty.
+
+  Once a head branch is deleted GitHub may omit the run's compact PR
+  association. The run artifact records the PR number, and the PR API record
+  plus the merge-commit association endpoint provide the durable identity.
+  """
+  try:
+    number = int(evidence["pr_number"])
+  except (KeyError, TypeError, ValueError):
+    return None
+  pr = _pull_request_by_number(repo, number)
+  if not pr or not pr.get("merged_at") or not pr.get("merge_commit_sha"):
+    return None
+  associated = _pull_request_for_commit(repo, pr["merge_commit_sha"], evidence.get("head_sha"))
+  if not associated or associated.get("number") != number:
+    return None
+  return pr
+
+
+def _source_head_for_target(event_name: str, event: dict[str, Any], merge_sha: str, repo: str) -> tuple[str, str, str, str]:
+  """Return source head, trusted base SHA, target base ref, and test tree SHA."""
+  tree = _git(f"{merge_sha}^{{tree}}")
+  parents = str(_run(["git", "show", "-s", "--format=%P", merge_sha])).split()
+  if event_name == "push":
+    if len(parents) != 2:
+      raise RuntimeError("protected push is not a two-parent merge commit")
+    source_head = parents[1]
+    pr = _pull_request_for_commit(repo, merge_sha, source_head)
+    if pr is None:
+      raise RuntimeError("push merge is not mapped to a unique merged PR")
+    target_base_sha = parents[0]
+    target_base_ref = (pr.get("base") or {}).get("ref") or ""
+    return source_head, target_base_sha, target_base_ref, tree
+
+  if event_name == "pull_request":
+    pr_event = event.get("pull_request") or {}
+    pr_base = pr_event.get("base") or {}
+    pr_head = pr_event.get("head") or {}
+    # The PR workflow checks out event.pull_request.head.sha, while github.sha
+    # identifies GitHub's synthetic merge commit. Use the event's actual base
+    # and compare the checked out head tree to it byte-for-byte at Git tree ID
+    # level before considering reuse.
+    base_sha = pr_base.get("sha")
+    if not base_sha or pr_head.get("sha") != merge_sha or _git("HEAD") != pr_head.get("sha"):
+      raise RuntimeError("publisher PR checkout differs from its event head SHA")
+    base_tree = _git(f"{base_sha}^{{tree}}")
+    if tree != base_tree:
+      raise RuntimeError("publisher PR tree differs from its protected base tree")
+    base_parents = str(_run(["git", "show", "-s", "--format=%P", base_sha])).split()
+    if len(base_parents) != 2:
+      raise RuntimeError("publisher PR base is not the protected PR merge required for reuse")
+    base_merge_pr = _pull_request_for_commit(repo, base_sha, base_parents[1])
+    if base_merge_pr is None or (base_merge_pr.get("head") or {}).get("sha") != base_parents[1]:
+      raise RuntimeError("publisher PR base merge is not mapped to its protected PR head")
+    return base_parents[1], base_parents[0], (base_merge_pr.get("base") or {}).get("ref") or "", tree
+
+  raise RuntimeError("target event is not an eligible PR or protected push")
+
+
+def _find_source_run(repo: str, workflow_id: int, source_head: str, current_run_id: int) -> dict[str, Any] | None:
+  response = _gh_api(f"repos/{repo}/actions/workflows/{workflow_id}/runs?event=pull_request&per_page=100")
+  runs = response.get("workflow_runs", [])
+  matches = [run for run in runs if run.get("id") != current_run_id and run.get("event") == "pull_request"
+             and run.get("head_sha") == source_head]
+  matches.sort(key=lambda run: run.get("created_at", ""), reverse=True)
+  return matches[0] if matches else None
+
+
+def _artifact_record(repo: str, run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+  run_id, attempt = run["id"], run["run_attempt"]
+  expected = f"linux-evidence-{run_id}-{attempt}"
+  artifacts = _gh_api(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100").get("artifacts", [])
+  matches = [item for item in artifacts if item.get("name") == expected and not item.get("expired")
+             and (item.get("workflow_run") or {}).get("id") == run_id]
+  if len(matches) != 1:
+    raise RuntimeError("exact run-attempt evidence artifact is missing or ambiguous")
+  artifact = matches[0]
+  if artifact.get("size_in_bytes", 0) > MAX_EVIDENCE_BYTES:
+    raise RuntimeError("evidence artifact exceeds size limit")
+  archive_url = artifact.get("archive_download_url")
+  if not archive_url:
+    raise RuntimeError("GitHub artifact archive URL is missing")
+  binary = _gh_api(archive_url.removeprefix("https://api.github.com/"), binary=True)
+  with zipfile.ZipFile(BytesIO(binary)) as archive:
+    infos = [info for info in archive.infolist() if not info.is_dir()]
+    if any(info.file_size > MAX_EVIDENCE_BYTES for info in infos) or sum(info.file_size for info in infos) > MAX_EVIDENCE_BYTES:
+      raise RuntimeError("evidence archive expands beyond size limit")
+    files = [info.filename for info in infos]
+    if files != [EVIDENCE_FILE]:
+      raise RuntimeError("evidence artifact must contain only evidence.json")
+    content = archive.read(EVIDENCE_FILE)
+  if len(content) > MAX_EVIDENCE_BYTES:
+    raise RuntimeError("evidence JSON exceeds size limit")
+  return json.loads(content), artifact
+
+
+def _target_context(repo: str, current: dict[str, Any], event_name: str, event: dict[str, Any], merge_sha: str) -> dict[str, Any]:
+  source_head, target_base_sha, target_base_ref, test_tree = _source_head_for_target(event_name, event, merge_sha, repo)
+  if event_name == "push":
+    target_pr = _pull_request_for_commit(repo, merge_sha, source_head)
+  else:
+    protected_base_sha = (event.get("pull_request") or {}).get("base", {}).get("sha")
+    protected_parents = str(_run(["git", "show", "-s", "--format=%P", protected_base_sha])).split()
+    target_pr = _pull_request_for_commit(repo, protected_base_sha, protected_parents[1]) if len(protected_parents) == 2 else None
+  trusted_base_ref = os.environ.get("NARUPILOT_TRUSTED_BASE", "dev-source")
+  workflow_path = current.get("path")
+  if not workflow_path:
+    raise RuntimeError("current run workflow path missing")
+  render_required = _bool_env("NARUPILOT_RENDER")
+  return {
+    "repository": current.get("repository"),
+    "event": event_name,
+    "workflow_id": current.get("workflow_id"),
+    "workflow_path": workflow_path,
+    "source_head_sha": source_head,
+    "test_tree_sha": test_tree,
+    "target_base_sha": target_base_sha,
+    "target_base_ref": target_base_ref,
+    "trusted_base_ref": trusted_base_ref,
+    "trusted_source_base_sha": target_base_sha,
+    "source_pr": target_pr,
+    "workflow_blob": _blob_map(merge_sha, (workflow_path,)).get(workflow_path),
+    "policy_base_hashes": _blob_map(target_base_sha),
+    "image_os": os.environ.get("ImageOS"),
+    "image_version": os.environ.get("ImageVersion"),
+    "toolchain_digest": os.environ.get("NARUPILOT_TOOLCHAIN"),
+    "dependency_digest": os.environ.get("NARUPILOT_DEPS"),
+    "render_required": render_required,
+  }
+
+
+def _validate(args: argparse.Namespace) -> bool:
+  repo = os.environ["GITHUB_REPOSITORY"]
+  current_run_id = int(os.environ["GITHUB_RUN_ID"])
+  event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+  event = _event(os.environ["GITHUB_EVENT_PATH"])
+  checkout_sha = _git("HEAD")
+  if event_name == "pull_request":
+    expected_checkout = (event.get("pull_request") or {}).get("head", {}).get("sha")
+    if not expected_checkout or checkout_sha != expected_checkout:
+      raise RuntimeError("pull_request checkout differs from event head SHA")
+  else:
+    expected_checkout = os.environ.get("GITHUB_SHA")
+    if expected_checkout and checkout_sha != expected_checkout:
+      raise RuntimeError("push checkout differs from GitHub workflow SHA")
+  merge_sha = checkout_sha
+  current = _gh_api(f"repos/{repo}/actions/runs/{current_run_id}")
+  target = _target_context(repo, current, event_name, event, merge_sha)
+  if not target["trusted_base_ref"] or target["target_base_ref"] != target["trusted_base_ref"]:
+    raise RuntimeError("target merge does not match the configured protected base")
+  if not target["image_os"] or not target["image_version"] or not target["toolchain_digest"] or not target["dependency_digest"]:
+    raise RuntimeError("current runner/toolchain/dependency identity is incomplete")
+  # Recompute from immutable Git objects. Never trust an artifact's description
+  # of the tested tree or workflow, even when the artifact belongs to the run.
+  head = target["source_head_sha"]
+  if _git(f"{head}^{{tree}}") != target["test_tree_sha"] or _blob_map(head) != target["policy_base_hashes"]:
+    raise RuntimeError("merged tree or validation policy differs from original PR")
+  if not target["workflow_blob"] or current["path"] != WORKFLOW_PATH:
+    raise RuntimeError("trusted CI workflow unavailable")
+  source_run = _find_source_run(repo, int(current["workflow_id"]), target["source_head_sha"], current_run_id)
+  if source_run is None:
+    raise RuntimeError("no successful source pull_request run for the protected merge head")
+  evidence, artifact = _artifact_record(repo, source_run)
+  evidence_pr = _source_pr_from_evidence(repo, evidence)
+  if evidence_pr is None or evidence_pr.get("number") != (target.get("source_pr") or {}).get("number"):
+    target["source_pr"] = None
+  jobs = _gh_api(f"repos/{repo}/actions/runs/{source_run['id']}/jobs?per_page=100").get("jobs", [])
+  source_job = _required_source_job(jobs, bool(evidence.get("render_required")))
+  decision = evaluate_reuse(
+    evidence=evidence, source_run=source_run, source_job=source_job, artifact=artifact,
+    target=target, max_age_seconds=int(os.environ.get("NARUPILOT_REUSE_MAX_AGE_SECONDS", DEFAULT_MAX_AGE_SECONDS)),
+  )
+  if not decision.reuse:
+    raise RuntimeError("; ".join(decision.reasons))
+  return True
+
+
+def main() -> None:
+  parser = argparse.ArgumentParser()
+  commands = parser.add_subparsers(dest="command", required=True)
+  record = commands.add_parser("record", help="write non-executable evidence after full PR CI")
+  record.add_argument("--output", type=Path, required=True)
+  validate = commands.add_parser("validate", help="append a fail-closed reuse decision to GITHUB_OUTPUT")
+  validate.add_argument("--output", type=Path, default=Path(os.environ.get("GITHUB_OUTPUT", "/dev/null")))
+  args = parser.parse_args()
+  if args.command == "record":
+    _record(args)
+    return
+  value = False
+  reason = ""
+  try:
+    value = _validate(args)
+    reason = "verified exact successful PR run"
+  except Exception as exc:  # missing/stale/malformed evidence always selects full validation
+    reason = str(exc) or type(exc).__name__
+  args.output.parent.mkdir(parents=True, exist_ok=True)
+  with args.output.open("a", encoding="utf-8") as output:
+    output.write(f"reuse={'true' if value else 'false'}\n")
+  # Reasons stay in the step log, never in GITHUB_OUTPUT (where arbitrary API
+  # text could become an output-file injection).
+  print(f"reuse={'true' if value else 'false'}: {reason.replace(chr(10), ' ')[:500]}")
+
+
+if __name__ == "__main__":
+  main()

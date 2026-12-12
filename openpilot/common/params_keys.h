@@ -178,7 +178,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsDevelopmentBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"IsNarupilotStable", {CLEAR_ON_MANAGER_START, BOOL}},
     {"NarupilotSteeringAngleSource", {PERSISTENT | BACKUP, STRING, "SAS"}},
-    {"NarupilotMdpsRoute", {CLEAR_ON_MANAGER_START, BOOL}},
+    {"NarupilotMdpsRoute", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},
     {"LastGPSPositionFused", {PERSISTENT, STRING}},
     {"LeadDepartAlert", {PERSISTENT | BACKUP, BOOL, "0"}},

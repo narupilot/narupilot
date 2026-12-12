@@ -823,7 +823,7 @@ struct CarStateSP {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(b86e6369214c01c8, 3, 0)
+    CAPNP_DECLARE_STRUCT_HEADER(b86e6369214c01c8, 4, 0)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -4501,6 +4501,10 @@ public:
 
   inline bool getNarupilotMdpsFeedbackFault() const;
 
+  inline float getNarupilotMdpsMinusSasDeg() const;
+
+  inline bool getNarupilotMdpsDeltaValid() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -4552,6 +4556,12 @@ public:
 
   inline bool getNarupilotMdpsFeedbackFault();
   inline void setNarupilotMdpsFeedbackFault(bool value);
+
+  inline float getNarupilotMdpsMinusSasDeg();
+  inline void setNarupilotMdpsMinusSasDeg(float value);
+
+  inline bool getNarupilotMdpsDeltaValid();
+  inline void setNarupilotMdpsDeltaValid(bool value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -9184,6 +9194,34 @@ inline bool CarStateSP::Builder::getNarupilotMdpsFeedbackFault() {
 inline void CarStateSP::Builder::setNarupilotMdpsFeedbackFault(bool value) {
   _builder.setDataField<bool>(
       ::capnp::bounded<66>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarStateSP::Reader::getNarupilotMdpsMinusSasDeg() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+
+inline float CarStateSP::Builder::getNarupilotMdpsMinusSasDeg() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotMdpsMinusSasDeg(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool CarStateSP::Reader::getNarupilotMdpsDeltaValid() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<67>() * ::capnp::ELEMENTS);
+}
+
+inline bool CarStateSP::Builder::getNarupilotMdpsDeltaValid() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<67>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotMdpsDeltaValid(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<67>() * ::capnp::ELEMENTS, value);
 }
 
 inline bool LiveMapDataSP::Reader::getSpeedLimitValid() const {

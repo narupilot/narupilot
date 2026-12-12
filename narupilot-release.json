@@ -3,10 +3,10 @@
   "agnos_system_image_raw_sha256": "035b1f5a8fe1c41a0c4eecaaa06b8f0c131618620c65babe250af04aabf4f011",
   "agnos_system_image_url": "https://huggingface.co/sunnypilot/agnos/resolve/main/system-035b1f5a8fe1c41a0c4eecaaa06b8f0c131618620c65babe250af04aabf4f011.img.xz",
   "arm64_agnos_build": "passed",
-  "artifact_sha256": "dbbac5421ad6068b74a0301674761d2d8ffc30dbfffd23ad68e22c30e0ff7260",
+  "artifact_sha256": "9d89ed6ade48c9c6d120c918197dbce3aa666dcdd6653868257682026f97d93a",
   "build_runner_arch": "ARM64",
   "build_runner_os": "Linux",
-  "candidate_sha": "8ca3c86ffceee1f6f63aa49df20946c1d542d434",
+  "candidate_sha": "124a01ad2e290ad8ef248119c890fc334b2d67d6",
   "channel": "dev",
   "deployment_branch": "dev",
   "device_validation_status": "not_performed",
@@ -70,8 +70,8 @@
     },
     "tinygrad_gitlink_sha": "8ece463716190a5ccc93d6a0f3894b97f726eae2"
   },
-  "patchset_sha": "4ef8bf02b597f2c8e8a10f726c10957210c62246c93efa2b9b88f4972a460f37",
-  "published_merge_sha": "e63a265f5080274bd8c1d1bc87f9c67d3f314afe",
+  "patchset_sha": "5e780fa47269d139b161a5fd541920e784a60a5e122e0304e4a706f643a4c39e",
+  "published_merge_sha": "066e3618139ecf88f52c8b33f3c79034a83211d0",
   "required_payload_contract": {
     "model_artifact_sha256": {
       "openpilot/selfdrive/modeld/models/dm_warp_1344x760_tinygrad.pkl": "2dd6981ffe3939e090ad105024c285a65ec8b61b1e911d158d7f6a49e1595def",
@@ -85,20 +85,20 @@
       "msgq_repo/msgq/_ipc.cpython-312-aarch64-linux-gnu.so": "ddf27e4b3ce92641add9132c67b456946283153fd123e012d468ba114cae6404",
       "msgq_repo/msgq/visionipc/_visionipc.cpython-312-aarch64-linux-gnu.so": "c20dd16abb1f03a0f8611aadd5159586c40c01e7339dacf74ad403dbacb7f829",
       "openpilot/common/hardware/comma/updater": "86d8e83be5e2c7a1e9a443a8bc0ddc706ea6c40a822f86aaf35fc09641082487",
-      "openpilot/common/libparams_c.so": "1af7575301e840e254c0af6c92f70209556287027ad7ad8ff476cfa794e38043",
+      "openpilot/common/libparams_c.so": "e0b6a90b73aefb939815bfe3164960e629c4b07e851a7807e837f2fd6860d2b6",
       "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/acados_ocp_solver_pyx.so": "5f93a2829c0151c543153ef0bca7f34f0f6c4750d0f2c73c1b997e687cd4202e",
       "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libacados.so": "c3b25e257ed8befa95c5d56493289881c34c790f7f75deae7acfc6d6bdd60335",
       "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libacados_ocp_solver_long.so": "90535affdf33c6ee6fedb6f318db3f0124187eb5e31bd7ab7abcc3e12ff93ca9",
       "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libblasfeo.so": "bfa126e6d2f881be97792a1b3611c1aa786a68a7233c36f86c0091be08cf95da",
       "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libhpipm.so": "bc1f5825c52b53327f109821082af47c6053b49cc38381b0bd4845963a3d5075",
       "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/c_generated_code/libqpOASES_e.so.3.1": "36b4eb60baba69fdaa1b4ef42bcc09e7b766bbcf0b0006be8e82e3c20e8dde85",
-      "openpilot/selfdrive/locationd/models/generated/libcar.so": "d69fd24be8aaae932bfca8aad3feeabef44b8ec2d41e21dc308d546ccb34c5f8",
-      "openpilot/selfdrive/locationd/models/generated/libpose.so": "682c0b06275eb2c925944ced4d5e01b633235c94f7ccd3061d6db88fa8a1997f",
-      "openpilot/selfdrive/pandad/pandad": "1695b58c3a12e6cc90a544bdbd59e66a4e81e5b5a6a3890c76572c520fa15261",
-      "openpilot/system/camerad/camerad": "f135208291e5728a5189391f47797329f9548a450d8ab9beea6fcd47d2c1b15b",
-      "openpilot/system/loggerd/bootlog": "d71ed67f8d4b38548deb33f907725fa1d7dbb3fc4295906811c1d56d2ca9a43b",
-      "openpilot/system/loggerd/encoderd": "fadf8bf1bc327ef58f04143fb852506d10d7676f37d07e25ef5dfceb474fe3cb",
-      "openpilot/system/loggerd/loggerd": "934067911896e028f30c9d68c05a3c20646ca69cb5b0b510e7b86c15550d86e2",
+      "openpilot/selfdrive/locationd/models/generated/libcar.so": "f58d444f14779dee6a6c98a9f16be89d1e2b4af088b1fa5f7497fb9bcb6c40a4",
+      "openpilot/selfdrive/locationd/models/generated/libpose.so": "f081c5a5c9d46fcd0de2584b536dc85b44f61860ca10cd53cd8b78bbaf6413a6",
+      "openpilot/selfdrive/pandad/pandad": "2d19ea955b3b1769d8115d7c15b626bd65508d1e82eecc05215b25fdc5fce0f2",
+      "openpilot/system/camerad/camerad": "c841bcef5e4f611679c767050f8be2ad8d42f0478f170bae7512d1bb84f82dc9",
+      "openpilot/system/loggerd/bootlog": "27c8a4cceb16ff2fce9778d3d2868ee953291fc8df31d07701b85b0c3c2b2f5a",
+      "openpilot/system/loggerd/encoderd": "dec9139c10af78ca6e22530f8b4c86f6ffa63bd0fc4de02a26fc852c8a337614",
+      "openpilot/system/loggerd/loggerd": "f01cd6cf55fea31c4c51cd34771b1fdc4c7a1ed0fa76a43accba5da42e2ff4a0",
       "rednose_repo/rednose/helpers/ekf_sym_pyx.so": "459ead4ca1dd827fa211274d9512c1e7afdd31693843e49df5ef8a5f95cee9f5"
     },
     "schema_version": 1
@@ -107,5 +107,5 @@
   "source_sha": "b12d75706aeca82092dc5e26474161636e2bd9e2",
   "staging_sha": "6b42ca157637dc27ea88e19a5c36d5156cbe2ea9",
   "staging_version": "sunnypilot v2026.003.000 (staging)",
-  "workflow_run_id": "48935692624"
+  "workflow_run_id": "48966001488"
 }
