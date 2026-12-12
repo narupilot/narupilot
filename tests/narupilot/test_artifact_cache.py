@@ -19,7 +19,8 @@ class ArtifactCacheTests(unittest.TestCase):
     workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
     for name in ("dev-ci", "channel"):
       path = workflows / f"narupilot-{name}.yml"
-      if not path.exists():
+      # Only main-source owns the active channel workflow.
+      if name == "channel" and not (workflows / "narupilot-rebuild.yml").exists():
         continue
       step = path.read_text().split("name: Restore independent Linux LFS and uv caches", 1)[1].split("\n      - name:", 1)[0]
       script = textwrap.dedent(step.split("run: |\n", 1)[1])
