@@ -2,22 +2,22 @@
 id: steering-angle-source
 category: product
 name: 조향각 소스 선택 설정
-summary: 현대 계열 CAN FD 조향각·각속도 소스를 공통 차량 상태에서 선택합니다.
+summary: 현대 계열 CAN FD 조향각·각속도 소스를 선택하고 SunnyLink 및 주행 중 비활성 구간 전환을 지원합니다.
 -->
 
-# steering-angle-source — 조향각 소스 선택 설정
+# steering-angle-source — 조향각 소스와 선택 흐름
 
 ## 개발 목적
 
-현대 계열 CAN FD 토크 조향 차량에서 SAS 또는 모터 위치 기반 MDPS 추정각을 공통 소프트웨어 조향 피드백으로 선택합니다.
+현대 계열 CAN FD 토크 조향 차량에서 SAS 또는 모터 위치 기반 MDPS 추정각을 공통 소프트웨어 조향 피드백으로 선택합니다. 설정은 Mici와 SunnyLink 양쪽에서 제공하며, 횡방향 제어가 비활성인 구간에는 검증된 전환을 허용합니다.
 
 ## 작동 원리
 
-card의 공통 carState 생성 지점에서 선택한 센서의 조향각과 각속도를 게시합니다. 원본 차량 인터페이스 상태는 보존하여 차량별 조향 고장 방지와 Panda 안전 검사를 변경하지 않습니다. MDPS 선택은 다음 주행의 정지 상태 검증 후 적용됩니다. 신호 오류 후 재활성화를 금지하고 횡방향 제어에 사용한 후의 오류는 해당 주행에서 임시 조향 고장으로 처리합니다. 원본 센서 진단은 carStateSP에 남기며 기존 SAS 학습 캐시를 덮어쓰지 않습니다.
+card의 공통 carState 생성 지점에서 선택한 센서의 조향각과 각속도를 게시합니다. 원본 차량 인터페이스 상태는 보존하여 차량별 조향 고장 방지와 Panda 안전 검사를 변경하지 않습니다. MDPS 선택은 정차 샘플 정렬과 유효성 검사를 통과해야 적용됩니다. 횡방향 제어가 비활성인 구간에만 검증된 전환을 허용하고, 신호 오류 후 재활성화를 금지합니다. 횡방향 제어에 사용한 뒤 오류가 발생하면 해당 주행에서 임시 조향 고장으로 처리합니다. 원본 센서 진단은 carStateSP에 남기며 기존 SAS 학습 캐시를 덮어쓰지 않습니다. SunnyLink는 허용된 설정값만 offroad·비활성 상태에서 저장하고 내부 주행 상태의 원격 변경을 차단합니다.
 
 ## 변경 범위
 
-- Mici Steering 설정, 영구 파라미터, card, carStateSP, 조향각 선택 헬퍼, paramsd, 회귀 테스트.
+- Mici Vehicle의 조향각 선택 컨트롤 및 상태 표시, SunnyLink Vehicle 설정 YAML/JSON, 원격 저장 검증, 영구 파라미터, card, carStateSP, 조향각 선택 헬퍼, paramsd 및 회귀 테스트.
 - 고정 opendbc의 MDPS_EstStrAnglVal 사용. opendbc 및 Panda 안전 코드 변경 없음.
 
 <a id="version-1-0-0"></a>
@@ -94,3 +94,29 @@ SAS/MDPS 실험 선호값 선택 및 저장. MDPS 실제 신호 해석, 제어 �
 - [`1.1.1.patch`](../../narupilot/patches/versions/steering-angle-source/1.1.1.patch)
 - SHA-256: `bba58b50cdde72e38e0f9d0e27a3c550f6033d032545e17d032f50b3da9cff18`
 - 원본 커밋: `d424ad06ffb870ca99fb215943fc5b6d84e95037`
+
+<!-- Aggregate version 1.2.0: steering-angle-source@1.1.1 + steering-angle-sunnylink@1.1.1 + steering-angle-engagement@1.0.0. -->
+<a id="version-1-2-0"></a>
+## 버전 1.2.0
+
+### 변경 사항
+
+`steering-angle-source@1.1.1`, `steering-angle-sunnylink@1.1.1`, `steering-angle-engagement@1.0.0`을 통합해 조향각 소스 선택, SunnyLink 설정, 횡방향 제어 비활성 구간 전환을 제공합니다. 세 버전의 제품 동작은 바꾸지 않으며 패치 구성을 하나의 ID로 통합합니다. 정차 정렬, 선택 소스 유효성, 활성 상태 및 재활성화 경계를 검사합니다.
+
+### 의존성
+
+`vehicle-ui@1.1.0`.
+
+### 안전 영향
+
+실제 조향 피드백을 선택하는 실험 패치입니다. 정차 정렬, 센서 유효성·신선도·범위 검사, 제어 활성 상태 확인 및 오류 후 재선택 금지를 유지합니다. 횡방향 제어 중 전환하지 않으며 Panda 하드웨어 안전 입력과 조향 명령 제한은 수정하지 않습니다. 차량별 신호, 전환 타이밍, 제어 연속성 및 실차 폐루프 검증은 별도로 필요합니다.
+
+### 검증 결과
+
+통합 전후 전체 패치 시리즈를 재생해 제품 트리가 `adc1b73f99ecd3abb916f51b790de70fe74c69ef`로 일치하는 것을 확인했습니다. Linux CI, SunnyLink 연동 및 실기기·실차 검증은 아직 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.2.0.patch`](../../narupilot/patches/versions/steering-angle-source/1.2.0.patch)
+- SHA-256: `d3dab04efa980466f53eb2d7e1c7bd16bfc31f397c357c25cdc3c0279f352828`
+- 원본 커밋: `1c785241dd5da55888fe720dd41fefec49a46e34`

@@ -2,10 +2,12 @@
 id: steering-angle-engagement
 category: product
 name: 횡방향 제어 세션별 조향각 선택
-summary: 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택하고 다음 제어 활성화에 반영합니다.
+summary: [이전 분리 패치] 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택합니다. steering-angle-source@1.2.0에 통합되었습니다.
 -->
 
-# steering-angle-engagement — 횡방향 제어 세션별 조향각 선택
+# steering-angle-engagement — 횡방향 제어 세션별 조향각 선택 (이전 분리 패치)
+
+이 패치 ID와 버전 기록은 이력을 위해 보존합니다. 기능은 `steering-angle-source@1.2.0`에 통합되며 신규 시리즈에서 별도 적용하지 않습니다.
 
 ## 개발 목적
 
