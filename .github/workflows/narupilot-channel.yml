@@ -923,7 +923,9 @@ jobs:
           rm -f "$RUNNER_TEMP/narupilot-agnos/system.img.xz"
           sudo mkdir -p /data/scons_cache /data/media/0/github/.cache/uv
           sudo chown -R "$(id -u):$(id -g)" /data/scons_cache /data/media/0/github/.cache/uv
-          echo "workflow=$(git rev-parse "$GITHUB_SHA:.github/workflows/narupilot-channel.yml")" >> "$GITHUB_OUTPUT"
+          workflow=$(git show "$GITHUB_SHA:.github/workflows/narupilot-channel.yml" | sha256sum | cut -d ' ' -f1)
+          [[ "$workflow" =~ ^[0-9a-f]{64}$ ]]
+          echo "workflow=$workflow" >> "$GITHUB_OUTPUT"
 
       - name: Restore uv package cache
         id: uv-cache
