@@ -8,9 +8,9 @@ from opendbc.car.structs import car
 
 
 def state(angle=0.0, rate=0.0, **overrides):
-  values = dict(steeringAngleDeg=angle, steeringRateDeg=rate, canValid=True,
-                steerFaultTemporary=False, steerFaultPermanent=False,
-                standstill=True, steeringPressed=False)
+  values = {"steeringAngleDeg": angle, "steeringRateDeg": rate, "canValid": True,
+            "steerFaultTemporary": False, "steerFaultPermanent": False,
+            "standstill": True, "steeringPressed": False}
   values.update(overrides)
   return SimpleNamespace(**values)
 

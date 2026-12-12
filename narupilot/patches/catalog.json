@@ -326,6 +326,19 @@
             "status": "experimental",
             "evidence": "Independent MDPS validation and unmodified SAS feedback. Bench and vehicle validation pending."
           }
+        },
+        {
+          "version": "1.3.1",
+          "file": "versions/steering-angle-source/1.3.1.patch",
+          "sha256": "433f3f8180c5dea2b86c867a2dd207f07bd3d7f501403d7f7587130b5a9073cd",
+          "source_commit": "53c1b0e116cd0bef5d9fa180bdea71ab624e062b",
+          "depends_on": [
+            "vehicle-ui@1.2.0"
+          ],
+          "approval": {
+            "status": "experimental",
+            "evidence": "Independent MDPS validation and unmodified SAS feedback. Bench and vehicle validation pending."
+          }
         }
       ]
     },
