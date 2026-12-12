@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import os
 import time
 import threading
@@ -233,17 +234,21 @@ class Car:
       if angle is not None:
         CS_SP.narupilotMdpsAngleDeg = angle
         CS_SP.narupilotMdpsAngleValid = True
+        # Signed diagnostic only. The selector never reads this difference.
+        if math.isfinite(CS.steeringAngleDeg):
+          CS_SP.narupilotMdpsMinusSasDeg = angle - CS.steeringAngleDeg
+          CS_SP.narupilotMdpsDeltaValid = True
       control_known = self.sm.all_checks(['carControl'])
       lat_active = self.CC_prev.latActive or self.sm['carControl'].latActive
-      aligned = self.mdps_selector.update(angle, stamp, CS, lat_active, control_known, self.mdps_requested)
+      measurement = self.mdps_selector.update(angle, stamp, CS, lat_active, control_known, self.mdps_requested)
       if self.mdps_selector.ever_selected and not self.mdps_route_marked:
         self.params.put_bool("NarupilotMdpsRoute", True, block=True)
         self.mdps_route_marked = True
-      if aligned is not None:
-        CS_SP.narupilotMdpsAlignedDeg = aligned
+      if measurement is not None:
+        CS_SP.narupilotMdpsAlignedDeg = measurement
         CS_SP.narupilotMdpsSelected = True
       CS_SP.narupilotMdpsFeedbackFault = self.mdps_selector.feedback_fault
-      CS = publish_steering_state(CS, aligned, self.mdps_selector.rate, self.mdps_selector.feedback_fault)
+      CS = publish_steering_state(CS, measurement, self.mdps_selector.rate, self.mdps_selector.feedback_fault)
 
     return CS, CS_SP, RD
 

@@ -314,7 +314,7 @@ class SteeringLayoutMici(VehicleSettingsPage):
     source = SettingChoice("steering angle source", STEERING_ANGLE_SOURCE_PARAM,
                            [(value, value) for value in STEERING_ANGLE_SOURCES],
                            source_change_allowed,
-                           description="Experimental. Disengage lateral control to change. MDPS requires prior stationary alignment.")
+                           description="Experimental. Disengage lateral control to change. MDPS requires prior stationary MDPS validation.")
     source.set_visible(source_menu_visible)
     self._source_notice = GreyBigButton("", source_status())
     self._source_notice.set_visible(source_menu_visible)

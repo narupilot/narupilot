@@ -8,9 +8,9 @@ from opendbc.car.structs import car
 
 # Experimental limits: require bench/replay and vehicle validation before release.
 MAX_SAMPLE_AGE_NS = 50_000_000
-MAX_ALIGNMENT_DEG = 10.0
 MAX_ALIGNMENT_SPREAD_DEG = 0.5
-MAX_SOURCE_DELTA_DEG = 2.0
+# Upper representable physical rate in the pinned Hyundai CAN FD DBC (deg/s).
+MAX_RATE_DEG_S = 1016.0
 ALIGNMENT_SAMPLES = 50
 
 
@@ -44,8 +44,7 @@ class MdpsAngleSelector:
   def __init__(self, requested: bool):
     self.requested = requested
     self.samples = deque(maxlen=ALIGNMENT_SAMPLES)
-    self.last_stamp = 0
-    self.offset: float | None = None
+    self.ready = False
     self.failed = False
     self.engaged_once = False
     self.active_once = False
@@ -63,56 +62,52 @@ class MdpsAngleSelector:
     if not self.requested or self.failed:
       return None
 
-    if self.offset is None and (self.engaged_once or not state.standstill):
+    if not self.ready and (self.engaged_once or not state.standstill):
       self._fail()
       return None
 
-    sas = state.steeringAngleDeg
-    valid = (angle is not None and state.canValid and not state.steerFaultTemporary
-             and not state.steerFaultPermanent and math.isfinite(sas))
-    if not valid:
-      if self.offset is not None:
+    valid = (angle is not None and math.isfinite(angle) and -3276.8 <= angle <= 3276.5
+             and stamp > 0 and state.canValid and not state.steerFaultTemporary and not state.steerFaultPermanent)
+    if not valid or (not self.ready and state.steeringPressed):
+      if self.ready:
         self._fail()
       else:
         self.samples.clear()
+        self.previous_angle = None
+        self.rate = 0.0
       return None
 
-    if self.offset is None:
-      if state.steeringPressed or abs(state.steeringRateDeg) > 1.0:
+    if self.previous_angle is not None:
+      elapsed = stamp - self.previous_stamp
+      if elapsed == 0 and angle == self.previous_angle:
+        return angle if self.ready else None
+      if not 0 < elapsed <= MAX_SAMPLE_AGE_NS:
+        self._fail()
+        return None
+      self.rate = (angle - self.previous_angle) / (elapsed * 1e-9)
+      if not math.isfinite(self.rate) or abs(self.rate) > MAX_RATE_DEG_S:
+        self._fail()
+        return None
+    self.previous_stamp = stamp
+    self.previous_angle = angle
+
+    if not self.ready:
+      # A stationary wheel need not be centered. Never zero or offset it against SAS.
+      if abs(self.rate) > 1.0:
         self.samples.clear()
         return None
-      if stamp != self.last_stamp:
-        self.last_stamp = stamp
-        delta = angle - sas
-        if abs(delta) > MAX_ALIGNMENT_DEG:
-          self.samples.clear()
-          return None
-        self.samples.append(delta)
+      self.samples.append(angle)
       if len(self.samples) < ALIGNMENT_SAMPLES or max(self.samples) - min(self.samples) > MAX_ALIGNMENT_SPREAD_DEG:
         return None
-      self.offset = sum(self.samples) / len(self.samples)
-
-    aligned = angle - self.offset
-    if abs(aligned - sas) > MAX_SOURCE_DELTA_DEG:
-      self._fail()
-      return None
-    if stamp != self.previous_stamp:
-      if self.previous_angle is not None:
-        dt = (stamp - self.previous_stamp) * 1e-9
-        if not 0 < dt <= MAX_SAMPLE_AGE_NS * 1e-9:
-          self._fail()
-          return None
-        self.rate = (aligned - self.previous_angle) / dt
-      self.previous_stamp = stamp
-      self.previous_angle = aligned
+      self.ready = True
     self.active_once = True
-    return float(aligned)
+    return float(angle)
 
 
 class EngagementMdpsSelector:
   """Prepare MDPS in the background; commit preferences only while lateral is inactive.
 
-  The original stationary alignment, sensor bounds and fault checks are retained.
+  The stationary MDPS stability check, sensor bounds and fault checks are retained.
   A failed selected source during lateral control remains a route fault.
   """
   def __init__(self):
@@ -120,6 +115,7 @@ class EngagementMdpsSelector:
     self.selected = False
     self.feedback_fault = False
     self.ever_selected = False
+    self.route_fault = False
 
   @property
   def rate(self) -> float:
@@ -127,22 +123,26 @@ class EngagementMdpsSelector:
 
   def update(self, angle: float | None, stamp: int, state, lat_active: bool,
              control_known: bool, requested: bool) -> float | None:
-    if self.feedback_fault:
-      return None
-
     inactive = control_known and not lat_active
+    if self.route_fault:
+      # Restore native SAS fault semantics only after a confirmed disengagement.
+      # Never re-enable a failed MDPS source during this route.
+      if inactive and not requested:
+        self.feedback_fault = False
+      return None
     # Unknown control state must never authorize a source transition.
     if self.candidate.failed and not self.selected and inactive and state.standstill:
       self.candidate = MdpsAngleSelector(True)
 
-    aligned = None
-    # Do not discard the opportunity to align later when first seen moving.
-    # Once aligned, keep validating both sensors even while SAS is selected.
-    if self.candidate.offset is not None or (inactive and state.standstill):
-      aligned = self.candidate.update(angle, stamp, state, not inactive)
+    measurement = None
+    # Do not discard the opportunity to qualify later when first seen moving.
+    # Warm up only the independent MDPS measurement while SAS is selected.
+    if self.candidate.ready or (inactive and state.standstill):
+      measurement = self.candidate.update(angle, stamp, state, not inactive)
 
-    if self.selected and aligned is None:
+    if self.selected and measurement is None:
       if not inactive:
+        self.route_fault = True
         self.feedback_fault = True
       self.selected = False
       return None
@@ -150,20 +150,20 @@ class EngagementMdpsSelector:
     if inactive:
       if not requested:
         self.selected = False
-      elif aligned is not None:
+      elif measurement is not None:
         self.selected = True
         self.ever_selected = True
 
-    return aligned if self.selected else None
+    return measurement if self.selected else None
 
 
-def publish_steering_state(state, aligned: float | None, rate: float, fault: bool):
+def publish_steering_state(state, measurement: float | None, rate: float, fault: bool):
   """Return a separate CarState; preserve the original interface/Panda safety inputs."""
-  if aligned is None and not fault:
+  if measurement is None and not fault:
     return state
   result = state.as_reader().as_builder()
-  if aligned is not None:
-    result.steeringAngleDeg = aligned
+  if measurement is not None:
+    result.steeringAngleDeg = measurement
     result.steeringRateDeg = rate
   if fault:
     result.steerFaultTemporary = True
