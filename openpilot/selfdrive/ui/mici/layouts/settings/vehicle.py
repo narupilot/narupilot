@@ -58,15 +58,31 @@ def source_menu_visible():
   return not brand or brand == "hyundai"
 
 
+def source_change_allowed():
+  if not is_hyundai_steering_angle_car(ui_state.CP):
+    return False
+  if not ui_state.ignition and ui_state.is_offroad():
+    return True
+  return (ui_state.sm.all_checks(['carControl']) and ui_state.received_since_started('carControl')
+          and not ui_state.sm['carControl'].latActive)
+
+
 def source_status():
   cp = ui_state.CP
   if cp is None:
     return "Start vehicle to identify"
   if not is_hyundai_steering_angle_car(cp):
     return "Vehicle not supported"
-  if not offroad():
-    return "Park and turn ignition off"
-  return "Applies next drive"
+  if not source_change_allowed():
+    return "Disengage lateral control"
+  if ui_state.started and ui_state.sm.all_checks(['carStateSP']):
+    state = ui_state.sm['carStateSP']
+    if state.narupilotMdpsFeedbackFault:
+      return "Sensor fault; restart required"
+    requested = steering_angle_preference(ui_state.params.get(STEERING_ANGLE_SOURCE_PARAM))
+    selected = "MDPS" if state.narupilotMdpsSelected else "SAS"
+    return f"Active: {selected}" if selected == requested else f"Pending: {requested}"
+  return "Applies when validated"
 
 
 class SettingToggle(BigToggle):
@@ -256,8 +272,8 @@ class SteeringLayoutMici(VehicleSettingsPage):
     super().__init__()
     source = SettingChoice("steering angle source", STEERING_ANGLE_SOURCE_PARAM,
                            [(value, value) for value in STEERING_ANGLE_SOURCES],
-                           lambda: offroad() and is_hyundai_steering_angle_car(ui_state.CP),
-                           description="Experimental. Applies next drive after stationary sensor validation.")
+                           source_change_allowed,
+                           description="Experimental. Disengage lateral control to change. MDPS requires prior stationary alignment.")
     source.set_visible(source_menu_visible)
     self._source_notice = GreyBigButton("", source_status())
     self._source_notice.set_visible(source_menu_visible)

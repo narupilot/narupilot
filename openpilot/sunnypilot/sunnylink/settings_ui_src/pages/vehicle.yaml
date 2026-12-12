@@ -13,7 +13,7 @@ sections:
   - key: NarupilotSteeringAngleSource
     widget: multiple_button
     title: Steering Angle Source
-    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies next drive after stationary validation. Hardware safety continues to use SAS.'
+    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies while lateral control is inactive after stationary alignment. Hardware safety continues to use SAS.'
     options:
     - value: SAS
       label: SAS
