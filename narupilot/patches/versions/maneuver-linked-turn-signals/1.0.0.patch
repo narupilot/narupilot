@@ -1,0 +1,181 @@
+From 4142b54fe9acfbd6ecc4aabe17f5be3538d4df8e Mon Sep 17 00:00:00 2001
+From: Sang-uk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 03:58:54 +0000
+Subject: [PATCH] feat: isolate fail-closed maneuver blinker request lifecycle
+
+diff --git a/openpilot/sunnypilot/selfdrive/controls/lib/narupilot_maneuver_blinker.py b/openpilot/sunnypilot/selfdrive/controls/lib/narupilot_maneuver_blinker.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..57a9679ae7d81b5a3396961e4795679fcb433a7a
+--- /dev/null
++++ b/openpilot/sunnypilot/selfdrive/controls/lib/narupilot_maneuver_blinker.py
+@@ -0,0 +1,66 @@
++"""Pure request lifecycle for a future, independently validated vehicle adapter.
++
++This module deliberately has no CAN transmission, diagnostic session, or
++vehicle controller integration. A nonzero direction is an intent, not permission
++to actuate a vehicle. The caller must supply validated physical inputs and
++preserve all existing maneuver approval and safety conditions.
++"""
++import math
++
++
++class ManeuverBlinkerRequest:
++  def __init__(self, timeout: float):
++    if not math.isfinite(timeout) or timeout <= 0:
++      raise ValueError("timeout must be positive and finite")
++    self.timeout = timeout
++    self.direction = 0
++    self.deadline = 0.0
++    self.last_time: float | None = None
++    self.armed = False
++    self.seen_maneuver = False
++
++  def _stop(self) -> int:
++    self.direction = 0
++    self.deadline = 0.0
++    self.armed = False
++    self.seen_maneuver = False
++    return 0
++
++  def update(self, *, now: float, touch: int, full_stalk: bool,
++             engaged: bool, eligible: bool, valid: bool, steering_pressed: bool,
++             hazards: bool, maneuver_active: bool, maneuver_finished: bool,
++             canceled: bool) -> int:
++    """Update a single request from one coherent, fresh input sample.
++
++    Directions are -1 (left), 0 (neutral), and +1 (right). The caller must
++    distinguish an actual one-touch input from full stalk and lamp feedback.
++    Driver steering cancels in this update, including before maneuver start.
++    A neutral eligible sample is required before another physical request.
++    """
++    if not math.isfinite(now) or (self.last_time is not None and now < self.last_time):
++      return self._stop()
++    self.last_time = now
++
++    if (not engaged or not eligible or not valid or steering_pressed or hazards
++        or full_stalk or canceled or maneuver_finished or touch not in (-1, 0, 1)):
++      return self._stop()
++
++    if self.direction:
++      if (now >= self.deadline or touch == -self.direction
++          or (self.seen_maneuver and not maneuver_active)):
++        return self._stop()
++      self.seen_maneuver |= maneuver_active
++      return self.direction
++
++    if maneuver_active:
++      self.armed = False
++    elif touch == 0:
++      self.armed = True
++    elif self.armed:
++      deadline = now + self.timeout
++      if not math.isfinite(deadline):
++        return self._stop()
++      self.direction = touch
++      self.deadline = deadline
++      self.armed = False
++    return self.direction
+diff --git a/openpilot/sunnypilot/selfdrive/controls/lib/tests/test_narupilot_maneuver_blinker_contract.py b/openpilot/sunnypilot/selfdrive/controls/lib/tests/test_narupilot_maneuver_blinker_contract.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa00399d53044becf2c2e112d75bbbc7cb07c4f8
+--- /dev/null
++++ b/openpilot/sunnypilot/selfdrive/controls/lib/tests/test_narupilot_maneuver_blinker_contract.py
+@@ -0,0 +1,98 @@
++"""Unit tests for the isolated request module; no vehicle output."""
++import unittest
++
++from openpilot.sunnypilot.selfdrive.controls.lib.narupilot_maneuver_blinker import ManeuverBlinkerRequest
++
++
++def update(request, now, **overrides):
++  inputs = dict(touch=0, full_stalk=False, engaged=True, eligible=True, valid=True,
++                steering_pressed=False, hazards=False, maneuver_active=False,
++                maneuver_finished=False, canceled=False)
++  inputs.update(overrides)
++  return request.update(now=now, **inputs)
++
++
++def start(direction=1):
++  request = ManeuverBlinkerRequest(timeout=10.)
++  assert update(request, 0.) == 0
++  assert update(request, 1., touch=direction) == direction
++  return request
++
++
++class TestManeuverBlinkerRequest(unittest.TestCase):
++  def test_one_touch_persists_until_maneuver_finishes(self):
++    for direction in (-1, 1):
++      with self.subTest(direction=direction):
++        request = start(direction)
++        self.assertEqual(update(request, 2.), direction)
++        self.assertEqual(update(request, 4., maneuver_active=True), direction)
++        self.assertEqual(update(request, 5., maneuver_finished=True), 0)
++        self.assertEqual(update(request, 6.), 0)
++
++  def test_steering_cancels_waiting_and_active(self):
++    for active in (False, True):
++      with self.subTest(active=active):
++        request = start()
++        self.assertEqual(update(request, 2., maneuver_active=active), 1)
++        self.assertEqual(update(request, 3., maneuver_active=active, steering_pressed=True), 0)
++        self.assertEqual(update(request, 4.), 0)
++
++  def test_driver_priority_and_faults(self):
++    for condition in ("engaged", "eligible", "valid", "full_stalk", "hazards", "canceled"):
++      with self.subTest(condition=condition):
++        request = start()
++        value = condition not in ("engaged", "eligible", "valid")
++        self.assertEqual(update(request, 2., **{condition: value}), 0)
++
++  def test_no_retrigger_from_held_stalk(self):
++    request = start()
++    self.assertEqual(update(request, 2., touch=1, steering_pressed=True), 0)
++    self.assertEqual(update(request, 3., touch=1), 0)
++    self.assertEqual(update(request, 4.), 0)
++    self.assertEqual(update(request, 5., touch=1), 1)
++
++  def test_opposite_stalk_cancels(self):
++    request = start()
++    self.assertEqual(update(request, 2., touch=-1), 0)
++    self.assertEqual(update(request, 3., touch=-1), 0)
++
++  def test_timeout(self):
++    request = start()
++    self.assertEqual(update(request, 10.99), 1)
++    self.assertEqual(update(request, 11.), 0)
++
++  def test_maneuver_loss(self):
++    request = start()
++    self.assertEqual(update(request, 2., maneuver_active=True), 1)
++    self.assertEqual(update(request, 3.), 0)
++
++  def test_disengaged_or_initial_held_stalk_is_not_replayed(self):
++    request = ManeuverBlinkerRequest(timeout=10.)
++    self.assertEqual(update(request, 0., touch=1), 0)
++    self.assertEqual(update(request, 1., touch=1, engaged=False), 0)
++    self.assertEqual(update(request, 2., touch=1), 0)
++    self.assertEqual(update(request, 3.), 0)
++    self.assertEqual(update(request, 4., touch=1), 1)
++
++  def test_invalid_clock_and_input(self):
++    request = start()
++    self.assertEqual(update(request, 0.5), 0)
++    self.assertEqual(update(request, 2.), 0)
++    self.assertEqual(update(request, 3., touch=1), 1)
++    self.assertEqual(update(request, float("nan")), 0)
++    self.assertEqual(update(request, 4., touch=2), 0)
++
++  def test_already_active_maneuver_cannot_arm_new_request(self):
++    request = ManeuverBlinkerRequest(timeout=10.)
++    self.assertEqual(update(request, 0.), 0)
++    self.assertEqual(update(request, 1., touch=1, maneuver_active=True), 0)
++    self.assertEqual(update(request, 2., touch=1), 0)
++
++  def test_invalid_timeout(self):
++    for value in (0., -1., float("nan"), float("inf")):
++      with self.subTest(value=value), self.assertRaises(ValueError):
++        ManeuverBlinkerRequest(timeout=value)
++
++
++if __name__ == "__main__":
++  unittest.main()

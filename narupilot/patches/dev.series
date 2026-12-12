@@ -10,3 +10,4 @@ runtime-channel-contract@1.0.1
 vehicle-ui@1.0.0
 steering-angle-source@1.1.1
 steering-angle-sunnylink@1.1.1
+maneuver-linked-turn-signals@1.0.0

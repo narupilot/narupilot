@@ -12,6 +12,8 @@
 - [steering-angle-source — 조향각 소스 선택 설정](steering-angle-source.md)
 - [steering-angle-sunnylink — SunnyLink 조향각 소스 설정](steering-angle-sunnylink.md)
 
+- [maneuver-linked-turn-signals — 메뉴버 연동 방향지시등 요청 상태 머신](maneuver-linked-turn-signals.md)
+
 ## 내부 인프라·운영 정책 패치
 
 - [repo-initial-policy — 저장소 초기 정책 문서](repo-initial-policy.md)

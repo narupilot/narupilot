@@ -308,6 +308,21 @@
           }
         }
       ]
+    },
+    {
+      "id": "maneuver-linked-turn-signals",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/maneuver-linked-turn-signals/1.0.0.patch",
+          "sha256": "329bed4a3312418dd26f66b457fd01b41d1abfa4391422f65da576c24d89792d",
+          "source_commit": "4142b54fe9acfbd6ecc4aabe17f5be3538d4df8e",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {
