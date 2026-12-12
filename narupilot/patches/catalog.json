@@ -235,6 +235,17 @@
             "status": "experimental",
             "evidence": "Mici Vehicle, Steering and Cruise settings plus guarded settings completion; steering angle source controls are owned by steering-angle-source."
           }
+        },
+        {
+          "version": "1.2.0",
+          "file": "versions/vehicle-ui/1.2.0.patch",
+          "sha256": "e40fce271523bcb2379c2603feb8b5bc339adf355697531b1d8baee545dc6825",
+          "source_commit": "83766eb034f4a5b9a4a30fca092abc9c278488b6",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental",
+            "evidence": "Complete Vehicle settings feature with a polished Mici menu layout, native multi-choice controls for suitable settings, and inline speed-limit options; existing parameter values and behavior are preserved."
+          }
         }
       ]
     },
@@ -288,6 +299,19 @@
           "approval": {
             "status": "experimental",
             "evidence": "Consolidates steering angle source selection, SunnyLink exposure, and validated engagement-time switching; dev only."
+          }
+        },
+        {
+          "version": "1.2.1",
+          "file": "versions/steering-angle-source/1.2.1.patch",
+          "sha256": "2ee3f7801cf15a38729a28d4d3785bbad0ba756f88f4d17e1a5aa95114c4a4ea",
+          "source_commit": "b301e2e26d8893c41bd17ec0179f9db340eace5e",
+          "depends_on": [
+            "vehicle-ui@1.2.0"
+          ],
+          "approval": {
+            "status": "experimental",
+            "evidence": "Complete steering-angle-source feature rebased on vehicle-ui@1.2.0; steering logic behavior is unchanged."
           }
         }
       ]
