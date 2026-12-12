@@ -188,7 +188,7 @@ SAS를 선택하면 sunnypilot 차량 인터페이스의 원본 CarState를 그�
 
 ### 검증 결과
 
-로컬 조향각 시험 14개와 해당 시험 파일의 Ruff 검사를 통과했습니다. 실기기와 폐루프 주행은 미검증입니다.
+로컬 조향각 시험 14개와 해당 시험 파일의 Ruff 검사를 통과했습니다. [Linux PR 검증](https://github.com/narupilot/narupilot/actions/runs/48964270175)에서 단위·통합 1,846개, 안전·차량 325개가 통과했습니다. [채널 빌드](https://github.com/narupilot/narupilot/actions/runs/48966001488)에서 Linux와 ARM64/AGNOS 검증 후 [dev 사전 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-dev-124a01ad2e290ad8ef248119c890fc334b2d67d6)로 게시했습니다. 실기기와 폐루프 주행은 미검증입니다.
 
 ### 실제 패치 파일
 
