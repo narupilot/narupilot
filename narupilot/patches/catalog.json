@@ -308,6 +308,58 @@
           }
         }
       ]
+    },
+    {
+      "id": "vehicle-settings-completion",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/vehicle-settings-completion/1.0.0.patch",
+          "sha256": "be196ed79f24ce50a31c35db4cf59398dae02af4997bb3ce337e52dcd8f46ada",
+          "source_commit": "faf8cb1ebe521792b8714caf1a5ac9d23f0ac6fe",
+          "depends_on": [
+            "steering-angle-source@1.1.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "software-update-ui",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/software-update-ui/1.0.0.patch",
+          "sha256": "ed0853484b790d77b856033f1bf2373bc7a4550783b0c48dc8caf49b1f75ae8b",
+          "source_commit": "0b07b8a358fe49edc15ec4b825147ac41c4a04cf",
+          "depends_on": [
+            "runtime-channel-contract@1.0.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "steering-angle-engagement",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/steering-angle-engagement/1.0.0.patch",
+          "sha256": "64dc69912912e07c7576051b17af1027368b11a60dd278a48a94963e6ef759f9",
+          "source_commit": "448bc267443c57a5a403ff24c9ece480fcdadd09",
+          "depends_on": [
+            "vehicle-settings-completion@1.0.0",
+            "steering-angle-sunnylink@1.1.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {

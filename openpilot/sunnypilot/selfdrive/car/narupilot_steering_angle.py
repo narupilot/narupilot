@@ -109,6 +109,54 @@ class MdpsAngleSelector:
     return float(aligned)
 
 
+class EngagementMdpsSelector:
+  """Prepare MDPS in the background; commit preferences only while lateral is inactive.
+
+  The original stationary alignment, sensor bounds and fault checks are retained.
+  A failed selected source during lateral control remains a route fault.
+  """
+  def __init__(self):
+    self.candidate = MdpsAngleSelector(True)
+    self.selected = False
+    self.feedback_fault = False
+    self.ever_selected = False
+
+  @property
+  def rate(self) -> float:
+    return self.candidate.rate
+
+  def update(self, angle: float | None, stamp: int, state, lat_active: bool,
+             control_known: bool, requested: bool) -> float | None:
+    if self.feedback_fault:
+      return None
+
+    inactive = control_known and not lat_active
+    # Unknown control state must never authorize a source transition.
+    if self.candidate.failed and not self.selected and inactive and state.standstill:
+      self.candidate = MdpsAngleSelector(True)
+
+    aligned = None
+    # Do not discard the opportunity to align later when first seen moving.
+    # Once aligned, keep validating both sensors even while SAS is selected.
+    if self.candidate.offset is not None or (inactive and state.standstill):
+      aligned = self.candidate.update(angle, stamp, state, not inactive)
+
+    if self.selected and aligned is None:
+      if not inactive:
+        self.feedback_fault = True
+      self.selected = False
+      return None
+
+    if inactive:
+      if not requested:
+        self.selected = False
+      elif aligned is not None:
+        self.selected = True
+        self.ever_selected = True
+
+    return aligned if self.selected else None
+
+
 def publish_steering_state(state, aligned: float | None, rate: float, fault: bool):
   """Return a separate CarState; preserve the original interface/Panda safety inputs."""
   if aligned is None and not fault:
