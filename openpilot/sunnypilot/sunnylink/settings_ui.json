@@ -2171,6 +2171,34 @@
       "description": "",
       "items": [
         {
+          "key": "NarupilotSteeringAngleSource",
+          "widget": "multiple_button",
+          "title": "Steering Angle Source",
+          "description": "Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies while lateral control is inactive after stationary MDPS validation. Hardware safety continues to use SAS.",
+          "options": [
+            {
+              "value": "SAS",
+              "label": "SAS"
+            },
+            {
+              "value": "MDPS",
+              "label": "MDPS"
+            }
+          ],
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "hyundai_steering_angle_source_available",
+              "equals": true
+            }
+          ],
+          "enablement": [
+            {
+              "type": "offroad_only"
+            }
+          ]
+        },
+        {
           "key": "HyundaiLongitudinalTuning",
           "widget": "multiple_button",
           "title": "Custom Longitudinal Tuning",
