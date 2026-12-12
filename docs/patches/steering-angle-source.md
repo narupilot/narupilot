@@ -120,3 +120,28 @@ SAS/MDPS 실험 선호값 선택 및 저장. MDPS 실제 신호 해석, 제어 �
 - [`1.2.0.patch`](../../narupilot/patches/versions/steering-angle-source/1.2.0.patch)
 - SHA-256: `d3dab04efa980466f53eb2d7e1c7bd16bfc31f397c357c25cdc3c0279f352828`
 - 원본 커밋: `1c785241dd5da55888fe720dd41fefec49a46e34`
+
+<a id="version-1-2-1"></a>
+## 버전 1.2.1
+
+### 변경 사항
+
+버전 1.2.0의 조향각 소스 선택, SunnyLink 설정 및 횡방향 제어 비활성 구간 전환 기능을 `vehicle-ui@1.2.0` 기준으로 재기반화합니다. 조향 로직의 제품 동작은 변경하지 않습니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`.
+
+### 안전 영향
+
+1.2.0의 조향 피드백 선택, 센서 유효성·신선도 검사, 제어 활성 중 전환 금지와 오류 후 재선택 금지를 유지합니다. 새 조향 동작이나 안전 정책 변경은 없습니다. 차량별 신호와 실차 폐루프 검증 필요 조건도 그대로입니다.
+
+### 검증 결과
+
+수용된 `origin/upstream` 기준으로 갱신한 전체 `dev.series`를 plain `git am` 재생해 새 결과 트리 `0bd5043dfda988c16d98221bae5ed03da1efc24d`를 만들었습니다. 이 결과는 이 작업의 polished product tree와 일치하며 `patch_stack.py verify`를 통과했습니다. SunnyLink 연동, Linux CI 및 실기기·실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.2.1.patch`](../../narupilot/patches/versions/steering-angle-source/1.2.1.patch)
+- SHA-256: `2ee3f7801cf15a38729a28d4d3785bbad0ba756f88f4d17e1a5aa95114c4a4ea`
+- 원본 커밋: `b301e2e26d8893c41bd17ec0179f9db340eace5e`
