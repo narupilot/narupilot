@@ -1,0 +1,950 @@
+From b1740889bf3599d13a45d55dce758f41d07ab215 Mon Sep 17 00:00:00 2001
+From: SangUk Lee <dltkddnr04@icloud.com>
+Date: Sat, 12 Dec 2026 19:16:16 +0900
+Subject: [PATCH] Use native SAS feedback and qualify MDPS independently of SAS
+
+---
+ openpilot/cereal/custom.capnp                 |   9 +
+ openpilot/common/params_keys.h                |   2 +
+ openpilot/selfdrive/car/card.py               |  35 ++-
+ .../tests/test_narupilot_steering_angle.py    | 270 ++++++++++++++++++
+ openpilot/selfdrive/locationd/paramsd.py      |   2 +-
+ .../ui/mici/layouts/settings/vehicle.py       |  88 +++++-
+ .../selfdrive/car/narupilot_steering_angle.py | 170 +++++++++++
+ .../sunnypilot/sunnylink/athena/sunnylinkd.py |  20 ++
+ .../sunnylink/athena/tests/test_sunnylinkd.py |  35 +++
+ .../sunnypilot/sunnylink/capabilities.py      |   5 +
+ .../sunnypilot/sunnylink/settings_ui.json     |  28 ++
+ .../settings_ui_src/pages/vehicle.yaml        |  15 +
+ 12 files changed, 667 insertions(+), 12 deletions(-)
+ create mode 100644 openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py
+ create mode 100644 openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py
+
+diff --git a/openpilot/cereal/custom.capnp b/openpilot/cereal/custom.capnp
+index 93c0f62448613bc1f9d8c912333082362ed97008..2635c5bd36688351e213d1e571cc9c05ac74cc2b 100644
+--- a/openpilot/cereal/custom.capnp
++++ b/openpilot/cereal/custom.capnp
+@@ -453,6 +453,15 @@ struct BackupManagerSP @0xf98d843bfd7004a3 {
+ 
+ struct CarStateSP @0xb86e6369214c01c8 {
+   speedLimit @0 :Float32;
++  narupilotMdpsAngleDeg @1 :Float32;
++  narupilotMdpsAngleValid @2 :Bool;
++  narupilotMdpsAlignedDeg @3 :Float32;
++  narupilotMdpsSelected @4 :Bool;
++  narupilotSasAngleDeg @5 :Float32;
++  narupilotSasRateDeg @6 :Float32;
++  narupilotMdpsFeedbackFault @7 :Bool;
++  narupilotMdpsMinusSasDeg @8 :Float32;
++  narupilotMdpsDeltaValid @9 :Bool;
+ }
+ 
+ struct LiveMapDataSP @0xf416ec09499d9d19 {
+diff --git a/openpilot/common/params_keys.h b/openpilot/common/params_keys.h
+index 6427a6b1adfee6694b32fe21fd3658b280fd816a..f0cdcfb048afc2bb83b13bb389d3b1bc223886cc 100644
+--- a/openpilot/common/params_keys.h
++++ b/openpilot/common/params_keys.h
+@@ -177,6 +177,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
+     {"InteractivityTimeout", {PERSISTENT | BACKUP, INT, "0"}},
+     {"IsDevelopmentBranch", {CLEAR_ON_MANAGER_START, BOOL}},
+     {"IsNarupilotStable", {CLEAR_ON_MANAGER_START, BOOL}},
++    {"NarupilotSteeringAngleSource", {PERSISTENT | BACKUP, STRING, "SAS"}},
++    {"NarupilotMdpsRoute", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
+     {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},
+     {"LastGPSPositionFused", {PERSISTENT, STRING}},
+     {"LeadDepartAlert", {PERSISTENT | BACKUP, BOOL, "0"}},
+diff --git a/openpilot/selfdrive/car/card.py b/openpilot/selfdrive/car/card.py
+index fdb69fb660a7d5502b25a4e7ad136b6629601b19..398ff4fbd33c180e002c5f62c73690ac0ae9f5d6 100755
+--- a/openpilot/selfdrive/car/card.py
++++ b/openpilot/selfdrive/car/card.py
+@@ -1,4 +1,5 @@
+ #!/usr/bin/env python3
++import math
+ import os
+ import time
+ import threading
+@@ -21,6 +22,8 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
+ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
+ from openpilot.selfdrive.car.cruise import VCruiseHelper
+ from openpilot.selfdrive.car.helpers import convert_to_capnp
++from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (EngagementMdpsSelector, is_hyundai_steering_angle_car,
++                                                                       publish_steering_state, read_mdps_angle)
+ 
+ from openpilot.sunnypilot.mads.helpers import set_alternative_experience, set_car_specific_params
+ from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
+@@ -157,6 +160,12 @@ class Car:
+         else:
+           cloudlog.warning("Saved SecOC key is invalid")
+ 
++    self.mdps_supported = is_hyundai_steering_angle_car(self.CP)
++    self.mdps_selector = EngagementMdpsSelector()
++    self.mdps_requested = self.params.get("NarupilotSteeringAngleSource") == "MDPS"
++    # Sticky route marker: set before publishing any MDPS-derived carState.
++    self.mdps_route_marked = self.params.get_bool("NarupilotMdpsRoute")
++
+     # Write previous route's CarParams
+     prev_cp = self.params.get("CarParamsPersistent")
+     if prev_cp is not None:
+@@ -193,7 +202,6 @@ class Car:
+     # Update carState from CAN
+     CS, CS_SP = self.CI.update(can_list)
+     CS_SP = convert_to_capnp(CS_SP)
+-
+     # Update radar tracks from CAN
+     RD: structs.RadarDataT | None = self.RI.update(can_list)
+ 
+@@ -218,6 +226,30 @@ class Car:
+     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
+     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
+ 
++    if self.mdps_supported:
++      now_nanos = can_list[-1][0] if can_list else 0
++      angle, stamp = read_mdps_angle(self.CI, now_nanos)
++      CS_SP.narupilotSasAngleDeg = CS.steeringAngleDeg
++      CS_SP.narupilotSasRateDeg = CS.steeringRateDeg
++      if angle is not None:
++        CS_SP.narupilotMdpsAngleDeg = angle
++        CS_SP.narupilotMdpsAngleValid = True
++        # Signed diagnostic only. The selector never reads this difference.
++        if math.isfinite(CS.steeringAngleDeg):
++          CS_SP.narupilotMdpsMinusSasDeg = angle - CS.steeringAngleDeg
++          CS_SP.narupilotMdpsDeltaValid = True
++      control_known = self.sm.all_checks(['carControl'])
++      lat_active = self.CC_prev.latActive or self.sm['carControl'].latActive
++      measurement = self.mdps_selector.update(angle, stamp, CS, lat_active, control_known, self.mdps_requested)
++      if self.mdps_selector.ever_selected and not self.mdps_route_marked:
++        self.params.put_bool("NarupilotMdpsRoute", True, block=True)
++        self.mdps_route_marked = True
++      if measurement is not None:
++        CS_SP.narupilotMdpsAlignedDeg = measurement
++        CS_SP.narupilotMdpsSelected = True
++      CS_SP.narupilotMdpsFeedbackFault = self.mdps_selector.feedback_fault
++      CS = publish_steering_state(CS, measurement, self.mdps_selector.rate, self.mdps_selector.feedback_fault)
++
+     return CS, CS_SP, RD
+ 
+   def state_publish(self, CS: car.CarState, CS_SP: custom.CarStateSP, RD: structs.RadarDataT | None):
+@@ -298,6 +330,7 @@ class Car:
+   def params_thread(self, evt):
+     while not evt.is_set():
+       self.is_metric = self.params.get_bool("IsMetric")
++      self.mdps_requested = self.params.get("NarupilotSteeringAngleSource") == "MDPS"
+       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+ 
+       # sunnypilot
+diff --git a/openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py b/openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..20c01ce8f4e0c16d4f42f5249135601ac0edb4db
+--- /dev/null
++++ b/openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py
+@@ -0,0 +1,270 @@
++from types import SimpleNamespace
++
++from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (
++  ALIGNMENT_SAMPLES, EngagementMdpsSelector, MdpsAngleSelector, publish_steering_state, read_mdps_angle,
++)
++from opendbc.car import Bus
++from opendbc.car.structs import car
++
++
++def state(angle=0.0, rate=0.0, **overrides):
++  values = dict(steeringAngleDeg=angle, steeringRateDeg=rate, canValid=True,
++                steerFaultTemporary=False, steerFaultPermanent=False,
++                standstill=True, steeringPressed=False)
++  values.update(overrides)
++  return SimpleNamespace(**values)
++
++
++def prime_selector(selector, angle=-12.3, sas=float("nan"), sas_rate=float("nan")):
++  result = None
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    result = selector.update(angle, i * 10_000_000, state(sas, sas_rate), False)
++  return result
++
++
++def test_mdps_selection_uses_absolute_native_angle_and_ignores_sas_values():
++  selector = MdpsAngleSelector(True)
++  selected = prime_selector(selector)
++  assert selected == -12.3
++  assert selector.rate == 0.0
++
++  # A nonsensical SAS value and rate must not offset or veto MDPS feedback.
++  selected = selector.update(-11.8, (ALIGNMENT_SAMPLES + 1) * 10_000_000,
++                             state(float("nan"), float("nan")), True)
++  assert selected == -11.8
++  assert abs(selector.rate - 50.0) < 1e-6
++  selected = selector.update(-12.0, (ALIGNMENT_SAMPLES + 2) * 10_000_000,
++                             state(500.0, -500.0), True)
++  assert selected == -12.0
++  assert abs(selector.rate - (-20.0)) < 1e-6
++
++
++def test_mdps_requires_fifty_stable_stationary_samples():
++  selector = MdpsAngleSelector(True)
++  for i in range(1, ALIGNMENT_SAMPLES):
++    assert selector.update(4.25, i * 10_000_000, state(100.0), False) is None
++  assert selector.update(4.25, ALIGNMENT_SAMPLES * 10_000_000, state(-100.0), False) == 4.25
++
++  unstable = MdpsAngleSelector(True)
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    angle = 1.0 if i % 2 else 1.6
++    assert unstable.update(angle, i * 10_000_000, state(), False) is None
++
++  within_spread = MdpsAngleSelector(True)
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    angle = 4.0 if i % 2 else 4.4
++    selected = within_spread.update(angle, i * 10_000_000, state(), False)
++  # Even within the spread, rapid motion is not a stationary wheel.
++  assert selected is None
++
++  moving = MdpsAngleSelector(True)
++  assert moving.update(0.0, 10_000_000, state(standstill=False), False) is None
++  for i in range(2, ALIGNMENT_SAMPLES + 2):
++    assert moving.update(0.0, i * 10_000_000, state(), False) is None
++
++
++def test_mdps_derivative_uses_signed_native_angle_difference():
++  selector = MdpsAngleSelector(True)
++  prime_selector(selector, angle=0.0, sas=0.0, sas_rate=0.0)
++  stamp = ALIGNMENT_SAMPLES * 10_000_000
++  assert selector.update(0.4, stamp + 10_000_000, state(), True) == 0.4
++  assert abs(selector.rate - 40.0) < 1e-6
++  assert selector.update(-0.1, stamp + 20_000_000, state(), True) == -0.1
++  assert abs(selector.rate - (-50.0)) < 1e-6
++
++
++def test_mdps_rejects_nonfinite_values_and_bad_source_state():
++  for bad_angle in (float("nan"), float("inf"), float("-inf")):
++    selector = MdpsAngleSelector(True)
++    for i in range(1, ALIGNMENT_SAMPLES):
++      selector.update(0.0, i * 10_000_000, state(), False)
++    assert selector.update(bad_angle, ALIGNMENT_SAMPLES * 10_000_000, state(), False) is None
++
++  for bad_state in (state(canValid=False), state(steerFaultTemporary=True),
++                    state(steerFaultPermanent=True)):
++    selector = MdpsAngleSelector(True)
++    assert prime_selector(selector, angle=1.0) == 1.0
++    assert selector.update(1.0, (ALIGNMENT_SAMPLES + 1) * 10_000_000,
++                           bad_state, True) is None
++    assert selector.feedback_fault
++
++
++def test_mdps_rejects_repeated_or_discontinuous_timestamps_and_excessive_rate():
++  # Reusing a timestamp with a changed measurement is inconsistent feedback.
++  repeated = MdpsAngleSelector(True)
++  prime_selector(repeated, angle=2.0)
++  stamp = ALIGNMENT_SAMPLES * 10_000_000
++  assert repeated.update(2.5, stamp, state(), True) is None
++  assert repeated.feedback_fault
++
++  # An exact duplicate is ignored without changing the derivative baseline.
++  duplicate = MdpsAngleSelector(True)
++  prime_selector(duplicate, angle=2.0)
++  assert duplicate.update(2.0, stamp, state(), True) == 2.0
++  assert duplicate.rate == 0.0
++  assert duplicate.update(2.1, stamp + 10_000_000, state(), True) == 2.1
++  assert abs(duplicate.rate - 10.0) < 1e-6
++
++  # A timestamp gap beyond the accepted sample interval breaks continuity.
++  discontinuous = MdpsAngleSelector(True)
++  prime_selector(discontinuous, angle=2.0)
++  assert discontinuous.update(2.0, stamp + 60_000_000, state(), True) is None
++  assert discontinuous.feedback_fault
++
++  # 10.17 degrees in 10 ms is greater than the 1016 deg/s limit.
++  fast = MdpsAngleSelector(True)
++  prime_selector(fast, angle=0.0)
++  assert fast.update(10.17, stamp + 10_000_000, state(), True) is None
++  assert fast.feedback_fault
++
++
++def test_mdps_parser_rejects_sentinels_nonfinite_and_stale_samples():
++  signal = "MDPS_EstStrAnglVal"
++  parser = SimpleNamespace(ts_nanos={"MDPS": {signal: 100_000_000}},
++                           vl={"MDPS": {signal: -12.3}})
++  interface = SimpleNamespace(can_parsers={Bus.pt: parser})
++  assert read_mdps_angle(interface, 120_000_000) == (-12.3, 100_000_000)
++  assert read_mdps_angle(interface, 200_000_000) == (None, 0)
++  for bad in (3276.6, 3276.7, float("nan"), float("inf"), float("-inf")):
++    parser.vl["MDPS"][signal] = bad
++    assert read_mdps_angle(interface, 120_000_000) == (None, 0)
++
++
++def test_engagement_never_changes_source_while_active_or_control_unknown():
++  for lat_active, control_known in ((True, True), (False, False)):
++    selector = EngagementMdpsSelector()
++    for i in range(1, ALIGNMENT_SAMPLES + 1):
++      assert selector.update(3.0, i * 10_000_000, state(), lat_active,
++                             control_known, True) is None
++    assert not selector.selected
++    assert not selector.ever_selected
++
++  # A background candidate prepared while inactive cannot be committed after
++  # control becomes active or unknown.
++  selector = EngagementMdpsSelector()
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    result = selector.update(3.0, i * 10_000_000, state(), False, True, False)
++  assert result is None
++  stamp = (ALIGNMENT_SAMPLES + 1) * 10_000_000
++  assert selector.update(3.0, stamp, state(), True, True, True) is None
++  assert not selector.selected
++  assert selector.update(3.0, stamp + 10_000_000, state(), False, False, True) is None
++  assert not selector.selected
++
++
++def test_sas_default_and_no_late_activation():
++  assert MdpsAngleSelector(False).update(0.0, 10_000_000, state(), False) is None
++  selector = MdpsAngleSelector(True)
++  assert selector.update(0.0, 10_000_000, state(), True) is None
++  for i in range(2, ALIGNMENT_SAMPLES + 2):
++    assert selector.update(0.0, i * 10_000_000, state(), False) is None
++
++
++def test_no_activation_after_moving_without_mdps():
++  selector = MdpsAngleSelector(True)
++  moving = state(standstill=False)
++  assert selector.update(None, 0, moving, False) is None
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    assert selector.update(0.0, i * 10_000_000, state(), False) is None
++
++
++def test_engagement_switch_while_moving_after_stationary_qualification():
++  selector = EngagementMdpsSelector()
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    assert selector.update(0.4, i * 10_000_000, state(), False, True, False) is None
++  moving = state(standstill=False)
++  stamp = (ALIGNMENT_SAMPLES + 1) * 10_000_000
++  # Active and unknown control states cannot commit the warmed MDPS source.
++  assert selector.update(0.4, stamp, moving, True, True, True) is None
++  assert selector.update(0.4, stamp + 10_000_000, moving, False, False, True) is None
++  assert not selector.selected
++  assert selector.update(0.4, stamp + 20_000_000, moving, False, True, True) == 0.4
++  assert selector.selected and selector.ever_selected
++  # Once selected, MDPS remains selected while lateral control is active.
++  assert selector.update(0.4, stamp + 30_000_000, moving, True, True, False) == 0.4
++  assert selector.selected
++
++
++def test_engagement_switch_requires_stationary_qualification():
++  selector = EngagementMdpsSelector()
++  moving = state(standstill=False)
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    assert selector.update(0.4, i * 10_000_000, moving, False, True, True) is None
++  for i in range(ALIGNMENT_SAMPLES + 1, 2 * ALIGNMENT_SAMPLES + 1):
++    aligned = selector.update(0.4, i * 10_000_000, state(), False, True, True)
++  assert aligned == 0.4
++  assert selector.selected
++  stamp = 2 * ALIGNMENT_SAMPLES * 10_000_000
++  assert selector.update(None, 0, moving, True, True, False) is None
++  assert selector.feedback_fault
++  assert selector.update(0.4, stamp + 10_000_000, moving, False, True, True) is None
++  assert selector.feedback_fault
++
++
++def test_active_mdps_failure_latches_until_known_inactive_sas_request():
++  raw = car.CarState.new_message(steeringAngleDeg=1.25, steeringRateDeg=-2.0)
++  selector = EngagementMdpsSelector()
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    result = selector.update(0.0, i * 10_000_000, state(), False, True, True)
++  assert result == 0.0
++  assert selector.selected
++
++  stamp = (ALIGNMENT_SAMPLES + 1) * 10_000_000
++  assert selector.update(None, 0, state(), True, True, True) is None
++  assert selector.feedback_fault
++  failed_state = publish_steering_state(raw, None, 0.0, selector.feedback_fault)
++  assert failed_state.steerFaultTemporary
++  assert failed_state.steeringAngleDeg == raw.steeringAngleDeg
++  assert failed_state.steeringRateDeg == raw.steeringRateDeg
++  assert selector.update(0.0, stamp, state(), False, False, True) is None
++  assert selector.feedback_fault
++  assert selector.update(0.0, stamp + 10_000_000, state(), False, True, True) is None
++  assert selector.feedback_fault
++
++  # Confirmed inactive SAS restores native feedback. MDPS stays locked for the route.
++  assert selector.update(0.0, stamp + 20_000_000, state(), False, True, False) is None
++  assert not selector.feedback_fault
++  assert not selector.selected
++  assert publish_steering_state(raw, None, 0.0, selector.feedback_fault) is raw
++  assert selector.update(0.0, stamp + 30_000_000, state(), False, True, True) is None
++  assert selector.update(0.0, stamp + 40_000_000, state(), False, True, True) is None
++  assert not selector.selected
++
++
++def test_published_state_preserves_raw_sas_identity_and_fault_inputs():
++  clean = car.CarState.new_message(steeringAngleDeg=-2.0, steeringRateDeg=1.5)
++  clean_output = publish_steering_state(clean, -2.5, -1.0, False)
++  assert clean_output.steeringAngleDeg == -2.5
++  assert clean_output.steeringRateDeg == -1.0
++  assert clean.steeringAngleDeg == -2.0
++  assert clean.steeringRateDeg == 1.5
++  assert not clean.steerFaultTemporary and not clean.steerFaultPermanent
++
++  raw = car.CarState.new_message(steeringAngleDeg=12.0, steeringRateDeg=3.0,
++                                 steerFaultTemporary=True, steerFaultPermanent=True)
++  assert publish_steering_state(raw, None, 0.0, False) is raw
++
++  output = publish_steering_state(raw, -12.5, -4.0, False)
++  assert output.steeringAngleDeg == -12.5
++  assert output.steeringRateDeg == -4.0
++  assert output.steerFaultTemporary and output.steerFaultPermanent
++  assert raw.steeringAngleDeg == 12.0
++  assert raw.steeringRateDeg == 3.0
++
++  failed = publish_steering_state(raw, None, 0.0, True)
++  assert failed.steerFaultTemporary and failed.steerFaultPermanent
++  assert failed.steeringAngleDeg == raw.steeringAngleDeg
++  assert failed.steeringRateDeg == raw.steeringRateDeg
++
++
++def test_unselected_mdps_loss_never_changes_native_sas_state():
++  selector = EngagementMdpsSelector()
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    assert selector.update(12.0, i * 10_000_000, state(), False, True, False) is None
++  assert selector.candidate.ready
++  for temporary, permanent in ((False, False), (True, False), (False, True)):
++    raw = car.CarState.new_message(steeringAngleDeg=-8.75, steeringRateDeg=4.0,
++                                   steerFaultTemporary=temporary, steerFaultPermanent=permanent)
++    value = selector.update(None, 0, raw, True, True, False)
++    assert value is None and not selector.feedback_fault and not selector.ever_selected
++    assert publish_steering_state(raw, value, selector.rate, selector.feedback_fault) is raw
+diff --git a/openpilot/selfdrive/locationd/paramsd.py b/openpilot/selfdrive/locationd/paramsd.py
+index 18215c67b93ef90aaa4d78c19971c61d1f4dfe34..630e392733710d2779c2296b5de0820e33653636 100755
+--- a/openpilot/selfdrive/locationd/paramsd.py
++++ b/openpilot/selfdrive/locationd/paramsd.py
+@@ -268,7 +268,7 @@ def main():
+       msg = learner.get_msg(sm.all_checks(), debug=DEBUG)
+ 
+       msg_dat = msg.to_bytes()
+-      if sm.frame % 1200 == 0:  # once a minute
++      if sm.frame % 1200 == 0 and not params.get_bool("NarupilotMdpsRoute"):  # preserve SAS cache after any MDPS use
+         params.put("LiveParametersV2", msg_dat)
+ 
+       pm.send('vehicleParameters', msg_dat)
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+index 41b702c85f502ee55455af27ceb00222740c8cc4..8742f9278a8097d8c1e2c53197775941f473ab7a 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+@@ -12,9 +12,18 @@ from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import In
+ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigToggle, GreyBigButton
+ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
+ from openpilot.selfdrive.ui.ui_state import ui_state
++from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
+ from openpilot.system.ui.lib.application import gui_app
+ from openpilot.system.ui.widgets.scroller import NavScroller
+ 
++STEERING_ANGLE_SOURCE_PARAM = "NarupilotSteeringAngleSource"
++STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
++
++
++def steering_angle_preference(value: str | None) -> str:
++  return value if value in STEERING_ANGLE_SOURCES else "SAS"
++
++
+ def offroad():
+   return ui_state.is_offroad() and not ui_state.ignition and not ui_state.engaged
+ 
+@@ -42,6 +51,40 @@ def param_on(key):
+   return bool(ui_state.params.get(key, return_default=True))
+ 
+ 
++def source_menu_visible():
++  cp = ui_state.CP
++  bundle = ui_state.params.get("CarPlatformBundle")
++  brand = cp.brand if cp is not None else (bundle.get("brand", "") if bundle else "")
++  return not brand or brand == "hyundai"
++
++
++def source_change_allowed():
++  if not is_hyundai_steering_angle_car(ui_state.CP):
++    return False
++  if not ui_state.ignition and ui_state.is_offroad():
++    return True
++  return (ui_state.sm.all_checks(['carControl']) and ui_state.received_since_started('carControl')
++          and not ui_state.sm['carControl'].latActive)
++
++
++def source_status():
++  cp = ui_state.CP
++  if cp is None:
++    return "Start vehicle to identify"
++  if not is_hyundai_steering_angle_car(cp):
++    return "Vehicle not supported"
++  if not source_change_allowed():
++    return "Disengage lateral control"
++  if ui_state.started and ui_state.sm.all_checks(['carStateSP']):
++    state = ui_state.sm['carStateSP']
++    if state.narupilotMdpsFeedbackFault:
++      return "Sensor fault; restart required"
++    requested = steering_angle_preference(ui_state.params.get(STEERING_ANGLE_SOURCE_PARAM))
++    selected = "MDPS" if state.narupilotMdpsSelected else "SAS"
++    return f"Active: {selected}" if selected == requested else f"Pending: {requested}"
++  return "Applies when validated"
++
++
+ class SettingToggle(BigToggle):
+   def __init__(self, title, key, allowed=offroad, description="", integer=False):
+     self._key = key
+@@ -250,10 +293,11 @@ class TorquePage(VehicleSettingsPage):
+     with open(BASEDIR + "/openpilot/sunnypilot/selfdrive/controls/lib/latcontrol_torque_versions.json") as f:
+       versions = json.load(f)
+     choices = [("default (v1.0)", None)] + [(label, float(info["version"])) for label, info in versions.items()]
++    tune_version = SettingMultiChoice("torque tune version", "TorqueControlTune", choices, allowed)
+     self._scroller.add_widgets([
+       SettingToggle("lateral jerk torque controller", "LateralJerkTorqueController",
+                     lambda: allowed() and not param_on("NeuralNetworkLateralControl")),
+-      SettingMultiChoice("torque tune version", "TorqueControlTune", choices, allowed),
++      tune_version,
+       SettingToggle("self-tune", "LiveTorqueParamsToggle", allowed),
+       SettingToggle("less restrictive self-tune", "LiveTorqueParamsRelaxedToggle",
+                     lambda: allowed() and param_on("LiveTorqueParamsToggle")),
+@@ -267,12 +311,21 @@ class TorquePage(VehicleSettingsPage):
+ class SteeringLayoutMici(VehicleSettingsPage):
+   def __init__(self):
+     super().__init__()
++    source = SettingChoice("steering angle source", STEERING_ANGLE_SOURCE_PARAM,
++                           [(value, value) for value in STEERING_ANGLE_SOURCES],
++                           source_change_allowed,
++                           description="Experimental. Disengage lateral control to change. MDPS requires prior stationary MDPS validation.")
++    source.set_visible(source_menu_visible)
++    self._source_notice = GreyBigButton("", source_status())
++    self._source_notice.set_visible(source_menu_visible)
+     min_speed = SettingRange("minimum blinker pause speed", "BlinkerMinLateralControlSpeed", 0, 255, 5,
+                              suffix=lambda: " km/h" if ui_state.is_metric else " mph")
+     delay = SettingRange("post-blinker delay", "BlinkerLateralReengageDelay", 0, 10, suffix=lambda: " s")
+     min_speed.set_visible(lambda: param_on("BlinkerPauseLateralControl"))
+     delay.set_visible(lambda: param_on("BlinkerPauseLateralControl"))
+     self._scroller.add_widgets([
++      source,
++      self._source_notice,
+       SettingToggle("modular assistive driving system", "Mads", lambda: offroad() and ui_state.CP is not None),
+       submenu("customize MADS", MadsPage(), lambda: offroad() and param_on("Mads")),
+       submenu("customize lane change", LaneChangePage()),
+@@ -288,6 +341,12 @@ class SteeringLayoutMici(VehicleSettingsPage):
+       SettingToggle("lane departure warnings", "IsLdwEnabled"),
+     ])
+ 
++  def _update_state(self):
++    super()._update_state()
++    status = source_status()
++    if status != self._source_notice.get_value():
++      self._source_notice.set_value(status)
++
+ 
+ class CruiseLayoutMici(VehicleSettingsPage):
+   def __init__(self):
+@@ -296,9 +355,21 @@ class CruiseLayoutMici(VehicleSettingsPage):
+     initial.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
+     initial.set_enabled(offroad)
+     self._initial_speed = initial
++    personality = SettingMultiChoice("driving personality", "LongitudinalPersonality",
++                                     [("aggressive", 0), ("standard", 1), ("relaxed", 2)],
++                                     lambda: offroad() and ui_state.has_longitudinal_control)
++    long_press = SettingMultiChoice("long press increment", "CustomAccLongPressIncrement", [("1", 1), ("5", 5), ("10", 10)],
++                                    lambda: offroad() and custom_acc_allowed() and param_on("CustomAccIncrementsEnabled"))
++    speed_limit_mode = SettingChoice("speed limit assist mode", "SpeedLimitMode",
++                                     [("off", 0), ("info", 1), ("warning", 2), ("assist", 3)],
++                                     option_allowed=lambda value: value != 3 or assist_allowed())
++    speed_limit_source = SettingChoice("speed limit source", "SpeedLimitPolicy",
++                                       [("car only", 0), ("map only", 1), ("car priority", 2),
++                                        ("map priority", 3), ("combined", 4)])
++    speed_limit_offset = SettingMultiChoice("speed limit offset", "SpeedLimitOffsetType",
++                                            [("off", 0), ("fixed", 1), ("percent", 2)])
+     self._scroller.add_widgets([
+-      SettingMultiChoice("driving personality", "LongitudinalPersonality", [("aggressive", 0), ("standard", 1), ("relaxed", 2)],
+-                    lambda: offroad() and ui_state.has_longitudinal_control),
++      personality,
+       initial,
+       SettingToggle("disengage cruise on accelerator", "DisengageOnAccelerator"),
+       SettingToggle("intelligent cruise button management", "IntelligentCruiseButtonManagement",
+@@ -309,13 +380,10 @@ class CruiseLayoutMici(VehicleSettingsPage):
+       SettingToggle("custom ACC speed increments", "CustomAccIncrementsEnabled", lambda: offroad() and custom_acc_allowed()),
+       SettingRange("short press increment", "CustomAccShortPressIncrement", 1, 10,
+                    allowed=lambda: offroad() and custom_acc_allowed() and param_on("CustomAccIncrementsEnabled")),
+-      SettingMultiChoice("long press increment", "CustomAccLongPressIncrement", [("1", 1), ("5", 5), ("10", 10)],
+-                    lambda: offroad() and custom_acc_allowed() and param_on("CustomAccIncrementsEnabled")),
+-      SettingChoice("speed limit assist mode", "SpeedLimitMode",
+-                    [("off", 0), ("info", 1), ("warning", 2), ("assist", 3)], option_allowed=lambda value: value != 3 or assist_allowed()),
+-      SettingChoice("speed limit source", "SpeedLimitPolicy",
+-                    [("car only", 0), ("map only", 1), ("car priority", 2), ("map priority", 3), ("combined", 4)]),
+-      SettingMultiChoice("speed limit offset", "SpeedLimitOffsetType", [("off", 0), ("fixed", 1), ("percent", 2)]),
++      long_press,
++      speed_limit_mode,
++      speed_limit_source,
++      speed_limit_offset,
+       SettingRange("speed limit offset value", "SpeedLimitValueOffset", -30, 30,
+                    allowed=lambda: offroad() and param_on("SpeedLimitOffsetType"),
+                    suffix=lambda: "%" if ui_state.params.get("SpeedLimitOffsetType") == 2 else (" km/h" if ui_state.is_metric else " mph")),
+diff --git a/openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py b/openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c22d73e29b434dc439edaa553c6e8778bc239d38
+--- /dev/null
++++ b/openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py
+@@ -0,0 +1,170 @@
++import math
++from collections import deque
++
++from opendbc.car import Bus
++from opendbc.car.hyundai.values import HyundaiFlags
++from opendbc.car.structs import car
++
++
++# Experimental limits: require bench/replay and vehicle validation before release.
++MAX_SAMPLE_AGE_NS = 50_000_000
++MAX_ALIGNMENT_SPREAD_DEG = 0.5
++# Upper representable physical rate in the pinned Hyundai CAN FD DBC (deg/s).
++MAX_RATE_DEG_S = 1016.0
++ALIGNMENT_SAMPLES = 50
++
++
++def is_hyundai_steering_angle_car(car_params) -> bool:
++  """Initial implementation: Hyundai-family CAN FD torque steering only."""
++  return (car_params is not None and car_params.brand == "hyundai"
++          and bool(car_params.flags & HyundaiFlags.CANFD)
++          and car_params.steerControlType == car.CarParams.SteerControlType.torque)
++
++
++def read_mdps_angle(car_interface, now_nanos: int) -> tuple[float | None, int]:
++  """Read the already checksum/counter-checked MDPS frame without adding a CAN check."""
++  parser = car_interface.can_parsers.get(Bus.pt)
++  if parser is None:
++    return None, 0
++  signal = "MDPS_EstStrAnglVal"
++  stamp = parser.ts_nanos.get("MDPS", {}).get(signal, 0)
++  angle = parser.vl.get("MDPS", {}).get(signal)
++  if (not stamp or not 0 <= now_nanos - stamp <= MAX_SAMPLE_AGE_NS
++      or angle is None or not math.isfinite(angle) or not -3276.8 <= angle <= 3276.5):
++    return None, 0
++  return float(angle), stamp
++
++
++class MdpsAngleSelector:
++  """Select one route-local source for the published vehicle state.
++
++  Keep the original interface state for vehicle-specific fault prevention.
++  Never enable the alternate measurement after lateral engagement or movement.
++  """
++  def __init__(self, requested: bool):
++    self.requested = requested
++    self.samples = deque(maxlen=ALIGNMENT_SAMPLES)
++    self.ready = False
++    self.failed = False
++    self.engaged_once = False
++    self.active_once = False
++    self.feedback_fault = False
++    self.previous_angle: float | None = None
++    self.previous_stamp = 0
++    self.rate = 0.0
++
++  def _fail(self):
++    self.failed = True
++    self.feedback_fault = self.active_once and self.engaged_once
++
++  def update(self, angle: float | None, stamp: int, state, lat_active: bool) -> float | None:
++    self.engaged_once |= lat_active
++    if not self.requested or self.failed:
++      return None
++
++    if not self.ready and (self.engaged_once or not state.standstill):
++      self._fail()
++      return None
++
++    valid = (angle is not None and math.isfinite(angle) and -3276.8 <= angle <= 3276.5
++             and stamp > 0 and state.canValid and not state.steerFaultTemporary and not state.steerFaultPermanent)
++    if not valid or (not self.ready and state.steeringPressed):
++      if self.ready:
++        self._fail()
++      else:
++        self.samples.clear()
++        self.previous_angle = None
++        self.rate = 0.0
++      return None
++
++    if self.previous_angle is not None:
++      elapsed = stamp - self.previous_stamp
++      if elapsed == 0 and angle == self.previous_angle:
++        return angle if self.ready else None
++      if not 0 < elapsed <= MAX_SAMPLE_AGE_NS:
++        self._fail()
++        return None
++      self.rate = (angle - self.previous_angle) / (elapsed * 1e-9)
++      if not math.isfinite(self.rate) or abs(self.rate) > MAX_RATE_DEG_S:
++        self._fail()
++        return None
++    self.previous_stamp = stamp
++    self.previous_angle = angle
++
++    if not self.ready:
++      # A stationary wheel need not be centered. Never zero or offset it against SAS.
++      if abs(self.rate) > 1.0:
++        self.samples.clear()
++        return None
++      self.samples.append(angle)
++      if len(self.samples) < ALIGNMENT_SAMPLES or max(self.samples) - min(self.samples) > MAX_ALIGNMENT_SPREAD_DEG:
++        return None
++      self.ready = True
++    self.active_once = True
++    return float(angle)
++
++
++class EngagementMdpsSelector:
++  """Prepare MDPS in the background; commit preferences only while lateral is inactive.
++
++  The stationary MDPS stability check, sensor bounds and fault checks are retained.
++  A failed selected source during lateral control remains a route fault.
++  """
++  def __init__(self):
++    self.candidate = MdpsAngleSelector(True)
++    self.selected = False
++    self.feedback_fault = False
++    self.ever_selected = False
++    self.route_fault = False
++
++  @property
++  def rate(self) -> float:
++    return self.candidate.rate
++
++  def update(self, angle: float | None, stamp: int, state, lat_active: bool,
++             control_known: bool, requested: bool) -> float | None:
++    inactive = control_known and not lat_active
++    if self.route_fault:
++      # Restore native SAS fault semantics only after a confirmed disengagement.
++      # Never re-enable a failed MDPS source during this route.
++      if inactive and not requested:
++        self.feedback_fault = False
++      return None
++    # Unknown control state must never authorize a source transition.
++    if self.candidate.failed and not self.selected and inactive and state.standstill:
++      self.candidate = MdpsAngleSelector(True)
++
++    measurement = None
++    # Do not discard the opportunity to qualify later when first seen moving.
++    # Warm up only the independent MDPS measurement while SAS is selected.
++    if self.candidate.ready or (inactive and state.standstill):
++      measurement = self.candidate.update(angle, stamp, state, not inactive)
++
++    if self.selected and measurement is None:
++      if not inactive:
++        self.route_fault = True
++        self.feedback_fault = True
++      self.selected = False
++      return None
++
++    if inactive:
++      if not requested:
++        self.selected = False
++      elif measurement is not None:
++        self.selected = True
++        self.ever_selected = True
++
++    return measurement if self.selected else None
++
++
++def publish_steering_state(state, measurement: float | None, rate: float, fault: bool):
++  """Return a separate CarState; preserve the original interface/Panda safety inputs."""
++  if measurement is None and not fault:
++    return state
++  result = state.as_reader().as_builder()
++  if measurement is not None:
++    result.steeringAngleDeg = measurement
++    result.steeringRateDeg = rate
++  if fault:
++    result.steerFaultTemporary = True
++  return result
+diff --git a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+index 6ce1f1d8012580885bf22ee3345865b49c4c9cd4..0b3c019129dec4efce489db7f0f3026ca3cb6405 100755
+--- a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+@@ -59,6 +59,9 @@ BLOCKED_PARAMS = {
+   "GithubSshKeys",   # Direct SSH key injection
+   "HasAcceptedTerms",
+   "HasAcceptedTermsSP",
++  "IsOffroad",  # Manager-owned state, not a remote setting
++  "IsEngaged",  # Manager-owned state, not a remote setting
++  "NarupilotMdpsRoute",  # Route-owned state, not a remote setting
+   "OnroadCycleRequested",      # Prevent remote cycle trigger
+   "ParamsVersion",         # Device-managed version counter
+ }
+@@ -249,6 +252,23 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
+       continue
+ 
+     try:
++      if key == "NarupilotSteeringAngleSource":
++        # Fail closed when manager state is unknown or onroad. This is a saved
++        # preference only; it must not switch active steering inputs.
++        if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
++          cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires offroad")
++          continue
++        if not generate_capabilities(params)["hyundai_steering_angle_source_available"]:
++          cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires Hyundai vehicle")
++          continue
++        raw_value = base64.b64decode(value, validate=True)
++        if compression:
++          raw_value = gzip.decompress(raw_value)
++        if raw_value not in (b"SAS", b"MDPS"):
++          cloudlog.warning("sunnylinkd.saveParams: invalid steering angle preference")
++          continue
++        params.put(key, raw_value.decode("ascii"), block=True)
++        continue
+       save_param_from_base64_encoded_string(key, value, compression)
+     except Exception as e:
+       cloudlog.error(f"sunnylinkd.saveParams.exception {e}")
+diff --git a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+index 9540d8329d6f370825fadd5eaa91254f2441961c..9c6cc6b008e85dc07b8a5fb4ad8d9de5d607defb 100644
+--- a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+@@ -4,6 +4,10 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
+ This file is part of sunnypilot and is licensed under the MIT License.
+ See the LICENSE.md file in the root directory for more details.
+ """
++import base64
++import gzip
++from unittest.mock import MagicMock, patch
++
+ from openpilot.sunnypilot.sunnylink.athena import sunnylinkd
+ from openpilot.common.test import OpenpilotTestCase
+ 
+@@ -58,3 +62,34 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
+     assert len(self.saved_params) == 1
+     assert self.saved_params[0][0] == "SpeedLimitOffset"
+     assert self.saved_params[0][1] == "10"
++
++  def test_steering_angle_source_remote(self):
++    key = "NarupilotSteeringAngleSource"
++    for offroad, engaged, available, raw, compressed, expected in (
++      (True, False, True, b"MDPS", False, True),
++      (True, False, True, b"SAS", True, True),
++      (False, False, True, b"MDPS", False, False),
++      (None, False, True, b"MDPS", False, False),
++      (True, True, True, b"MDPS", False, False),
++      (True, False, True, b"invalid", False, False),
++      (True, False, False, b"MDPS", False, False),
++    ):
++      mock_params = MagicMock()
++      mock_params.get.side_effect = lambda name, offroad=offroad: offroad if name == "IsOffroad" else 0
++      mock_params.get_bool.return_value = engaged
++      payload = base64.b64encode(gzip.compress(raw) if compressed else raw).decode()
++      with (patch.object(sunnylinkd, "params", mock_params),
++            patch.object(sunnylinkd, "generate_capabilities", return_value={"hyundai_steering_angle_source_available": available})):
++        sunnylinkd.saveParams({key: payload}, compression=compressed)
++      writes = [call for call in mock_params.put.call_args_list if call.args[0] == key]
++      if expected:
++        assert len(writes) == 1
++        assert writes[0].args == (key, raw.decode())
++        assert writes[0].kwargs == {"block": True}
++      else:
++        assert not writes
++    assert not self.saved_params
++
++  def test_manager_state_not_remotely_writable(self):
++    sunnylinkd.saveParams({"IsOffroad": "MQ==", "IsEngaged": "MA==", "NarupilotMdpsRoute": "MQ=="})
++    assert not self.saved_params
+diff --git a/openpilot/sunnypilot/sunnylink/capabilities.py b/openpilot/sunnypilot/sunnylink/capabilities.py
+index 438dca38076a7d6eedf9e989c50cf4d79a9c59f1..2cc01220b8c56d92d5d7612e63630d3361a9680e 100644
+--- a/openpilot/sunnypilot/sunnylink/capabilities.py
++++ b/openpilot/sunnypilot/sunnylink/capabilities.py
+@@ -14,6 +14,7 @@ from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
+ from opendbc.sunnypilot.car.interfaces import has_bsm
+ from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
+ from openpilot.common.params import Params
++from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
+ from openpilot.common.swaglog import cloudlog
+ from openpilot.common.hardware import HARDWARE
+ 
+@@ -44,6 +45,7 @@ CAPABILITY_FIELDS = (
+   "device_type",
+   "subaru_has_sng",
+   "hyundai_alpha_long_available",
++  "hyundai_steering_angle_source_available",
+   "toyota_tss2",
+   "custom_model_active",
+ )
+@@ -68,6 +70,7 @@ CAPABILITY_LABELS: dict[str, str] = {
+   "device_type": "Device type",
+   "subaru_has_sng": "Subaru Stop-and-Go available",
+   "hyundai_alpha_long_available": "Hyundai Alpha Longitudinal available",
++  "hyundai_steering_angle_source_available": "Hyundai steering angle source preference available",
+   "toyota_tss2": "Toyota TSS2 platform",
+   "custom_model_active": "Non-Default model selected",
+ }
+@@ -88,6 +91,7 @@ CAR_CAPABILITY_FIELDS = (
+   "has_stop_and_go",
+   "subaru_has_sng",
+   "hyundai_alpha_long_available",
++  "hyundai_steering_angle_source_available",
+   "toyota_tss2",
+ )
+ 
+@@ -217,6 +221,7 @@ def generate_capabilities(params: Params | None = None) -> dict:
+   if CP is not None:
+     caps["has_bsm"] = has_bsm(CP, CP_SP)
+ 
++  caps["hyundai_steering_angle_source_available"] = is_hyundai_steering_angle_car(CP) and caps["brand"] == "hyundai"
+   _resolve_brand_capabilities(caps, bundle_platform, CP)
+ 
+   return caps
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
+index 7a231f0cca5b3fb3b9ba0640fb696a99c0305fb6..1b3ee6113843a95d5c66f0b886b5e8632e0803ec 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui.json
++++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
+@@ -2170,6 +2170,34 @@
+       "title": "Hyundai / Kia / Genesis Settings",
+       "description": "",
+       "items": [
++        {
++          "key": "NarupilotSteeringAngleSource",
++          "widget": "multiple_button",
++          "title": "Steering Angle Source",
++          "description": "Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies while lateral control is inactive after stationary MDPS validation. Hardware safety continues to use SAS.",
++          "options": [
++            {
++              "value": "SAS",
++              "label": "SAS"
++            },
++            {
++              "value": "MDPS",
++              "label": "MDPS"
++            }
++          ],
++          "visibility": [
++            {
++              "type": "capability",
++              "field": "hyundai_steering_angle_source_available",
++              "equals": true
++            }
++          ],
++          "enablement": [
++            {
++              "type": "offroad_only"
++            }
++          ]
++        },
+         {
+           "key": "HyundaiLongitudinalTuning",
+           "widget": "multiple_button",
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
+index c08b2f66b2d017e2c2dbf475b0785d48d7d82fda..ebbb602ad1846d004b819d38fe6a2efe8b77f520 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
++++ b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
+@@ -10,6 +10,21 @@ sections:
+   title: Hyundai / Kia / Genesis Settings
+   description: ''
+   items:
++  - key: NarupilotSteeringAngleSource
++    widget: multiple_button
++    title: Steering Angle Source
++    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies while lateral control is inactive after stationary MDPS validation. Hardware safety continues to use SAS.'
++    options:
++    - value: SAS
++      label: SAS
++    - value: MDPS
++      label: MDPS
++    visibility:
++    - type: capability
++      field: hyundai_steering_angle_source_available
++      equals: true
++    enablement:
++    - $ref: '#/macros/offroad'
+   - key: HyundaiLongitudinalTuning
+     widget: multiple_button
+     title: Custom Longitudinal Tuning
