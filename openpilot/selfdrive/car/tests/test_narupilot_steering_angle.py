@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (
-  ALIGNMENT_SAMPLES, MdpsAngleSelector, publish_steering_state, read_mdps_angle,
+  ALIGNMENT_SAMPLES, EngagementMdpsSelector, MdpsAngleSelector, publish_steering_state, read_mdps_angle,
 )
 from opendbc.car import Bus
 from opendbc.car.structs import car
@@ -68,3 +68,32 @@ def test_no_activation_after_moving_without_mdps():
   assert selector.update(None, 0, moving, False) is None
   for i in range(1, ALIGNMENT_SAMPLES + 1):
     assert selector.update(0.0, i * 10_000_000, state(), False) is None
+
+
+def test_engagement_switch_while_moving_after_alignment():
+  selector = EngagementMdpsSelector()
+  for i in range(1, ALIGNMENT_SAMPLES + 1):
+    assert selector.update(0.4, i * 10_000_000, state(), False, True, False) is None
+  moving = state()
+  moving.standstill = False
+  stamp = (ALIGNMENT_SAMPLES + 1) * 10_000_000
+  assert selector.update(0.4, stamp, moving, True, True, True) is None
+  assert selector.update(0.4, stamp + 10_000_000, moving, False, False, True) is None
+  assert selector.update(0.4, stamp + 20_000_000, moving, False, True, True) is not None
+  assert selector.update(0.4, stamp + 30_000_000, moving, True, True, False) is not None
+  assert selector.update(0.4, stamp + 40_000_000, moving, False, True, False) is None
+  assert selector.ever_selected
+
+
+def test_engagement_switch_requires_stationary_alignment():
+  selector = EngagementMdpsSelector()
+  moving = state()
+  moving.standstill = False
+  for i in range(1, ALIGNMENT_SAMPLES + 1):
+    assert selector.update(0.4, i * 10_000_000, moving, False, True, True) is None
+  for i in range(ALIGNMENT_SAMPLES + 1, 2 * ALIGNMENT_SAMPLES + 1):
+    aligned = selector.update(0.4, i * 10_000_000, state(), False, True, True)
+  assert aligned is not None
+  assert selector.update(None, 0, moving, True, True, False) is None
+  assert selector.feedback_fault
+  assert selector.update(0.4, 1, moving, False, True, True) is None
