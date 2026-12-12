@@ -1,0 +1,258 @@
+From 448bc267443c57a5a403ff24c9ece480fcdadd09 Mon Sep 17 00:00:00 2001
+From: Sang-uk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 03:39:23 +0000
+Subject: [PATCH] feat: select validated steering feedback between lateral engagements
+
+diff --git a/openpilot/selfdrive/car/card.py b/openpilot/selfdrive/car/card.py
+index 63eb44628226e7065730b9f2682b930648b5ddd5..0962584cbf2e10dddc4a9ae3390765a6d0a48413 100755
+--- a/openpilot/selfdrive/car/card.py
++++ b/openpilot/selfdrive/car/card.py
+@@ -21,8 +21,8 @@
+ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
+ from openpilot.selfdrive.car.cruise import VCruiseHelper
+ from openpilot.selfdrive.car.helpers import convert_to_capnp
+-from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (MdpsAngleSelector, is_hyundai_steering_angle_car,
+-                                                                      publish_steering_state, read_mdps_angle)
++from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (EngagementMdpsSelector, is_hyundai_steering_angle_car,
++                                                                       publish_steering_state, read_mdps_angle)
+ 
+ from openpilot.sunnypilot.mads.helpers import set_alternative_experience, set_car_specific_params
+ from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
+@@ -160,9 +160,10 @@ def __init__(self, CI=None, RI=None) -> None:
+           cloudlog.warning("Saved SecOC key is invalid")
+ 
+     self.mdps_supported = is_hyundai_steering_angle_car(self.CP)
+-    self.mdps_selector = MdpsAngleSelector(self.mdps_supported and self.params.get("NarupilotSteeringAngleSource") == "MDPS")
+-    # Freeze the preference before CarParams wakes consumers such as paramsd.
+-    self.params.put_bool("NarupilotMdpsRoute", self.mdps_selector.requested, block=True)
++    self.mdps_selector = EngagementMdpsSelector()
++    self.mdps_requested = self.params.get("NarupilotSteeringAngleSource") == "MDPS"
++    # Sticky route marker: set before publishing any MDPS-derived carState.
++    self.mdps_route_marked = self.params.get_bool("NarupilotMdpsRoute")
+ 
+     # Write previous route's CarParams
+     prev_cp = self.params.get("CarParamsPersistent")
+@@ -232,7 +233,12 @@ def state_update(self) -> tuple[car.CarState, custom.CarStateSP, structs.RadarDa
+       if angle is not None:
+         CS_SP.narupilotMdpsAngleDeg = angle
+         CS_SP.narupilotMdpsAngleValid = True
+-      aligned = self.mdps_selector.update(angle, stamp, CS, self.CC_prev.latActive)
++      control_known = self.sm.all_checks(['carControl'])
++      lat_active = self.CC_prev.latActive or self.sm['carControl'].latActive
++      aligned = self.mdps_selector.update(angle, stamp, CS, lat_active, control_known, self.mdps_requested)
++      if self.mdps_selector.ever_selected and not self.mdps_route_marked:
++        self.params.put_bool("NarupilotMdpsRoute", True, block=True)
++        self.mdps_route_marked = True
+       if aligned is not None:
+         CS_SP.narupilotMdpsAlignedDeg = aligned
+         CS_SP.narupilotMdpsSelected = True
+@@ -319,6 +325,7 @@ def step(self):
+   def params_thread(self, evt):
+     while not evt.is_set():
+       self.is_metric = self.params.get_bool("IsMetric")
++      self.mdps_requested = self.params.get("NarupilotSteeringAngleSource") == "MDPS"
+       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+ 
+       # sunnypilot
+diff --git a/openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py b/openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py
+index 65f7c40b39052d5003337887031204ac6b7b4aa6..5bf40fca29aab7b3e211de23c03d2ece7cb1cc83 100644
+--- a/openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py
++++ b/openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py
+@@ -1,7 +1,7 @@
+ from types import SimpleNamespace
+ 
+ from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (
+-  ALIGNMENT_SAMPLES, MdpsAngleSelector, publish_steering_state, read_mdps_angle,
++  ALIGNMENT_SAMPLES, EngagementMdpsSelector, MdpsAngleSelector, publish_steering_state, read_mdps_angle,
+ )
+ from opendbc.car import Bus
+ from opendbc.car.structs import car
+@@ -68,3 +68,32 @@ def test_no_activation_after_moving_without_mdps():
+   assert selector.update(None, 0, moving, False) is None
+   for i in range(1, ALIGNMENT_SAMPLES + 1):
+     assert selector.update(0.0, i * 10_000_000, state(), False) is None
++
++
++def test_engagement_switch_while_moving_after_alignment():
++  selector = EngagementMdpsSelector()
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    assert selector.update(0.4, i * 10_000_000, state(), False, True, False) is None
++  moving = state()
++  moving.standstill = False
++  stamp = (ALIGNMENT_SAMPLES + 1) * 10_000_000
++  assert selector.update(0.4, stamp, moving, True, True, True) is None
++  assert selector.update(0.4, stamp + 10_000_000, moving, False, False, True) is None
++  assert selector.update(0.4, stamp + 20_000_000, moving, False, True, True) is not None
++  assert selector.update(0.4, stamp + 30_000_000, moving, True, True, False) is not None
++  assert selector.update(0.4, stamp + 40_000_000, moving, False, True, False) is None
++  assert selector.ever_selected
++
++
++def test_engagement_switch_requires_stationary_alignment():
++  selector = EngagementMdpsSelector()
++  moving = state()
++  moving.standstill = False
++  for i in range(1, ALIGNMENT_SAMPLES + 1):
++    assert selector.update(0.4, i * 10_000_000, moving, False, True, True) is None
++  for i in range(ALIGNMENT_SAMPLES + 1, 2 * ALIGNMENT_SAMPLES + 1):
++    aligned = selector.update(0.4, i * 10_000_000, state(), False, True, True)
++  assert aligned is not None
++  assert selector.update(None, 0, moving, True, True, False) is None
++  assert selector.feedback_fault
++  assert selector.update(0.4, 1, moving, False, True, True) is None
+diff --git a/openpilot/selfdrive/locationd/paramsd.py b/openpilot/selfdrive/locationd/paramsd.py
+index 050d982b1068c9937d9c3283e32af13a5ac57e4a..630e392733710d2779c2296b5de0820e33653636 100755
+--- a/openpilot/selfdrive/locationd/paramsd.py
++++ b/openpilot/selfdrive/locationd/paramsd.py
+@@ -253,7 +253,6 @@ def main():
+   params = Params()
+   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
+ 
+-  mdps_route = params.get_bool("NarupilotMdpsRoute")
+   steer_ratio, stiffness_factor, angle_offset_deg, pInitial = retrieve_initial_vehicle_params(params, CP, REPLAY, DEBUG)
+   learner = VehicleParamsLearner(CP, steer_ratio, stiffness_factor, np.radians(angle_offset_deg), pInitial)
+ 
+@@ -269,7 +268,7 @@ def main():
+       msg = learner.get_msg(sm.all_checks(), debug=DEBUG)
+ 
+       msg_dat = msg.to_bytes()
+-      if not mdps_route and sm.frame % 1200 == 0:  # preserve SAS learning cache on experimental routes
++      if sm.frame % 1200 == 0 and not params.get_bool("NarupilotMdpsRoute"):  # preserve SAS cache after any MDPS use
+         params.put("LiveParametersV2", msg_dat)
+ 
+       pm.send('vehicleParameters', msg_dat)
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+index 4644fd70d1469a5ac0a719432981053c2f48b832..2cbc9a0a1089e2a2e605bdc2c972ab12ce1b9f6a 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+@@ -58,15 +58,31 @@ def source_menu_visible():
+   return not brand or brand == "hyundai"
+ 
+ 
++def source_change_allowed():
++  if not is_hyundai_steering_angle_car(ui_state.CP):
++    return False
++  if not ui_state.ignition and ui_state.is_offroad():
++    return True
++  return (ui_state.sm.all_checks(['carControl']) and ui_state.received_since_started('carControl')
++          and not ui_state.sm['carControl'].latActive)
++
++
+ def source_status():
+   cp = ui_state.CP
+   if cp is None:
+     return "Start vehicle to identify"
+   if not is_hyundai_steering_angle_car(cp):
+     return "Vehicle not supported"
+-  if not offroad():
+-    return "Park and turn ignition off"
+-  return "Applies next drive"
++  if not source_change_allowed():
++    return "Disengage lateral control"
++  if ui_state.started and ui_state.sm.all_checks(['carStateSP']):
++    state = ui_state.sm['carStateSP']
++    if state.narupilotMdpsFeedbackFault:
++      return "Sensor fault; restart required"
++    requested = steering_angle_preference(ui_state.params.get(STEERING_ANGLE_SOURCE_PARAM))
++    selected = "MDPS" if state.narupilotMdpsSelected else "SAS"
++    return f"Active: {selected}" if selected == requested else f"Pending: {requested}"
++  return "Applies when validated"
+ 
+ 
+ class SettingToggle(BigToggle):
+@@ -256,8 +272,8 @@ def __init__(self):
+     super().__init__()
+     source = SettingChoice("steering angle source", STEERING_ANGLE_SOURCE_PARAM,
+                            [(value, value) for value in STEERING_ANGLE_SOURCES],
+-                           lambda: offroad() and is_hyundai_steering_angle_car(ui_state.CP),
+-                           description="Experimental. Applies next drive after stationary sensor validation.")
++                           source_change_allowed,
++                           description="Experimental. Disengage lateral control to change. MDPS requires prior stationary alignment.")
+     source.set_visible(source_menu_visible)
+     self._source_notice = GreyBigButton("", source_status())
+     self._source_notice.set_visible(source_menu_visible)
+diff --git a/openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py b/openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py
+index a73bed492a485a7e78fe28739994d7ae9a15bee7..80af79dbfb0f48f3fb946b20db4e31c721dd8ed7 100644
+--- a/openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py
++++ b/openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py
+@@ -109,6 +109,54 @@ def update(self, angle: float | None, stamp: int, state, lat_active: bool) -> fl
+     return float(aligned)
+ 
+ 
++class EngagementMdpsSelector:
++  """Prepare MDPS in the background; commit preferences only while lateral is inactive.
++
++  The original stationary alignment, sensor bounds and fault checks are retained.
++  A failed selected source during lateral control remains a route fault.
++  """
++  def __init__(self):
++    self.candidate = MdpsAngleSelector(True)
++    self.selected = False
++    self.feedback_fault = False
++    self.ever_selected = False
++
++  @property
++  def rate(self) -> float:
++    return self.candidate.rate
++
++  def update(self, angle: float | None, stamp: int, state, lat_active: bool,
++             control_known: bool, requested: bool) -> float | None:
++    if self.feedback_fault:
++      return None
++
++    inactive = control_known and not lat_active
++    # Unknown control state must never authorize a source transition.
++    if self.candidate.failed and not self.selected and inactive and state.standstill:
++      self.candidate = MdpsAngleSelector(True)
++
++    aligned = None
++    # Do not discard the opportunity to align later when first seen moving.
++    # Once aligned, keep validating both sensors even while SAS is selected.
++    if self.candidate.offset is not None or (inactive and state.standstill):
++      aligned = self.candidate.update(angle, stamp, state, not inactive)
++
++    if self.selected and aligned is None:
++      if not inactive:
++        self.feedback_fault = True
++      self.selected = False
++      return None
++
++    if inactive:
++      if not requested:
++        self.selected = False
++      elif aligned is not None:
++        self.selected = True
++        self.ever_selected = True
++
++    return aligned if self.selected else None
++
++
+ def publish_steering_state(state, aligned: float | None, rate: float, fault: bool):
+   """Return a separate CarState; preserve the original interface/Panda safety inputs."""
+   if aligned is None and not fault:
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
+index 82970c44965dfb3818a2dc8084ec7efae984bd83..13d30c2656c89f271fee9632ff26bc5c4f518760 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui.json
++++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
+@@ -2174,7 +2174,7 @@
+           "key": "NarupilotSteeringAngleSource",
+           "widget": "multiple_button",
+           "title": "Steering Angle Source",
+-          "description": "Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies next drive after stationary validation. Hardware safety continues to use SAS.",
++          "description": "Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies while lateral control is inactive after stationary alignment. Hardware safety continues to use SAS.",
+           "options": [
+             {
+               "value": "SAS",
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
+index 4c25ac52d6d50160ed2eeb62395ef37965b3b4c7..7ff4e9e559b0e680a08f0a68945125b57121fa94 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
++++ b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
+@@ -13,7 +13,7 @@ sections:
+   - key: NarupilotSteeringAngleSource
+     widget: multiple_button
+     title: Steering Angle Source
+-    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies next drive after stationary validation. Hardware safety continues to use SAS.'
++    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies while lateral control is inactive after stationary alignment. Hardware safety continues to use SAS.'
+     options:
+     - value: SAS
+       label: SAS

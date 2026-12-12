@@ -342,6 +342,24 @@
           }
         }
       ]
+    },
+    {
+      "id": "steering-angle-engagement",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/steering-angle-engagement/1.0.0.patch",
+          "sha256": "64dc69912912e07c7576051b17af1027368b11a60dd278a48a94963e6ef759f9",
+          "source_commit": "448bc267443c57a5a403ff24c9ece480fcdadd09",
+          "depends_on": [
+            "vehicle-settings-completion@1.0.0",
+            "steering-angle-sunnylink@1.1.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {

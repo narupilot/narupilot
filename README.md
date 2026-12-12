@@ -34,6 +34,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `steering-angle-sunnylink` | [SunnyLink 조향각 소스 설정](docs/patches/steering-angle-sunnylink.md) | SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다. | — | [1.1.1](docs/patches/steering-angle-sunnylink.md#version-1-1-1) |
 | `vehicle-settings-completion` | [Mici Vehicle 설정 보완](docs/patches/vehicle-settings-completion.md) | SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가하고 조향각 지원 상태를 표시합니다. | — | [1.0.0](docs/patches/vehicle-settings-completion.md#version-1-0-0) |
 | `software-update-ui` | [업데이트 적용 상태](docs/patches/software-update-ui.md) | 다운로드 완료와 설치 완료를 구별하고 설치 대기 시 기본 버튼에서 재부팅을 요청합니다. | — | [1.0.0](docs/patches/software-update-ui.md#version-1-0-0) |
+| `steering-angle-engagement` | [횡방향 제어 세션별 조향각 선택](docs/patches/steering-angle-engagement.md) | 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택하고 다음 제어 활성화에 반영합니다. | — | [1.0.0](docs/patches/steering-angle-engagement.md#version-1-0-0) |
 
 ### 내부 인프라·운영 정책 패치
 
