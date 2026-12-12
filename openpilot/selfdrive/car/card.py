@@ -21,8 +21,8 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car.helpers import convert_to_capnp
-from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (MdpsAngleSelector, is_hyundai_steering_angle_car,
-                                                                      publish_steering_state, read_mdps_angle)
+from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (EngagementMdpsSelector, is_hyundai_steering_angle_car,
+                                                                       publish_steering_state, read_mdps_angle)
 
 from openpilot.sunnypilot.mads.helpers import set_alternative_experience, set_car_specific_params
 from openpilot.sunnypilot.selfdrive.car import interfaces as sunnypilot_interfaces
@@ -160,9 +160,10 @@ class Car:
           cloudlog.warning("Saved SecOC key is invalid")
 
     self.mdps_supported = is_hyundai_steering_angle_car(self.CP)
-    self.mdps_selector = MdpsAngleSelector(self.mdps_supported and self.params.get("NarupilotSteeringAngleSource") == "MDPS")
-    # Freeze the preference before CarParams wakes consumers such as paramsd.
-    self.params.put_bool("NarupilotMdpsRoute", self.mdps_selector.requested, block=True)
+    self.mdps_selector = EngagementMdpsSelector()
+    self.mdps_requested = self.params.get("NarupilotSteeringAngleSource") == "MDPS"
+    # Sticky route marker: set before publishing any MDPS-derived carState.
+    self.mdps_route_marked = self.params.get_bool("NarupilotMdpsRoute")
 
     # Write previous route's CarParams
     prev_cp = self.params.get("CarParamsPersistent")
@@ -232,7 +233,12 @@ class Car:
       if angle is not None:
         CS_SP.narupilotMdpsAngleDeg = angle
         CS_SP.narupilotMdpsAngleValid = True
-      aligned = self.mdps_selector.update(angle, stamp, CS, self.CC_prev.latActive)
+      control_known = self.sm.all_checks(['carControl'])
+      lat_active = self.CC_prev.latActive or self.sm['carControl'].latActive
+      aligned = self.mdps_selector.update(angle, stamp, CS, lat_active, control_known, self.mdps_requested)
+      if self.mdps_selector.ever_selected and not self.mdps_route_marked:
+        self.params.put_bool("NarupilotMdpsRoute", True, block=True)
+        self.mdps_route_marked = True
       if aligned is not None:
         CS_SP.narupilotMdpsAlignedDeg = aligned
         CS_SP.narupilotMdpsSelected = True
@@ -319,6 +325,7 @@ class Car:
   def params_thread(self, evt):
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
+      self.mdps_requested = self.params.get("NarupilotSteeringAngleSource") == "MDPS"
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
 
       # sunnypilot
