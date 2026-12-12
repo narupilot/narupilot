@@ -2,10 +2,12 @@
 id: vehicle-settings-completion
 category: product
 name: Mici Vehicle 설정 보완
-summary: SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가하고 조향각 지원 상태를 표시합니다.
+summary: [이전 분리 패치] SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가합니다. vehicle-ui@1.1.0에 통합되었습니다.
 -->
 
-# vehicle-settings-completion — Mici Vehicle 설정 보완
+# vehicle-settings-completion — Mici Vehicle 설정 보완 (이전 분리 패치)
+
+이 패치 ID와 버전 기록은 이력을 위해 보존합니다. 기능은 `vehicle-ui@1.1.0`에 통합되며 신규 시리즈에서 별도 적용하지 않습니다.
 
 ## 개발 목적
 
