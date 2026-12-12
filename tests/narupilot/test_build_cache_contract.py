@@ -7,6 +7,20 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BuildCacheContractTests(unittest.TestCase):
+  def test_arm64_workflow_key_uses_actual_sha256(self):
+    import hashlib
+    import os
+    from scripts.narupilot.artifact_cache import identity
+
+    path = ".github/workflows/narupilot-channel.yml"
+    line = next(line.strip() for line in (ROOT / path).read_text().splitlines() if line.strip().startswith("workflow=$("))
+    digest = subprocess.check_output(["bash", "-euo", "pipefail", "-c", line + '; echo "$workflow"'],
+                                     cwd=ROOT, env=dict(os.environ, GITHUB_SHA="HEAD"), text=True).strip()
+    expected = hashlib.sha256(subprocess.check_output(["git", "show", f"HEAD:{path}"], cwd=ROOT)).hexdigest()
+    self.assertEqual(digest, expected)
+    key = "-".join(["nrp-scons-v2-ARM64", "a" * 64, digest, "b" * 64, "c" * 40])
+    self.assertEqual(identity(key, "channel-dev-arm64")[0], "scons")
+
   def test_temporary_worktree_cleanup_does_not_fail_on_dirty_lfs_checkout(self):
     workflow = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
     self.assertIn('worktree remove --force "$docs_tree"', workflow)
