@@ -70,3 +70,28 @@ Vehicle > Steering: 차선 이탈 경고. Vehicle > Cruise: 주행 성향 및 �
 - [`1.1.0.patch`](../../narupilot/patches/versions/vehicle-ui/1.1.0.patch)
 - SHA-256: `717835cf718477c7881e041920b4555684724b2ead591073abf1882c1e2d9e15`
 - 원본 커밋: `a98c2ebcec4c6ffa51f903e913a9b6682e134aef`
+
+<a id="version-1-2-0"></a>
+## 버전 1.2.0
+
+### 변경 사항
+
+Vehicle 진입점을 Driving 바로 뒤로 옮기고 차량 아이콘을 사용합니다. Steering·Cruise 진입점에 각각 조향·속도 아이콘을 표시합니다. 주행 성향, 토크 튜닝 버전, 크루즈 장기 누름 속도 증가량, 제한 속도 오프셋 종류는 `BigMultiToggle`로 바꾸고, 제한 속도 설정은 Cruise 화면에 표시합니다. 차량 지원·오프로드 제한이나 여러 단계 선택이 필요한 항목은 기존 선택 화면을 유지합니다.
+
+### 의존성
+
+없음.
+
+### 안전 영향
+
+설정 UI와 배치만 변경합니다. 기존 파라미터 이름·값, 저장 동작 및 차량별 활성화 조건을 보존합니다. 조향 센서 해석, 조향 제어 및 차량 제어 안전 코드는 변경하지 않습니다.
+
+### 검증 결과
+
+수용된 `origin/upstream` 기준으로 갱신한 전체 `dev.series`를 plain `git am` 재생해 새 결과 트리 `0bd5043dfda988c16d98221bae5ed03da1efc24d`를 만들었습니다. 이 결과는 이 작업의 polished product tree와 일치하며 `patch_stack.py verify`를 통과했습니다. 메뉴 사양 회귀 검증도 통과했습니다. Linux CI, UI 실기기 렌더링 및 실기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.2.0.patch`](../../narupilot/patches/versions/vehicle-ui/1.2.0.patch)
+- SHA-256: `e40fce271523bcb2379c2603feb8b5bc339adf355697531b1d8baee545dc6825`
+- 원본 커밋: `83766eb034f4a5b9a4a30fca092abc9c278488b6`

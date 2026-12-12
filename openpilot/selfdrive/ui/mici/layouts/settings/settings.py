@@ -46,16 +46,16 @@ class SettingsLayout(NavScroller):
     firehose_btn.set_click_callback(lambda: gui_app.push_widget(firehose_panel))
 
     vehicle_panel = VehicleLayoutMici()
-    vehicle_btn = SettingsBigButton("vehicle", "", gui_app.texture("icons_mici/wheel.png", 64, 64))
+    vehicle_btn = SettingsBigButton("vehicle", "", gui_app.texture("icons_mici/longitudinal/car.png", 64, 64))
     vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
 
     self._scroller.add_widgets([
       driving_btn,
+      vehicle_btn,
       network_btn,
       self._device_button,
       software_btn,
       firehose_btn,
-      vehicle_btn,
       developer_btn,
     ])
 
