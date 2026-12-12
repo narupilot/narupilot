@@ -211,6 +211,103 @@
           }
         }
       ]
+    },
+    {
+      "id": "vehicle-ui",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/vehicle-ui/1.0.0.patch",
+          "sha256": "40cc924b204e45ce25d0e6236718917cf2fcd122c9c3f96b96c65b3cc12fd2b8",
+          "source_commit": "a6cce3244d5a552b883ff9ad3fc2c8ec54191b1d",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "steering-angle-source",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/steering-angle-source/1.0.0.patch",
+          "sha256": "afd444f354b3c26d264bdcc02a0054d830ea35747805a191cb3610dc3f101767",
+          "source_commit": "0f779e021c9c22f5435e04d42ec4a1776d8e3d86",
+          "depends_on": [
+            "vehicle-ui@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.1.0",
+          "file": "versions/steering-angle-source/1.1.0.patch",
+          "sha256": "28503f8cfbfef2baacd2d899ae0c829adb28c5d80dc2d3147385dabb0f2bb50b",
+          "source_commit": "3398c8ae82f9b99f73820b2711a544b2e291a3d9",
+          "depends_on": [
+            "vehicle-ui@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.1.1",
+          "file": "versions/steering-angle-source/1.1.1.patch",
+          "sha256": "bba58b50cdde72e38e0f9d0e27a3c550f6033d032545e17d032f50b3da9cff18",
+          "source_commit": "d424ad06ffb870ca99fb215943fc5b6d84e95037",
+          "depends_on": [
+            "vehicle-ui@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "steering-angle-sunnylink",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/steering-angle-sunnylink/1.0.0.patch",
+          "sha256": "239001e3c7a92102ebffb78050997060258092e9c1f690ec5c2a87f08acd2d20",
+          "source_commit": "52e7961cb8637b9a20783242b8c6857c4c84132d",
+          "depends_on": [
+            "steering-angle-source@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.1.0",
+          "file": "versions/steering-angle-sunnylink/1.1.0.patch",
+          "sha256": "0582266889f04e484386033fba129ad6911b2d37dd7ccf724f4cf8b55c2dc012",
+          "source_commit": "e4ffdee4c60eb37d5cb078e48bc3e7535ebd424f",
+          "depends_on": [
+            "steering-angle-source@1.1.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.1.1",
+          "file": "versions/steering-angle-sunnylink/1.1.1.patch",
+          "sha256": "345f8bdfee03898b7dc50c1d0c69ccededa680eca305c00a815e925089a512fa",
+          "source_commit": "e81f2f47e234081d545edddc6f7a0193892923fd",
+          "depends_on": [
+            "steering-angle-source@1.1.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {

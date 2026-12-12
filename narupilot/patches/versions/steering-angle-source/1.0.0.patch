@@ -1,0 +1,69 @@
+From 0f779e021c9c22f5435e04d42ec4a1776d8e3d86 Mon Sep 17 00:00:00 2001
+From: Sang-uk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:17:41 +0000
+Subject: [PATCH] feat: add experimental steering angle source preference
+
+diff --git a/openpilot/common/params_keys.h b/openpilot/common/params_keys.h
+index 6427a6b1adfee6694b32fe21fd3658b280fd816a..de9f3bafd5fe1d17c79db17fd362ed82ab7f82bc 100644
+--- a/openpilot/common/params_keys.h
++++ b/openpilot/common/params_keys.h
+@@ -177,6 +177,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
+     {"InteractivityTimeout", {PERSISTENT | BACKUP, INT, "0"}},
+     {"IsDevelopmentBranch", {CLEAR_ON_MANAGER_START, BOOL}},
+     {"IsNarupilotStable", {CLEAR_ON_MANAGER_START, BOOL}},
++    {"NarupilotSteeringAngleSource", {PERSISTENT | BACKUP, STRING, "SAS"}},
+     {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},
+     {"LastGPSPositionFused", {PERSISTENT, STRING}},
+     {"LeadDepartAlert", {PERSISTENT | BACKUP, BOOL, "0"}},
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+index 77243e99215b3e87afb906a7f652b7f22e8bd2db..b165dce09c2f7b28c138cbc6a1349c264edbf882 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+@@ -1,23 +1,46 @@
+ from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
+-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiParamToggle, BigParamControl
++from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiParamToggle, BigMultiToggle, BigParamControl, GreyBigButton
+ from openpilot.selfdrive.ui.ui_state import ui_state
+ from openpilot.system.ui.lib.application import gui_app
+ from openpilot.system.ui.widgets.scroller import NavScroller
+ 
+ 
++STEERING_ANGLE_SOURCE_PARAM = "NarupilotSteeringAngleSource"
++STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
++
++
++def steering_angle_preference(value: str | None) -> str:
++  return value if value in STEERING_ANGLE_SOURCES else "SAS"
++
++
+ class SteeringLayoutMici(NavScroller):
+   def __init__(self):
+     super().__init__()
++    self._angle_source = BigMultiToggle(
++      "steering angle source", list(STEERING_ANGLE_SOURCES),
++      select_callback=self._save_angle_source,
++      description="Saved experimental preference only. SAS: Steering Angle Sensor. "
++                  "MDPS: Motor Driven Power Steering. The active control input is unchanged.",
++    )
++    self._angle_source.set_enabled(lambda: not ui_state.started and not ui_state.ignition)
+     self._lane_departure = BigParamControl(
+       "lane departure warnings", "IsLdwEnabled",
+       description="Warn when you drift across a detected lane line. Only above 31 mph (50 km/h), with no turn signal.",
+     )
+     self._scroller.add_widgets([
++      self._angle_source,
++      GreyBigButton("", "Source preference only. Active steering input is unchanged."),
+       self._lane_departure,
+     ])
+     self._refresh()
+ 
++  def _save_angle_source(self, value: str):
++    if not ui_state.started and not ui_state.ignition and value in STEERING_ANGLE_SOURCES:
++      ui_state.params.put(STEERING_ANGLE_SOURCE_PARAM, value, block=True)
++    self._refresh()
++
+   def _refresh(self):
++    self._angle_source.set_value(steering_angle_preference(ui_state.params.get(STEERING_ANGLE_SOURCE_PARAM)))
+     self._lane_departure.refresh()
+ 
+   def show_event(self):
