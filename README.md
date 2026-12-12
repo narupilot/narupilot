@@ -32,6 +32,8 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `vehicle-ui` | [Vehicle 설정 메뉴](docs/patches/vehicle-ui.md) | Mici 설정에 Vehicle과 Steering·Cruise 하위 메뉴를 추가합니다. | — | [1.0.0](docs/patches/vehicle-ui.md#version-1-0-0) |
 | `steering-angle-source` | [조향각 소스 선택 설정](docs/patches/steering-angle-source.md) | 현대 계열 CAN FD 조향각·각속도 소스를 공통 차량 상태에서 선택합니다. | — | [1.1.1](docs/patches/steering-angle-source.md#version-1-1-1) |
 | `steering-angle-sunnylink` | [SunnyLink 조향각 소스 설정](docs/patches/steering-angle-sunnylink.md) | SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다. | — | [1.1.1](docs/patches/steering-angle-sunnylink.md#version-1-1-1) |
+| `vehicle-settings-completion` | [Mici Vehicle 설정 보완](docs/patches/vehicle-settings-completion.md) | SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가하고 조향각 지원 상태를 표시합니다. | — | [1.0.0](docs/patches/vehicle-settings-completion.md#version-1-0-0) |
+| `software-update-ui` | [업데이트 적용 상태](docs/patches/software-update-ui.md) | 다운로드 완료와 설치 완료를 구별하고 설치 대기 시 기본 버튼에서 재부팅을 요청합니다. | — | [1.0.0](docs/patches/software-update-ui.md#version-1-0-0) |
 
 ### 내부 인프라·운영 정책 패치
 
