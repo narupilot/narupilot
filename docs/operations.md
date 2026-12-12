@@ -136,11 +136,19 @@ fixture 또는 dry-run의 성공은 staging 수용, 실제 원격 채널 게시 
 
 운영자는 PR 화면의 `autoMergeRequest`, check run, base/head SHA를 확인합니다. 자동 등록 workflow 실패는 workflow 로그에서 사유를 확인하고, 검증 원인을 해결해 새 commit으로 다시 실행합니다. 체크를 건너뛰거나 보호 규칙·merge method를 바꾸지 않습니다. `GITHUB_TOKEN`이 만든 push가 후속 workflow를 시작할 것으로 가정하지 않으며, 게시 확인은 trusted main 채널 workflow의 결과와 산출물 provenance로 별도 수행합니다.
 
-## 빌드 캐시 운영
+## CI 준비·캐시 운영
 
-개발 Linux CI와 개발 채널 후보 빌드는 별도 키 공간에서 Git LFS 객체, uv 다운로드/빌드 패키지, SCons 컴파일 결과를 복원합니다. ARM64 AGNOS는 고정 sparse/raw SHA-256으로 압축 이미지 캐시를 구분하며 매 실행마다 sparse와 raw 해시를 검증합니다. 캐시 이미지 검증 실패 시 공식 이미지에서 다시 다운로드합니다. Linux 컴파일 키는 대상 아키텍처·실제 도구 버전·runner 이미지·고정 의존성·모델/컴파일 입력 및 후보 tree를 포함하고, ARM64는 AGNOS raw SHA와 신뢰된 workflow blob을 포함합니다. SCons의 의존성/명령 시그니처 검사와 모든 기존 안전·회귀·최종 archive/provenance 검증은 그대로 실행합니다.
+dev Linux CI와 channel Linux 후보는 checkout 단계에서 submodule/LFS 자동 checkout을 하지 않습니다. Git LFS 캐시를 복원한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 실행하며, 이는 pinned recursive submodule, Linux 의존성 및 LFS asset을 준비하는 유일한 Linux setup 단계입니다. 다음 verify step에서 recursive submodule SHA와 `git lfs fsck --objects`를 확인하고 나서만 LFS cache를 저장합니다. cache restore가 실패해도 이 setup은 정상 pull을 수행합니다. Setup step을 생략한 상태로 빌드하지 않습니다. ARM64/AGNOS job은 `op.sh setup` 경로를 쓰지 않으므로 별도 submodule/LFS 준비와 같은 검증을 유지합니다.
 
-캐시는 성능 최적화이며 릴리스 적격성 증명이 아닙니다. PR 검사는 복원만 수행하고 dev-source의 보호된 push에서 개발 CI 캐시를 저장합니다. main-source의 신뢰된 push/수동/스케줄 빌드만 개발 배포 캐시를 저장하며 workflow_run에서는 복원만 합니다. publisher와 안정 채널은 이 캐시를 사용하지 않습니다. Git 작업 트리, 설치된 venv, 토큰, 최종 배포본, 테스트 통과 결과는 캐싱하지 않습니다. 캐시는 기존 허용된 Actions artifact 전송으로 저장하며 최대 압축 크기는 항목당 2 GiB, 보존 기간은 3일입니다. 성공한 보호 소스 실행만 복원 대상으로 선택하며, SCons는 동일 호환 키의 최신 캐시를 사용합니다. 캐시 서비스 실패는 경고로 처리하지만 콘텐츠/빌드 검증 실패는 게시를 차단합니다. 캐시 용량과 실제 hit/miss 및 빌드 시간은 Actions 로그로 측정합니다.
+LFS, uv, SCons, Linux tinygrad 모델 빌드, AGNOS image cache는 입력 호환성에 따라 선택적으로 복원합니다. Linux dev CI와 channel-dev Linux가 같은 호환 입력을 사용하면 검증된 cache artifact를 교환할 수 있습니다. ARM64는 CPU architecture와 AGNOS image를 키에 묶고 별도 분리합니다. SCons, LFS, uv 및 모델 cache가 없어도 정상 설치·전체 Linux build·테스트 경로는 실행됩니다. Linux model cache는 `dmonitoring_model_tinygrad.pkl`, `driving_tinygrad.pkl` 및 해상도별 4개 tinygrad warp pickle target의 SCons 중간 노드만 담습니다. 모델 cache hit는 해당 SCons target의 빌드 재사용이며 전체 SCons build, model archive 검사 또는 provenance 검증을 건너뛰지 않습니다. `model_build_cache.py`가 Linux/CPU/LLVM, tinygrad commit, 고정 입력 파일, compiler와 실행 환경을 fingerprint할 수 없으면 전용 model cache를 건너뜁니다.
+
+dev CI는 같은 저장소의 성공한 `pull_request` Linux 실행에서 최근 24시간 안에 생성된 `linux-evidence-<run>-<attempt>` JSON을 검증 증거로 재사용할 수 있습니다. PR head/base, 테스트 tree, workflow와 정책 파일, runner image, toolchain·dependency identity, UI render 조건이 현재 대상과 모두 맞고 GitHub API에서 해당 실행·필수 단계의 성공을 확인할 때만 전체 Linux build, 필요한 UI capture, unit/integration 및 safety/vehicle regression 실행을 생략합니다. PR 코드나 evidence JSON은 실행하지 않으며, evidence가 없거나 오래됐거나 일치하지 않으면 전체 검증 경로를 수행합니다. Patch replay/tree 검증, static analysis, 문서·자동화 회귀와 나머지 필수 gate는 계속 실행합니다. 이 증거는 동일 tree의 CI 결과만 설명하며 stable 승인, 게시 적격성 또는 실기기 검증을 대신하지 않습니다.
+
+Cache restore/pack은 권한이 제한된 `artifact_cache.py`가 처리합니다. Cache miss, archive 실패, API 제한 또는 artifact upload 실패는 최적화 실패로만 처리하고 일반 setup/build로 계속합니다. PR은 cache read만 할 수 있고, dev cache 직접 쓰기는 보호된 `dev-source` push run으로 제한합니다. Trusted `main-source` workflow_run이 channel-dev cache를 갱신할 때는 run ID·commit·event·repository·branch·workflow 경로·성공 상태를 재조회하고 현재 `origin/dev-source` SHA가 입력 SHA와 같은지 확인합니다. Artifact manifest의 canonical identity, producer run, payload type, 추출 경로, 크기를 확인합니다. Git 작업 트리, venv, credentials, tests result, 최종 candidate와 release artifacts는 cache하지 않습니다. Git LFS push는 `GIT_LFS_SKIP_PUSH=1`로 차단합니다. Publisher와 stable 후보는 dev cache를 사용하지 않습니다.
+
+캐시 payload는 Actions artifact로만 전달하며 압축 artifact 최대 크기는 항목당 2 GiB, 보존 기간은 3일입니다. AGNOS image cache는 매 실행에 고정 compressed/raw SHA-256으로 검증하고 실패하면 공식 URL에서 다시 받습니다. Cache key version 변경은 이전 artifact를 자동 재사용하지 않는 호환성 경계입니다. Cache exact/compatible hit, source run, artifact 크기 및 setup/build 단계 시간은 Actions 로그에서 확인합니다. 동시성 그룹은 최대 100개의 run을 대기시킬 수 있으며, 그 이상은 취소될 수 있으므로 run 목록에서 `cancelled` 결론을 확인합니다. 현재 로컬 YAML·unit 검사는 workflow 실행과 같은 환경의 cache hit, queue 동작, API quota 변화, wall-time 개선을 입증하지 않습니다. 비교 가능한 보호된 runs가 쌓이기 전에는 예상 절감량을 측정 결과로 보고하지 않습니다.
+
+SCons의 dependency/command signature 검사와 모든 안전·회귀·최종 archive/provenance 검증을 유지합니다. Cache hit는 릴리스 적격성이나 제품 검증 증거가 아닙니다. Channel build, PR check 및 publication eligibility는 source SHA와 기존 필수 check를 통해 독립적으로 결정됩니다.
 
 main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드를 새 workflow SHA에서 시작합니다. 안정 패치 관련 변경 또는 기존 명시적 수동 실행이 아니면 안정판 후보는 생성하지 않습니다.
 

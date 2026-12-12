@@ -12,8 +12,10 @@ on:
 
 # Scheduled and manual intake use this same path. Manual input is an assertion
 # only; source, patch set, targets, and validation gates remain fixed.
+# Keep scheduled and manual inputs queued up to GitHub's 100-run pending cap.
 concurrency:
   group: narupilot-staging-intake
+  queue: max
   cancel-in-progress: false
 
 permissions:
@@ -399,6 +401,7 @@ jobs:
       name: narupilot-automation
     concurrency:
       group: narupilot-source-publish-dev
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: read
@@ -529,6 +532,7 @@ jobs:
       name: narupilot-automation
     concurrency:
       group: narupilot-source-publish-stable
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: read

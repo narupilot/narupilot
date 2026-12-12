@@ -13,11 +13,22 @@ on:
   workflow_dispatch:
   workflow_run:
     workflows: ["narupilot dev Linux CI"]
+    branches: [dev-source]
     types: [completed]
 
 # Rebuild and staging intake serialize against the same accepted-baseline lifecycle.
+# Non-push, unsuccessful, or untrusted workflow_run events use a per-run group
+# before reaching this shared lock. queue:max retains pending inputs up to GitHub's 100-run cap.
 concurrency:
-  group: narupilot-staging-intake
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.event != 'push' ||
+         github.event.workflow_run.head_branch != 'dev-source' ||
+         github.event.workflow_run.conclusion != 'success' ||
+         github.event.workflow_run.head_repository.full_name != github.repository) &&
+        format('narupilot-rebuild-ignored-{0}', github.run_id) ||
+        'narupilot-staging-intake' }}
+  queue: max
   cancel-in-progress: false
 
 permissions:
@@ -29,7 +40,12 @@ jobs:
     name: Skip rebuild for non-product dev pushes
     if: >-
       github.ref == 'refs/heads/main-source' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'dev-source' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -332,6 +348,7 @@ jobs:
       name: narupilot-automation
     concurrency:
       group: narupilot-source-publish-dev
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: read
@@ -476,6 +493,7 @@ jobs:
       name: narupilot-automation
     concurrency:
       group: narupilot-source-publish-stable
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: read

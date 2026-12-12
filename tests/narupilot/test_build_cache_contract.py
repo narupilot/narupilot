@@ -34,8 +34,19 @@ class BuildCacheContractTests(unittest.TestCase):
     self.assertNotIn("artifact_cache.py", publisher)
     self.assertNotIn("uses: actions/cache/", channel)
     self.assertNotIn("cache-mode: write", channel)
-    for chunk in channel.split("artifact_cache.py\" pack")[:-1]:
-      self.assertIn("github.event_name != 'workflow_run'", chunk.rsplit("      - name:", 1)[1])
+    pack_steps = [block.split("\n", 1)[0] for block in channel.split("      - name: Pack ")[1:]]
+    self.assertEqual(sum("lfs build cache" in step for step in pack_steps), 1)
+    for block in channel.split("      - name: Pack ")[1:]:
+      if "artifact_cache.py\" pack" not in block.split("\n      - name:", 1)[0]:
+        continue
+      header = block.split("\n      - name:", 1)[0]
+      self.assertIn("inputs.channel == 'dev'", header)
+      self.assertIn("inputs.dev_patch_commit_sha != ''", header)
+      self.assertIn("CACHE_ORIGIN_SHA: ${{ inputs.dev_patch_commit_sha }}", header)
+    cache_source = (ROOT / "scripts/narupilot/artifact_cache.py").read_text()
+    self.assertIn('event == "push" and ref == "refs/heads/dev-source"', cache_source)
+    self.assertIn("verified_dev_push_origin()", cache_source)
+    self.assertIn('run.get("event") == "push"', cache_source)
     self.assertIn("git lfs fsck --objects", channel)
     self.assertIn('echo "$hash_raw  $RUNNER_TEMP/system.img" | sha256sum -c', channel)
     self.assertIn('echo "$hash  $RUNNER_TEMP/system.sparse.img" | sha256sum -c', channel)

@@ -72,6 +72,25 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
     self.assertEqual(state, "pending")
     self.assertIn("Linux build", reason)
 
+  def test_check_poll_reuses_the_pull_request_snapshot(self) -> None:
+    args = argparse.Namespace(channel="dev", candidate_sha="a" * 40, target="dev-source",
+                              parent_sha="b" * 40)
+    pull_request = {
+      "state": "open",
+      "merged": False,
+      "head": {"sha": args.candidate_sha, "repo": {"full_name": "narupilot/narupilot"}},
+      "base": {"ref": args.target, "sha": args.parent_sha},
+    }
+    checks = {"check_runs": [self.check("Linux build, patch replay and regression tests")]}
+    with patch.object(publish_source_pr, "_pull", side_effect=AssertionError("duplicate PR read")), \
+         patch.object(publish_source_pr, "_gh_api_json", return_value=(checks, None)):
+      result = publish_source_pr._evaluate_pr_checks("narupilot/narupilot", 10, args, pr=pull_request)
+      self.assertEqual(result, ("success", "all channel-specific required checks succeeded"))
+
+  def test_publish_rejects_zero_poll_interval(self) -> None:
+    with self.assertRaisesRegex(PublishError, "at least one second"):
+      publish_source_pr.publish(argparse.Namespace(poll_seconds=0))
+
   def test_release_metadata_diagnostic_identifies_body_as_stale_field(self) -> None:
     actual = {
       "name": "narupilot v2026.003.000 (dev)",

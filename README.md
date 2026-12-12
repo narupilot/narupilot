@@ -29,6 +29,12 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | --- | --- | --- | --- | --- |
 | `0001-branding` | [narupilot UI 워드마크](docs/patches/0001-branding.md) | 기본·sunnypilot 홈, 화면 보호기와 소프트웨어 삭제 메뉴의 표시명을 narupilot으로 통일합니다. | [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | [1.1.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/0001-branding.md#version-1-1-0) |
 | `runtime-channel-contract` | [명시적 런타임 채널 및 업데이트 대상](docs/patches/runtime-channel-contract.md) | 빌드에 고정된 Narupilot 채널 메타데이터로 개발·안정 분류를 결정하고, 설치기 업데이트 대상을 dev/main 배포 브랜치로 제한합니다. | [1.0.1](docs/patches/runtime-channel-contract.md#version-1-0-1) | [1.0.1](docs/patches/runtime-channel-contract.md#version-1-0-1) |
+| `vehicle-ui` | [Vehicle 설정 메뉴](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/vehicle-ui.md) | Mici Vehicle 메뉴에 Steering·Cruise 설정을 제공합니다. | — | [1.2.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/vehicle-ui.md#version-1-2-0) |
+| `steering-angle-source` | [조향각 소스 선택 설정](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-source.md) | 현대 계열 CAN FD 조향각·각속도 소스를 선택하고 SunnyLink 및 주행 중 비활성 구간 전환을 지원합니다. | — | [1.2.1](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-source.md#version-1-2-1) |
+| `steering-angle-sunnylink` | [SunnyLink 조향각 소스 설정](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-sunnylink.md) | [이전 분리 패치] SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
+| `vehicle-settings-completion` | [Mici Vehicle 설정 보완](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/vehicle-settings-completion.md) | [이전 분리 패치] SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가합니다. vehicle-ui@1.1.0에 통합되었습니다. | — | — |
+| `software-update-ui` | [업데이트 적용 상태](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/software-update-ui.md) | 다운로드 완료와 설치 완료를 구별하고 설치 대기 시 기본 버튼에서 재부팅을 요청합니다. | — | [1.0.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/software-update-ui.md#version-1-0-0) |
+| `steering-angle-engagement` | [횡방향 제어 세션별 조향각 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-engagement.md) | [이전 분리 패치] 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
 
 ### 내부 인프라·운영 정책 패치
 
