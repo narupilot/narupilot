@@ -1,0 +1,226 @@
+From 0b07b8a358fe49edc15ec4b825147ac41c4a04cf Mon Sep 17 00:00:00 2001
+From: Sang-uk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 03:21:02 +0000
+Subject: [PATCH] fix: distinguish staged updates from installed versions and expose install action
+
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/software.py b/openpilot/selfdrive/ui/mici/layouts/settings/software.py
+index c46f996fc3ac3cda6ecfaf85d7116144d6e488f7..d61ecaadeba801befcb0149b5aaee063016d3f7c 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/software.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/software.py
+@@ -30,6 +30,7 @@ class UpdaterState(IntEnum):
+   IDLE = 0
+   WAITING_FOR_UPDATER = 1
+   UPDATER_RESPONDING = 2
++  INSTALLING = 3
+ 
+ 
+ class SoftwareInfoLayoutMici(InfoLayoutMici):
+@@ -77,7 +78,23 @@ def _handle_mouse_release(self, mouse_pos: MousePos):
+       gui_app.push_widget(dlg)
+       return
+ 
+-    self._signal_updater(self.DOWNLOAD_UPDATE if self.get_value() == "download update" else self.CHECK_FOR_UPDATE)
++    if ui_state.params.get_bool("UpdateAvailable"):
++      self._install()
++    else:
++      self._signal_updater(self.DOWNLOAD_UPDATE if ui_state.params.get_bool("UpdaterFetchAvailable") else self.CHECK_FOR_UPDATE)
++
++  def _install(self):
++    if not ui_state.is_offroad() or ui_state.ignition or ui_state.engaged or not ui_state.params.get_bool("UpdateAvailable"):
++      return
++    self.set_enabled(False)
++    self.set_value("installing...")
++    self._state = UpdaterState.INSTALLING
++    self._waiting_for_updater_t = rl.get_time()
++
++    def run():
++      ui_state.params.put_bool("DoReboot", True, block=True)
++
++    threading.Thread(target=run, daemon=True).start()
+ 
+   def check_for_update(self):
+     self._signal_updater(self.CHECK_FOR_UPDATE)
+@@ -112,6 +129,12 @@ def _update_state(self):
+     failed_count = ui_state.params.get("UpdateFailedCount") or 0
+     failed = int(failed_count) > 0
+ 
++    if self._state == UpdaterState.INSTALLING:
++      if self._waiting_for_updater_t is not None and rl.get_time() - self._waiting_for_updater_t > 30:
++        self._state = UpdaterState.IDLE
++      else:
++        return
++
+     if self._state == UpdaterState.WAITING_FOR_UPDATER:
+       self.set_rotate_icon(True)
+       if updater_state != "idle":
+@@ -138,7 +161,13 @@ def _update_state(self):
+ 
+     elif self._state == UpdaterState.IDLE:
+       self.set_rotate_icon(False)
+-      if failed:
++      if ui_state.params.get_bool("UpdateAvailable"):
++        self.set_enabled(not ui_state.ignition and not ui_state.engaged)
++        if self.get_value() != "install now":
++          self.set_value("install now")
++          self.set_icon(self._txt_update_icon)
++
++      elif failed:
+         self.set_enabled(True)  # allow retry when failure came from updater param
+         if self.get_value() != "failed to update":
+           self.set_value("failed to update")
+@@ -150,7 +179,7 @@ def _update_state(self):
+ 
+       elif self._hide_value_t is not None:
+         self.set_enabled(True)
+-        if self.get_value() == "checking...":
++        if self.get_value() == "checking..." and not ui_state.params.get_bool("UpdateAvailable"):
+           self.set_value("up to date")
+           self.set_icon(self._txt_up_to_date_icon)
+ 
+@@ -160,37 +189,14 @@ def _update_state(self):
+           self.set_value("")
+           self.set_icon(self._txt_update_icon)
+       else:
++        self.set_enabled(True)
+         if self.get_value() != "":
+           self.set_value("")
+ 
+     if self._state != UpdaterState.WAITING_FOR_UPDATER:
+       self._waiting_for_updater_t = None
+ 
+ 
+-class InstallUpdateButton(BigButton):
+-  def __init__(self):
+-    super().__init__("install now", "", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
+-    self.set_visible(lambda: ui_state.is_offroad() and ui_state.params.get_bool("UpdateAvailable"))
+-
+-  def _update_state(self):
+-    super()._update_state()
+-
+-    desc = _split_description(ui_state.params.get("UpdaterNewDescription") or "")
+-    value = f"{desc[0]} ({desc[1]})" if desc is not None else ""
+-    if self.get_value() != value:
+-      self.set_value(value)
+-
+-  def _handle_mouse_release(self, mouse_pos: MousePos):
+-    super()._handle_mouse_release(mouse_pos)
+-
+-    self.set_enabled(False)
+-
+-    def run():
+-      ui_state.params.put_bool("DoReboot", True, block=True)
+-
+-    threading.Thread(target=run, daemon=True).start()
+-
+-
+ class BranchSelectPage(NavScroller):
+   def __init__(self, on_select: Callable[[str], None]):
+     super().__init__()
+@@ -261,7 +267,6 @@ def uninstall_openpilot_callback():
+     self._scroller.add_widgets([
+       SoftwareInfoLayoutMici(),
+       check_update_btn,
+-      InstallUpdateButton(),
+       TargetBranchButton(check_update_btn),
+       uninstall_openpilot_btn,
+     ])
+diff --git a/openpilot/sunnypilot/system/updated/tests/test_narupilot_update_flags.py b/openpilot/sunnypilot/system/updated/tests/test_narupilot_update_flags.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..07124e4d78ea8d571eb682aba037d11ff0a8ca4d
+--- /dev/null
++++ b/openpilot/sunnypilot/system/updated/tests/test_narupilot_update_flags.py
+@@ -0,0 +1,20 @@
++from collections import defaultdict
++from unittest.mock import patch
++
++from openpilot.system.updated import updated
++
++
++def test_update_flags_distinguish_download_install_and_current(tmp_path):
++  updater = updated.Updater.__new__(updated.Updater)
++  updater.branches = defaultdict(str, {"dev": "new"})
++  states = {updated.BASEDIR: ("dev", "old"), str(tmp_path): ("dev", "new")}
++  with patch.object(updated, "FINALIZED", str(tmp_path)), patch.object(updated.Updater, "target_branch", "dev"), \
++       patch.object(updated.Updater, "get_branch", side_effect=lambda path: states[path][0]), \
++       patch.object(updated.Updater, "get_commit_hash", side_effect=lambda path: states[path][1]):
++    assert updater.update_flags() == (True, False)
++    (tmp_path / ".overlay_consistent").touch()
++    assert updater.update_flags() == (False, True)
++    states[str(tmp_path)] = ("dev", "stale")
++    assert updater.update_flags() == (True, False)
++    states[updated.BASEDIR] = ("dev", "new")
++    assert updater.update_flags() == (False, False)
+diff --git a/openpilot/system/updated/updated.py b/openpilot/system/updated/updated.py
+index 6fc46704fb26d0149358d81159f7371731fa0f9a..3e30077348f9c5018aa54c29a4bb65e6d7a02d3b 100755
+--- a/openpilot/system/updated/updated.py
++++ b/openpilot/system/updated/updated.py
+@@ -238,23 +238,27 @@ def target_branch(self) -> str:
+       return b
+     return validate_update_target_branch(b, get_origin(BASEDIR))
+ 
++  def update_flags(self) -> tuple[bool, bool]:
++    remote = self.branches.get(self.target_branch)
++    if not remote:
++      return False, False
++    target = (self.target_branch, remote)
++    current = (self.get_branch(BASEDIR), self.get_commit_hash(BASEDIR))
++    if current == target:
++      return False, False
++    if Path(FINALIZED, ".overlay_consistent").is_file():
++      finalized = (self.get_branch(FINALIZED), self.get_commit_hash(FINALIZED))
++      if finalized == target:
++        return False, True
++    return True, False
++
+   @property
+   def update_ready(self) -> bool:
+-    consistent_file = Path(os.path.join(FINALIZED, ".overlay_consistent"))
+-    if consistent_file.is_file():
+-      hash_mismatch = self.get_commit_hash(BASEDIR) != self.branches[self.target_branch]
+-      branch_mismatch = self.get_branch(BASEDIR) != self.target_branch
+-      on_target_branch = self.get_branch(FINALIZED) == self.target_branch
+-      return ((hash_mismatch or branch_mismatch) and on_target_branch)
+-    return False
++    return self.update_flags()[1]
+ 
+   @property
+   def update_available(self) -> bool:
+-    if os.path.isdir(OVERLAY_MERGED) and len(self.branches) > 0:
+-      hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != self.branches[self.target_branch]
+-      branch_mismatch = self.get_branch(OVERLAY_MERGED) != self.target_branch
+-      return hash_mismatch or branch_mismatch
+-    return False
++    return self.update_flags()[0]
+ 
+   def get_branch(self, path: str) -> str:
+     return run(["git", "rev-parse", "--abbrev-ref", "HEAD"], path).rstrip()
+@@ -266,7 +270,8 @@ def set_params(self, update_success: bool, failed_count: int, exception: str | N
+     self.params.put("UpdateFailedCount", failed_count, block=True)
+     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
+ 
+-    self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
++    fetch_available, install_available = self.update_flags()
++    self.params.put_bool("UpdaterFetchAvailable", fetch_available, block=True)
+     if self.branches or get_build_metadata(BASEDIR).narupilot_channel is not None:
+       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
+ 
+@@ -310,7 +315,7 @@ def get_description(basedir: str) -> str:
+     self.params.put("UpdaterCurrentReleaseNotes", parse_release_notes(BASEDIR), block=True)
+     self.params.put("UpdaterNewDescription", get_description(FINALIZED), block=True)
+     self.params.put("UpdaterNewReleaseNotes", parse_release_notes(FINALIZED), block=True)
+-    self.params.put_bool("UpdateAvailable", self.update_ready, block=True)
++    self.params.put_bool("UpdateAvailable", install_available, block=True)
+ 
+     # Handle user prompt
+     for alert in ("Offroad_UpdateFailed", "Offroad_ConnectivityNeeded", "Offroad_ConnectivityNeededPrompt"):
+@@ -355,7 +360,9 @@ def check_for_update(self) -> None:
+     cur_branch = self.get_branch(OVERLAY_MERGED)
+     cur_commit = self.get_commit_hash(OVERLAY_MERGED)
+     new_branch = self.target_branch
+-    new_commit = self.branches[new_branch]
++    new_commit = self.branches.get(new_branch)
++    if not new_commit:
++      raise RuntimeError(f"update target {new_branch} missing from remote")
+     if (cur_branch, cur_commit) != (new_branch, new_commit):
+       cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
+     else:
