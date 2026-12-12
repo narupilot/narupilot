@@ -318,8 +318,10 @@ def _create_pr(repo: str, target: str, branch: str, args: argparse.Namespace) ->
   return number
 
 
-def _evaluate_pr_checks(repo: str, number: int, args: argparse.Namespace) -> tuple[str, str]:
-  pr = _pull(repo, number)
+def _evaluate_pr_checks(repo: str, number: int, args: argparse.Namespace,
+                        pr: dict[str, object] | None = None) -> tuple[str, str]:
+  if pr is None:
+    pr = _pull(repo, number)
   head = pr.get("head") or {}
   base = pr.get("base") or {}
   if pr.get("state") == "closed":
@@ -394,8 +396,10 @@ def _verify_official_state(workspace: Path, repo: str, args: argparse.Namespace)
   ], cwd=workspace)
 
 
-def _verify_merged_pr(workspace: Path, repo: str, number: int, args: argparse.Namespace) -> str | None:
-  pr = _pull(repo, number)
+def _verify_merged_pr(workspace: Path, repo: str, number: int, args: argparse.Namespace,
+                      pr: dict[str, object] | None = None) -> str | None:
+  if pr is None:
+    pr = _pull(repo, number)
   if pr.get("merged") is not True:
     return None
   head = pr.get("head") or {}
@@ -449,6 +453,8 @@ def _write_outputs(args: argparse.Namespace, number: int, merge_sha: str, artifa
 
 
 def publish(args: argparse.Namespace) -> tuple[int, str, str]:
+  if args.poll_seconds < 1:
+    raise PublishError("poll interval must be at least one second")
   repo = os.environ.get("GITHUB_REPOSITORY", "")
   workspace = Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve()
   if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -477,11 +483,13 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
 
   deadline = time.monotonic() + args.timeout_seconds
   while True:
-    already_merged = _verify_merged_pr(workspace, repo, number, args)
-    if already_merged:
-      _write_outputs(args, number, already_merged, artifact_sha)
-      return number, already_merged, artifact_sha
-    state, detail = _evaluate_pr_checks(repo, number, args)
+    pr = _pull(repo, number)
+    if pr.get("merged") is True:
+      already_merged = _verify_merged_pr(workspace, repo, number, args, pr=pr)
+      if already_merged:
+        _write_outputs(args, number, already_merged, artifact_sha)
+        return number, already_merged, artifact_sha
+    state, detail = _evaluate_pr_checks(repo, number, args, pr=pr)
     if state == "success":
       break
     if state == "failure":
@@ -489,7 +497,10 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
     if time.monotonic() >= deadline:
       raise PublishError(f"timed out waiting for protected PR checks: {detail}")
     print(detail, file=sys.stderr)
-    time.sleep(args.poll_seconds)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+      raise PublishError(f"timed out waiting for protected PR checks: {detail}")
+    time.sleep(min(args.poll_seconds, remaining))
 
   # Re-read every mutable input after required checks and immediately before
   # asking GitHub to merge the protected PR.
