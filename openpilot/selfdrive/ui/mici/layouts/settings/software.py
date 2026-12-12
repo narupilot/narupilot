@@ -30,6 +30,7 @@ class UpdaterState(IntEnum):
   IDLE = 0
   WAITING_FOR_UPDATER = 1
   UPDATER_RESPONDING = 2
+  INSTALLING = 3
 
 
 class SoftwareInfoLayoutMici(InfoLayoutMici):
@@ -77,7 +78,23 @@ class CheckUpdateButton(BigButton):
       gui_app.push_widget(dlg)
       return
 
-    self._signal_updater(self.DOWNLOAD_UPDATE if self.get_value() == "download update" else self.CHECK_FOR_UPDATE)
+    if ui_state.params.get_bool("UpdateAvailable"):
+      self._install()
+    else:
+      self._signal_updater(self.DOWNLOAD_UPDATE if ui_state.params.get_bool("UpdaterFetchAvailable") else self.CHECK_FOR_UPDATE)
+
+  def _install(self):
+    if not ui_state.is_offroad() or ui_state.ignition or ui_state.engaged or not ui_state.params.get_bool("UpdateAvailable"):
+      return
+    self.set_enabled(False)
+    self.set_value("installing...")
+    self._state = UpdaterState.INSTALLING
+    self._waiting_for_updater_t = rl.get_time()
+
+    def run():
+      ui_state.params.put_bool("DoReboot", True, block=True)
+
+    threading.Thread(target=run, daemon=True).start()
 
   def check_for_update(self):
     self._signal_updater(self.CHECK_FOR_UPDATE)
@@ -112,6 +129,12 @@ class CheckUpdateButton(BigButton):
     failed_count = ui_state.params.get("UpdateFailedCount") or 0
     failed = int(failed_count) > 0
 
+    if self._state == UpdaterState.INSTALLING:
+      if self._waiting_for_updater_t is not None and rl.get_time() - self._waiting_for_updater_t > 30:
+        self._state = UpdaterState.IDLE
+      else:
+        return
+
     if self._state == UpdaterState.WAITING_FOR_UPDATER:
       self.set_rotate_icon(True)
       if updater_state != "idle":
@@ -138,7 +161,13 @@ class CheckUpdateButton(BigButton):
 
     elif self._state == UpdaterState.IDLE:
       self.set_rotate_icon(False)
-      if failed:
+      if ui_state.params.get_bool("UpdateAvailable"):
+        self.set_enabled(not ui_state.ignition and not ui_state.engaged)
+        if self.get_value() != "install now":
+          self.set_value("install now")
+          self.set_icon(self._txt_update_icon)
+
+      elif failed:
         self.set_enabled(True)  # allow retry when failure came from updater param
         if self.get_value() != "failed to update":
           self.set_value("failed to update")
@@ -150,7 +179,7 @@ class CheckUpdateButton(BigButton):
 
       elif self._hide_value_t is not None:
         self.set_enabled(True)
-        if self.get_value() == "checking...":
+        if self.get_value() == "checking..." and not ui_state.params.get_bool("UpdateAvailable"):
           self.set_value("up to date")
           self.set_icon(self._txt_up_to_date_icon)
 
@@ -160,35 +189,12 @@ class CheckUpdateButton(BigButton):
           self.set_value("")
           self.set_icon(self._txt_update_icon)
       else:
+        self.set_enabled(True)
         if self.get_value() != "":
           self.set_value("")
 
     if self._state != UpdaterState.WAITING_FOR_UPDATER:
       self._waiting_for_updater_t = None
-
-
-class InstallUpdateButton(BigButton):
-  def __init__(self):
-    super().__init__("install now", "", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
-    self.set_visible(lambda: ui_state.is_offroad() and ui_state.params.get_bool("UpdateAvailable"))
-
-  def _update_state(self):
-    super()._update_state()
-
-    desc = _split_description(ui_state.params.get("UpdaterNewDescription") or "")
-    value = f"{desc[0]} ({desc[1]})" if desc is not None else ""
-    if self.get_value() != value:
-      self.set_value(value)
-
-  def _handle_mouse_release(self, mouse_pos: MousePos):
-    super()._handle_mouse_release(mouse_pos)
-
-    self.set_enabled(False)
-
-    def run():
-      ui_state.params.put_bool("DoReboot", True, block=True)
-
-    threading.Thread(target=run, daemon=True).start()
 
 
 class BranchSelectPage(NavScroller):
@@ -261,7 +267,6 @@ class SoftwareLayoutMici(NavScroller):
     self._scroller.add_widgets([
       SoftwareInfoLayoutMici(),
       check_update_btn,
-      InstallUpdateButton(),
       TargetBranchButton(check_update_btn),
       uninstall_openpilot_btn,
     ])
