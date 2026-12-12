@@ -8,6 +8,9 @@
 
 - [0001-branding — narupilot UI 워드마크](0001-branding.md)
 - [runtime-channel-contract — 명시적 런타임 채널 및 업데이트 대상](runtime-channel-contract.md)
+- [vehicle-ui — Vehicle 설정 메뉴](vehicle-ui.md)
+- [steering-angle-source — 조향각 소스 선택 설정](steering-angle-source.md)
+- [steering-angle-sunnylink — SunnyLink 조향각 소스 설정](steering-angle-sunnylink.md)
 
 ## 내부 인프라·운영 정책 패치
 

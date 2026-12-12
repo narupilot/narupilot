@@ -1,0 +1,152 @@
+From 52e7961cb8637b9a20783242b8c6857c4c84132d Mon Sep 17 00:00:00 2001
+From: Sang-uk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:20:53 +0000
+Subject: [PATCH] feat: expose steering angle preference through SunnyLink with offroad validation
+
+diff --git a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+index 6ce1f1d8012580885bf22ee3345865b49c4c9cd4..f0270c680d4c4151dd7c6544e4fd7db7c47b526d 100644
+--- a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+@@ -59,6 +59,8 @@
+   "GithubSshKeys",   # Direct SSH key injection
+   "HasAcceptedTerms",
+   "HasAcceptedTermsSP",
++  "IsOffroad",  # Manager-owned state, not a remote setting
++  "IsEngaged",  # Manager-owned state, not a remote setting
+   "OnroadCycleRequested",      # Prevent remote cycle trigger
+   "ParamsVersion",         # Device-managed version counter
+ }
+@@ -249,6 +251,20 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
+       continue
+ 
+     try:
++      if key == "NarupilotSteeringAngleSource":
++        # Fail closed when manager state is unknown or onroad. This is a saved
++        # preference only; it must not switch active steering inputs.
++        if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
++          cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires offroad")
++          continue
++        raw_value = base64.b64decode(value, validate=True)
++        if compression:
++          raw_value = gzip.decompress(raw_value)
++        if raw_value not in (b"SAS", b"MDPS"):
++          cloudlog.warning("sunnylinkd.saveParams: invalid steering angle preference")
++          continue
++        params.put(key, raw_value.decode("ascii"), block=True)
++        continue
+       save_param_from_base64_encoded_string(key, value, compression)
+     except Exception as e:
+       cloudlog.error(f"sunnylinkd.saveParams.exception {e}")
+diff --git a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+index 9540d8329d6f370825fadd5eaa91254f2441961c..db83c826020bcda997ff3b292e41e6481667e193 100644
+--- a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+@@ -4,6 +4,10 @@
+ This file is part of sunnypilot and is licensed under the MIT License.
+ See the LICENSE.md file in the root directory for more details.
+ """
++import base64
++import gzip
++from unittest.mock import MagicMock, patch
++
+ from openpilot.sunnypilot.sunnylink.athena import sunnylinkd
+ from openpilot.common.test import OpenpilotTestCase
+ 
+@@ -58,3 +62,32 @@ def test_saveParams_mixed(self):
+     assert len(self.saved_params) == 1
+     assert self.saved_params[0][0] == "SpeedLimitOffset"
+     assert self.saved_params[0][1] == "10"
++
++  def test_steering_angle_source_remote(self):
++    key = "NarupilotSteeringAngleSource"
++    for offroad, engaged, raw, compressed, expected in (
++      (True, False, b"MDPS", False, True),
++      (True, False, b"SAS", True, True),
++      (False, False, b"MDPS", False, False),
++      (None, False, b"MDPS", False, False),
++      (True, True, b"MDPS", False, False),
++      (True, False, b"invalid", False, False),
++    ):
++      mock_params = MagicMock()
++      mock_params.get.side_effect = lambda name: offroad if name == "IsOffroad" else 0
++      mock_params.get_bool.return_value = engaged
++      payload = base64.b64encode(gzip.compress(raw) if compressed else raw).decode()
++      with patch.object(sunnylinkd, "params", mock_params):
++        sunnylinkd.saveParams({key: payload}, compression=compressed)
++      writes = [call for call in mock_params.put.call_args_list if call.args[0] == key]
++      if expected:
++        assert len(writes) == 1
++        assert writes[0].args == (key, raw.decode())
++        assert writes[0].kwargs == {"block": True}
++      else:
++        assert not writes
++    assert not self.saved_params
++
++  def test_manager_state_not_remotely_writable(self):
++    sunnylinkd.saveParams({"IsOffroad": "MQ==", "IsEngaged": "MA=="})
++    assert not self.saved_params
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
+index 7a231f0cca5b3fb3b9ba0640fb696a99c0305fb6..7535ee35c150ec98b643f51466f472527a72e55e 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui.json
++++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
+@@ -10,6 +10,34 @@
+       "remote_configurable": true,
+       "description": "Lateral control, lane changes, and steering behavior",
+       "sections": [
++        {
++          "id": "narupilot_steering_angle",
++          "title": "Steering Angle Source",
++          "description": "",
++          "items": [
++            {
++              "key": "NarupilotSteeringAngleSource",
++              "widget": "multiple_button",
++              "title": "Steering Angle Source",
++              "description": "Experimental preference only. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Active steering input is unchanged.",
++              "options": [
++                {
++                  "value": "SAS",
++                  "label": "SAS"
++                },
++                {
++                  "value": "MDPS",
++                  "label": "MDPS"
++                }
++              ],
++              "enablement": [
++                {
++                  "type": "offroad_only"
++                }
++              ]
++            }
++          ]
++        },
+         {
+           "id": "mads",
+           "title": "Modular Assistive Driving System (MADS)",
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/steering.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/steering.yaml
+index 1eb1874e42ec2c89549f2cf689ccb9534cf71c50..ad823aab08b06bce722128d96e79d150fcae6cbb 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/steering.yaml
++++ b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/steering.yaml
+@@ -7,6 +7,21 @@ order: 1
+ remote_configurable: true
+ description: Lateral control, lane changes, and steering behavior
+ sections:
++- id: narupilot_steering_angle
++  title: Steering Angle Source
++  description: ''
++  items:
++  - key: NarupilotSteeringAngleSource
++    widget: multiple_button
++    title: Steering Angle Source
++    description: 'Experimental preference only. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Active steering input is unchanged.'
++    options:
++    - value: SAS
++      label: SAS
++    - value: MDPS
++      label: MDPS
++    enablement:
++    - $ref: '#/macros/offroad'
+ - id: mads
+   title: Modular Assistive Driving System (MADS)
+   description: ''

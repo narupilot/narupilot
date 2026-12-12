@@ -1,0 +1,202 @@
+From e81f2f47e234081d545edddc6f7a0193892923fd Mon Sep 17 00:00:00 2001
+From: Sang-uk Lee <37734227+dltkddnr04@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:42:28 +0000
+Subject: [PATCH] feat: expose Hyundai steering source in SunnyLink and fix test binding
+
+diff --git a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+index 6ce1f1d8012580885bf22ee3345865b49c4c9cd4..0b3c019129dec4efce489db7f0f3026ca3cb6405 100755
+--- a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+@@ -59,6 +59,9 @@
+   "GithubSshKeys",   # Direct SSH key injection
+   "HasAcceptedTerms",
+   "HasAcceptedTermsSP",
++  "IsOffroad",  # Manager-owned state, not a remote setting
++  "IsEngaged",  # Manager-owned state, not a remote setting
++  "NarupilotMdpsRoute",  # Route-owned state, not a remote setting
+   "OnroadCycleRequested",      # Prevent remote cycle trigger
+   "ParamsVersion",         # Device-managed version counter
+ }
+@@ -249,6 +252,23 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
+       continue
+ 
+     try:
++      if key == "NarupilotSteeringAngleSource":
++        # Fail closed when manager state is unknown or onroad. This is a saved
++        # preference only; it must not switch active steering inputs.
++        if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
++          cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires offroad")
++          continue
++        if not generate_capabilities(params)["hyundai_steering_angle_source_available"]:
++          cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires Hyundai vehicle")
++          continue
++        raw_value = base64.b64decode(value, validate=True)
++        if compression:
++          raw_value = gzip.decompress(raw_value)
++        if raw_value not in (b"SAS", b"MDPS"):
++          cloudlog.warning("sunnylinkd.saveParams: invalid steering angle preference")
++          continue
++        params.put(key, raw_value.decode("ascii"), block=True)
++        continue
+       save_param_from_base64_encoded_string(key, value, compression)
+     except Exception as e:
+       cloudlog.error(f"sunnylinkd.saveParams.exception {e}")
+diff --git a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+index 9540d8329d6f370825fadd5eaa91254f2441961c..9c6cc6b008e85dc07b8a5fb4ad8d9de5d607defb 100644
+--- a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+@@ -4,6 +4,10 @@
+ This file is part of sunnypilot and is licensed under the MIT License.
+ See the LICENSE.md file in the root directory for more details.
+ """
++import base64
++import gzip
++from unittest.mock import MagicMock, patch
++
+ from openpilot.sunnypilot.sunnylink.athena import sunnylinkd
+ from openpilot.common.test import OpenpilotTestCase
+ 
+@@ -58,3 +62,34 @@ def test_saveParams_mixed(self):
+     assert len(self.saved_params) == 1
+     assert self.saved_params[0][0] == "SpeedLimitOffset"
+     assert self.saved_params[0][1] == "10"
++
++  def test_steering_angle_source_remote(self):
++    key = "NarupilotSteeringAngleSource"
++    for offroad, engaged, available, raw, compressed, expected in (
++      (True, False, True, b"MDPS", False, True),
++      (True, False, True, b"SAS", True, True),
++      (False, False, True, b"MDPS", False, False),
++      (None, False, True, b"MDPS", False, False),
++      (True, True, True, b"MDPS", False, False),
++      (True, False, True, b"invalid", False, False),
++      (True, False, False, b"MDPS", False, False),
++    ):
++      mock_params = MagicMock()
++      mock_params.get.side_effect = lambda name, offroad=offroad: offroad if name == "IsOffroad" else 0
++      mock_params.get_bool.return_value = engaged
++      payload = base64.b64encode(gzip.compress(raw) if compressed else raw).decode()
++      with (patch.object(sunnylinkd, "params", mock_params),
++            patch.object(sunnylinkd, "generate_capabilities", return_value={"hyundai_steering_angle_source_available": available})):
++        sunnylinkd.saveParams({key: payload}, compression=compressed)
++      writes = [call for call in mock_params.put.call_args_list if call.args[0] == key]
++      if expected:
++        assert len(writes) == 1
++        assert writes[0].args == (key, raw.decode())
++        assert writes[0].kwargs == {"block": True}
++      else:
++        assert not writes
++    assert not self.saved_params
++
++  def test_manager_state_not_remotely_writable(self):
++    sunnylinkd.saveParams({"IsOffroad": "MQ==", "IsEngaged": "MA==", "NarupilotMdpsRoute": "MQ=="})
++    assert not self.saved_params
+diff --git a/openpilot/sunnypilot/sunnylink/capabilities.py b/openpilot/sunnypilot/sunnylink/capabilities.py
+index 438dca38076a7d6eedf9e989c50cf4d79a9c59f1..2cc01220b8c56d92d5d7612e63630d3361a9680e 100644
+--- a/openpilot/sunnypilot/sunnylink/capabilities.py
++++ b/openpilot/sunnypilot/sunnylink/capabilities.py
+@@ -14,6 +14,7 @@
+ from opendbc.sunnypilot.car.interfaces import has_bsm
+ from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
+ from openpilot.common.params import Params
++from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
+ from openpilot.common.swaglog import cloudlog
+ from openpilot.common.hardware import HARDWARE
+ 
+@@ -44,6 +45,7 @@
+   "device_type",
+   "subaru_has_sng",
+   "hyundai_alpha_long_available",
++  "hyundai_steering_angle_source_available",
+   "toyota_tss2",
+   "custom_model_active",
+ )
+@@ -68,6 +70,7 @@
+   "device_type": "Device type",
+   "subaru_has_sng": "Subaru Stop-and-Go available",
+   "hyundai_alpha_long_available": "Hyundai Alpha Longitudinal available",
++  "hyundai_steering_angle_source_available": "Hyundai steering angle source preference available",
+   "toyota_tss2": "Toyota TSS2 platform",
+   "custom_model_active": "Non-Default model selected",
+ }
+@@ -88,6 +91,7 @@
+   "has_stop_and_go",
+   "subaru_has_sng",
+   "hyundai_alpha_long_available",
++  "hyundai_steering_angle_source_available",
+   "toyota_tss2",
+ )
+ 
+@@ -217,6 +221,7 @@ def generate_capabilities(params: Params | None = None) -> dict:
+   if CP is not None:
+     caps["has_bsm"] = has_bsm(CP, CP_SP)
+ 
++  caps["hyundai_steering_angle_source_available"] = is_hyundai_steering_angle_car(CP) and caps["brand"] == "hyundai"
+   _resolve_brand_capabilities(caps, bundle_platform, CP)
+ 
+   return caps
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
+index 7a231f0cca5b3fb3b9ba0640fb696a99c0305fb6..82970c44965dfb3818a2dc8084ec7efae984bd83 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui.json
++++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
+@@ -2170,6 +2170,34 @@
+       "title": "Hyundai / Kia / Genesis Settings",
+       "description": "",
+       "items": [
++        {
++          "key": "NarupilotSteeringAngleSource",
++          "widget": "multiple_button",
++          "title": "Steering Angle Source",
++          "description": "Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies next drive after stationary validation. Hardware safety continues to use SAS.",
++          "options": [
++            {
++              "value": "SAS",
++              "label": "SAS"
++            },
++            {
++              "value": "MDPS",
++              "label": "MDPS"
++            }
++          ],
++          "visibility": [
++            {
++              "type": "capability",
++              "field": "hyundai_steering_angle_source_available",
++              "equals": true
++            }
++          ],
++          "enablement": [
++            {
++              "type": "offroad_only"
++            }
++          ]
++        },
+         {
+           "key": "HyundaiLongitudinalTuning",
+           "widget": "multiple_button",
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
+index c08b2f66b2d017e2c2dbf475b0785d48d7d82fda..4c25ac52d6d50160ed2eeb62395ef37965b3b4c7 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
++++ b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/vehicle.yaml
+@@ -10,6 +10,21 @@ sections:
+   title: Hyundai / Kia / Genesis Settings
+   description: ''
+   items:
++  - key: NarupilotSteeringAngleSource
++    widget: multiple_button
++    title: Steering Angle Source
++    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies next drive after stationary validation. Hardware safety continues to use SAS.'
++    options:
++    - value: SAS
++      label: SAS
++    - value: MDPS
++      label: MDPS
++    visibility:
++    - type: capability
++      field: hyundai_steering_angle_source_available
++      equals: true
++    enablement:
++    - $ref: '#/macros/offroad'
+   - key: HyundaiLongitudinalTuning
+     widget: multiple_button
+     title: Custom Longitudinal Tuning

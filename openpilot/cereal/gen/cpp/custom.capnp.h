@@ -823,7 +823,7 @@ struct CarStateSP {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(b86e6369214c01c8, 1, 0)
+    CAPNP_DECLARE_STRUCT_HEADER(b86e6369214c01c8, 3, 0)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -4487,6 +4487,20 @@ public:
 
   inline float getSpeedLimit() const;
 
+  inline float getNarupilotMdpsAngleDeg() const;
+
+  inline bool getNarupilotMdpsAngleValid() const;
+
+  inline float getNarupilotMdpsAlignedDeg() const;
+
+  inline bool getNarupilotMdpsSelected() const;
+
+  inline float getNarupilotSasAngleDeg() const;
+
+  inline float getNarupilotSasRateDeg() const;
+
+  inline bool getNarupilotMdpsFeedbackFault() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -4517,6 +4531,27 @@ public:
 
   inline float getSpeedLimit();
   inline void setSpeedLimit(float value);
+
+  inline float getNarupilotMdpsAngleDeg();
+  inline void setNarupilotMdpsAngleDeg(float value);
+
+  inline bool getNarupilotMdpsAngleValid();
+  inline void setNarupilotMdpsAngleValid(bool value);
+
+  inline float getNarupilotMdpsAlignedDeg();
+  inline void setNarupilotMdpsAlignedDeg(float value);
+
+  inline bool getNarupilotMdpsSelected();
+  inline void setNarupilotMdpsSelected(bool value);
+
+  inline float getNarupilotSasAngleDeg();
+  inline void setNarupilotSasAngleDeg(float value);
+
+  inline float getNarupilotSasRateDeg();
+  inline void setNarupilotSasRateDeg(float value);
+
+  inline bool getNarupilotMdpsFeedbackFault();
+  inline void setNarupilotMdpsFeedbackFault(bool value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -9051,6 +9086,104 @@ inline float CarStateSP::Builder::getSpeedLimit() {
 inline void CarStateSP::Builder::setSpeedLimit(float value) {
   _builder.setDataField<float>(
       ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarStateSP::Reader::getNarupilotMdpsAngleDeg() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline float CarStateSP::Builder::getNarupilotMdpsAngleDeg() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotMdpsAngleDeg(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool CarStateSP::Reader::getNarupilotMdpsAngleValid() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<64>() * ::capnp::ELEMENTS);
+}
+
+inline bool CarStateSP::Builder::getNarupilotMdpsAngleValid() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<64>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotMdpsAngleValid(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<64>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarStateSP::Reader::getNarupilotMdpsAlignedDeg() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+
+inline float CarStateSP::Builder::getNarupilotMdpsAlignedDeg() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotMdpsAlignedDeg(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool CarStateSP::Reader::getNarupilotMdpsSelected() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<65>() * ::capnp::ELEMENTS);
+}
+
+inline bool CarStateSP::Builder::getNarupilotMdpsSelected() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<65>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotMdpsSelected(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<65>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarStateSP::Reader::getNarupilotSasAngleDeg() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+
+inline float CarStateSP::Builder::getNarupilotSasAngleDeg() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotSasAngleDeg(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarStateSP::Reader::getNarupilotSasRateDeg() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline float CarStateSP::Builder::getNarupilotSasRateDeg() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotSasRateDeg(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool CarStateSP::Reader::getNarupilotMdpsFeedbackFault() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<66>() * ::capnp::ELEMENTS);
+}
+
+inline bool CarStateSP::Builder::getNarupilotMdpsFeedbackFault() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<66>() * ::capnp::ELEMENTS);
+}
+inline void CarStateSP::Builder::setNarupilotMdpsFeedbackFault(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<66>() * ::capnp::ELEMENTS, value);
 }
 
 inline bool LiveMapDataSP::Reader::getSpeedLimitValid() const {
