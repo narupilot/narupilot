@@ -268,7 +268,7 @@ def main():
       msg = learner.get_msg(sm.all_checks(), debug=DEBUG)
 
       msg_dat = msg.to_bytes()
-      if sm.frame % 1200 == 0:  # once a minute
+      if sm.frame % 1200 == 0 and not params.get_bool("NarupilotMdpsRoute"):  # preserve SAS cache after any MDPS use
         params.put("LiveParametersV2", msg_dat)
 
       pm.send('vehicleParameters', msg_dat)
