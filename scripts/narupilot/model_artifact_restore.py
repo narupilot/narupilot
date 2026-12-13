@@ -41,6 +41,13 @@ MODEL_CONSUMERS = (
   "openpilot/selfdrive/modeld/modeld.py",
   "openpilot/selfdrive/modeld/dmonitoringmodeld.py",
 )
+JETLINK_PATCH_REF = "jetlink@1.0.0"
+JETLINK_REPO_SHA = "2a7b0bac4e38672a962ccd1644d4932ef8b732ee"
+JETLINK_MODEL_CONSUMER = "openpilot/selfdrive/modeld/modeld.py"
+JETLINK_OFFICIAL_MODELD_SHA256 = "a8e2cd77c0bc76580c6f9c01f24ccadf8494ef6706d968aaa8e06be0f1808aaf"
+JETLINK_INTEGRATED_MODELD_SHA256 = "33d4d8d7f146e656569d4e4758ecae620474ada64df7841399baac5ad365609b"
+JETLINK_PACKAGE_SHA256 = "11d40ac6d98b39c68e0bdc9c04fe8f15da0938e49d1c75b31b97d223575b4d86"
+DEV_SERIES = "narupilot/patches/dev.series"
 TINYGRAD_COMPILERS = (
   "examples/openpilot/compile_onnx.py",
   "examples/openpilot/compile_warp.py",
@@ -127,8 +134,22 @@ def _commit_metadata(repo: Path, staging_sha: str) -> tuple[str, str]:
   return source_matches[0], version_matches[0]
 
 
+def _candidate_selects_jetlink(repo: Path, candidate_sha: str) -> bool:
+  try:
+    series = _blob(repo, candidate_sha, DEV_SERIES).decode("utf-8")
+  except RestoreError:
+    return False
+  return sum(line.strip() == JETLINK_PATCH_REF for line in series.splitlines()) == 1
+
+
+def _verify_jetlink_gitlink(repo: Path, candidate_sha: str) -> None:
+  mode, kind, oid = _tree_entry(repo, candidate_sha, "jetlink_repo")
+  if (mode, kind, oid) != ("160000", "commit", JETLINK_REPO_SHA):
+    raise RestoreError("candidate Jetlink gitlink differs from the pinned jetlink_repo commit")
+
+
 def _verify_compatibility(repo: Path, candidate_sha: str, source_sha: str,
-                          staging_sha: str) -> dict[str, Any]:
+                          staging_sha: str, channel: str = "stable") -> dict[str, Any]:
   _check_sha(candidate_sha, "candidate SHA")
   _check_sha(source_sha, "source SHA")
   _check_sha(staging_sha, "staging SHA")
@@ -167,11 +188,20 @@ def _verify_compatibility(repo: Path, candidate_sha: str, source_sha: str,
     source_inputs[path] = _sha256(source_bytes)
 
   model_consumers: dict[str, str] = {}
+  jetlink_selected = channel == "dev" and _candidate_selects_jetlink(repo, candidate_sha)
+  if jetlink_selected:
+    _verify_jetlink_gitlink(repo, candidate_sha)
   for path in MODEL_CONSUMERS:
     source_bytes = _blob(repo, source_sha, path)
-    if _blob(repo, candidate_sha, path) != source_bytes:
+    candidate_bytes = _blob(repo, candidate_sha, path)
+    if path == JETLINK_MODEL_CONSUMER and jetlink_selected:
+      if _sha256(source_bytes) != JETLINK_OFFICIAL_MODELD_SHA256:
+        raise RestoreError("official source modeld.py SHA-256 differs from the Jetlink compatibility pin")
+      if _sha256(candidate_bytes) != JETLINK_INTEGRATED_MODELD_SHA256:
+        raise RestoreError("candidate Jetlink modeld.py SHA-256 differs from the integrated compatibility pin")
+    elif candidate_bytes != source_bytes:
       raise RestoreError(f"candidate model consumer differs from official source {source_sha}: {path}")
-    model_consumers[path] = _sha256(source_bytes)
+    model_consumers[path] = _sha256(candidate_bytes)
 
   scons = _blob(repo, source_sha, MODEL_SOURCE_FILES[0]).decode("utf-8")
   flag_match = re.search(r"(?m)^if arch == 'comma_arm64':\n\s+tg_flags = '([^']+)'$", scons)
@@ -238,10 +268,12 @@ def _verify_compatibility(repo: Path, candidate_sha: str, source_sha: str,
 
 
 def restore(repo: Path, build_root: Path, candidate_sha: str, source_sha: str,
-            staging_sha: str) -> dict[str, Any]:
+            staging_sha: str, channel: str = "stable") -> dict[str, Any]:
   repo = repo.resolve()
   build_root = build_root.resolve()
-  contract = _verify_compatibility(repo, candidate_sha, source_sha, staging_sha)
+  if channel not in {"dev", "stable"}:
+    raise RestoreError("channel must be dev or stable")
+  contract = _verify_compatibility(repo, candidate_sha, source_sha, staging_sha, channel)
   payloads = {path: _blob(repo, staging_sha, path) for path in RESTORED_MODELS}
   for path, data in payloads.items():
     if not data or data.startswith(b"version https://git-lfs.github.com/spec/v1"):
@@ -262,10 +294,46 @@ def restore(repo: Path, build_root: Path, candidate_sha: str, source_sha: str,
   return contract
 
 
+def _jetlink_digest(root: Path) -> str:
+  sdk = root / "jetlink_repo"
+  if sdk.is_symlink() or (sdk / "jetlink").is_symlink():
+    raise RestoreError("unexpected Jetlink SDK symlink")
+  files = [sdk / name for name in ("LICENSE", "README.md", "pyproject.toml")]
+  for path in (sdk / "jetlink").rglob("*"):
+    if path.is_symlink():
+      raise RestoreError("unexpected Jetlink runtime symlink")
+    if path.is_file():
+      files.append(path)
+  digest = hashlib.sha256()
+  for path in sorted(files):
+    if not path.is_file() or path.is_symlink():
+      raise RestoreError(f"missing Jetlink package file: {path}")
+    digest.update(path.relative_to(sdk).as_posix().encode() + b"\\0")
+    digest.update(bytes([bool(path.stat().st_mode & 0o111)]))
+    digest.update(hashlib.sha256(path.read_bytes()).digest())
+  return digest.hexdigest()
+
+
+def _verify_jetlink_package(root: Path) -> None:
+  link = root / "jetlink"
+  if not link.is_symlink() or os.readlink(link) != "jetlink_repo/jetlink":
+    raise RestoreError("missing or redirected Jetlink runtime")
+  if _jetlink_digest(root) != JETLINK_PACKAGE_SHA256:
+    raise RestoreError("Jetlink package differs from the pinned SDK")
+  for name in ("openpilot/jetlink_adapter.py", JETLINK_MODEL_CONSUMER):
+    path = root / name
+    if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+      raise RestoreError(f"missing Jetlink integration: {name}")
+  if _sha256((root / JETLINK_MODEL_CONSUMER).read_bytes()) != JETLINK_INTEGRATED_MODELD_SHA256:
+    raise RestoreError("archived Jetlink modeld.py differs from the verified consumer")
+
+
 def build_contract(archive: Path, restore_contract: dict[str, Any]) -> dict[str, Any]:
   with tempfile.TemporaryDirectory(prefix="narupilot-model-payload-") as tmp:
     payload_root = Path(tmp)
     prebuilt_ref.extract_archive(archive, payload_root)
+    if restore_contract.get("model_consumer_sha256", {}).get(JETLINK_MODEL_CONSUMER) == JETLINK_INTEGRATED_MODELD_SHA256:
+      _verify_jetlink_package(payload_root)
     payload_contract = prebuilt_ref.required_payload_contract(payload_root)
   model_artifacts = payload_contract["model_artifact_sha256"]
   restored = restore_contract.get("restored_model_artifact_sha256")
@@ -292,6 +360,7 @@ def main() -> int:
   restore_parser.add_argument("--candidate-sha", required=True)
   restore_parser.add_argument("--source-sha", required=True)
   restore_parser.add_argument("--staging-sha", required=True)
+  restore_parser.add_argument("--channel", choices=("dev", "stable"), required=True)
   restore_parser.add_argument("--output", type=Path, required=True)
   contract_parser = commands.add_parser("archive-contract")
   contract_parser.add_argument("--archive", type=Path, required=True)
@@ -300,7 +369,8 @@ def main() -> int:
   args = parser.parse_args()
   try:
     if args.command == "restore":
-      result = restore(args.repo_root, args.build_root, args.candidate_sha, args.source_sha, args.staging_sha)
+      result = restore(args.repo_root, args.build_root, args.candidate_sha, args.source_sha,
+                       args.staging_sha, args.channel)
     else:
       result = build_contract(args.archive, _read_contract(args.restore_contract))
     args.output.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
