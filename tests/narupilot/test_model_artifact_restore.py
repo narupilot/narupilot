@@ -102,7 +102,7 @@ class ModelArtifactRestoreTests(unittest.TestCase):
                              dmonitoring: bytes | None = None) -> str:
     git(repo, "checkout", "-q", candidate_sha)
     (repo / restore.DEV_SERIES).parent.mkdir(parents=True, exist_ok=True)
-    (repo / restore.DEV_SERIES).write_text("jetlink@1.0.0\n")
+    (repo / restore.DEV_SERIES).write_text("jetlink@1.0.1\n")
     if modeld is not None:
       (repo / restore.JETLINK_MODEL_CONSUMER).write_bytes(modeld)
     if dmonitoring is not None:
@@ -186,7 +186,7 @@ class ModelArtifactRestoreTests(unittest.TestCase):
       repo, candidate_sha, source_sha, staging_sha, _ = self._make_fixture(root)
       git(repo, "checkout", "-q", candidate_sha)
       (repo / restore.DEV_SERIES).parent.mkdir(parents=True, exist_ok=True)
-      (repo / restore.DEV_SERIES).write_text("jetlink@1.0.0\n")
+      (repo / restore.DEV_SERIES).write_text("jetlink@1.0.1\n")
       git(repo, "add", restore.DEV_SERIES)
       git(repo, "commit", "-qm", "dev series metadata")
       candidate_sha = git(repo, "rev-parse", "HEAD")

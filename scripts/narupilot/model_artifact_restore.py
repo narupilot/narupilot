@@ -41,7 +41,7 @@ MODEL_CONSUMERS = (
   "openpilot/selfdrive/modeld/modeld.py",
   "openpilot/selfdrive/modeld/dmonitoringmodeld.py",
 )
-JETLINK_PATCH_REF = "jetlink@1.0.0"
+JETLINK_PATCH_REF = "jetlink@1.0.1"
 JETLINK_REPO_SHA = "2a7b0bac4e38672a962ccd1644d4932ef8b732ee"
 JETLINK_MODEL_CONSUMER = "openpilot/selfdrive/modeld/modeld.py"
 JETLINK_OFFICIAL_MODELD_SHA256 = "a8e2cd77c0bc76580c6f9c01f24ccadf8494ef6706d968aaa8e06be0f1808aaf"
