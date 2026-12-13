@@ -36,7 +36,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `vehicle-settings-completion` | [Mici Vehicle 설정 보완](docs/patches/vehicle-settings-completion.md) | [이전 분리 패치] SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가합니다. vehicle-ui@1.1.0에 통합되었습니다. | — | — |
 | `software-update-ui` | [업데이트 적용 상태](docs/patches/software-update-ui.md) | 다운로드 완료와 설치 완료를 구별하고 설치 대기 시 기본 버튼에서 재부팅을 요청합니다. | — | [1.0.0](docs/patches/software-update-ui.md#version-1-0-0) |
 | `steering-angle-engagement` | [횡방향 제어 세션별 조향각 선택](docs/patches/steering-angle-engagement.md) | [이전 분리 패치] 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
-| `jetlink` | [Jetlink 외부 연산기](docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.0.0](docs/patches/jetlink.md#version-1-0-0) |
+| `jetlink` | [Jetlink 외부 연산기](docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.0.1](docs/patches/jetlink.md#version-1-0-1) |
 
 ### 내부 인프라·운영 정책 패치
 

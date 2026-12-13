@@ -1,9 +1,9 @@
 """Mici settings for Jetlink's supported USB transports."""
 import raylib_nb as rl
 
-from openpilot.selfdrive.ui.mici.widgets.button import BigMultiToggle
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import FontWeight
+from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -80,7 +80,14 @@ class JetlinkLayoutMici(NavScroller):
     )
     self._mode_toggle.set_value(tr(link_mode(ui_state.params.get(LINK_PARAM))))
     self._power_warning = JetlinkPowerWarning()
-    self._scroller.add_widgets([self._status_info, self._mode_toggle, self._power_warning])
+    self._models = BigButton(tr("models"))
+    self._models.set_click_callback(self._show_models)
+    self._scroller.add_widgets([self._status_info, self._mode_toggle, self._power_warning, self._models])
+
+  def _show_models(self):
+    if ui_state.is_offroad():
+      from openpilot.selfdrive.ui.sunnypilot.mici.layouts.models import ModelsLayoutMici
+      gui_app.push_widget(ModelsLayoutMici())
 
   def _select_mode(self, value: str):
     if not ui_state.is_offroad() or ui_state.params.get("IsOffroad") is not True or ui_state.params.get_bool("IsEngaged"):
@@ -94,6 +101,7 @@ class JetlinkLayoutMici(NavScroller):
     super()._update_state()
     offroad = ui_state.is_offroad()
     self._mode_toggle.set_enabled(offroad)
+    self._models.set_enabled(offroad)
     raw_mode = ui_state.params.get(LINK_PARAM)
     saved_mode = link_mode(raw_mode)
     if offroad and raw_mode != LINK_MODES.index(saved_mode):

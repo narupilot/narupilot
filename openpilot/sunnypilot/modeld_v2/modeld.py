@@ -431,7 +431,8 @@ def main(demo=False):
       model.PLANPLUS_CONTROL = params.get("PlanplusControl", return_default=True)
       camera_offset_helper.load_offset(params)
       blendful_enabled = params.get_bool("Blendful")
-    lat_delay = model.lat_delay + (small_model if joined else model).LAT_SMOOTH_SECONDS
+    action_model = small_model if joined and small_model is not None else model
+    lat_delay = model.lat_delay + action_model.LAT_SMOOTH_SECONDS
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
@@ -514,7 +515,6 @@ def main(demo=False):
         prev_action.desiredCurvature = sm['controlsState'].curvature
       blendful_active = desire == log.Desire.none and DH.lane_change_state == log.LaneChangeState.off
       # Keep the selected bundle's action conversion and Blendful on both sides of a handover.
-      action_model = small_model if joined else model
       action = action_model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
                                                   partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled))
       prev_action = action

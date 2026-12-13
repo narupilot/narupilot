@@ -45,3 +45,28 @@ comma four에서 외부 연산기를 선택적으로 사용합니다. 기본값�
 - [`1.0.0.patch`](../../narupilot/patches/versions/jetlink/1.0.0.patch)
 - SHA-256: `d4ccbe16fd4427436ca7371518bab0f9d72dcdcd0aa7ed1a258ecd914fbcb7aa`
 - 원본 커밋: `84aeca92be2f08d492a451e902c79dd024bf0a00`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+기본 Mici와 sunnypilot 모드의 공통 설정·HUD에서 Jetlink를 제공합니다. Jetlink USB 연결을 Chestnut으로 잘못 판단하지 않도록 하고, 모델 상태와 폴백 경로 및 테스트 대역의 타입 오류를 수정했습니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`, `steering-angle-source@1.3.1`과 동일한 공식 Jetlink v0.11.0 고정본을 사용합니다.
+
+### 안전 영향
+
+제어 중 전환 금지와 로컬 복귀 조건은 동일합니다. 모델 선택과 다운로드 성공을 구분하며, 운전자 모니터링과 차량 제어 제한을 변경하지 않습니다.
+
+### 검증 결과
+
+로컬 Ruff 및 변경 파일 타입 검사를 통과했습니다. 공개 로그 구간의 carState, carControl, selfdriveState를 격리한 메시지 버스로 재생했습니다. selfdriveStateSP가 없어 17,814번 모두 전환을 차단했습니다. MADS 비활성 상태를 합성한 시험과 구분합니다. 실기기 및 주행은 미검증입니다.
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/jetlink/1.0.1.patch)
+- SHA-256: `c32d712accf5d8d2adbaaabec3b5e64b5c3172c022eceaa421f58325357530c1`
+- 원본 커밋: `8cb36f4c0b0cc5e89aebe09108190ade6940e64b`

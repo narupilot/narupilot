@@ -171,10 +171,10 @@ class ManagerDownloadTestBase(OpenpilotTestCase):
     self.params = self.manager.params = mock.MagicMock()
     self.params.get.return_value = b'0'  # not cancelled
     self.manager._download_ref = b'0'
-    self.manager.model_fetcher = mock.MagicMock()
-    self.manager.model_fetcher.lists_jetlink_big_models.return_value = False
-    self.manager.model_fetcher.jetlink_enabled.return_value = False
-    self.manager.model_fetcher._jetlink_hooks.return_value = None
+    self.fetcher = self.manager.model_fetcher = mock.MagicMock()
+    self.fetcher.lists_jetlink_big_models.return_value = False
+    self.fetcher.jetlink_enabled.return_value = False
+    self.fetcher._jetlink_hooks.return_value = None
     self.pm = self.manager.pm = mock.MagicMock()
     self.pm.send.side_effect = self._record_progress
     self.manager.selected_bundle = None
@@ -283,8 +283,8 @@ class TestManagerDownload(ManagerDownloadTestBase):
       **manifest_bundle("remote", "remote-ref", is_big=True), "models": [],
     }]})[0]
     self.manager.source_models = {"qcom": [], "chestnut": [bundle]}
-    self.manager.model_fetcher.lists_jetlink_big_models.return_value = True
-    self.manager.model_fetcher.jetlink_enabled.return_value = True
+    self.fetcher.lists_jetlink_big_models.return_value = True
+    self.fetcher.jetlink_enabled.return_value = True
     self.manager.params, store = self._make_params_with_store()
     self.params = self.manager.params
     store["ModelManager_DownloadRef"] = "remote-ref"
@@ -292,7 +292,7 @@ class TestManagerDownload(ManagerDownloadTestBase):
     assert resolve_bundle_by_ref("remote-ref", self.manager.source_models) is not None
     with mock.patch.object(self.manager, "download", side_effect=AssertionError("Jetlink models are not downloaded by the model manager")):
       self.manager._process_download_requests()
-    self.manager.model_fetcher.jetlink_enabled.assert_called_once_with()
+    self.fetcher.jetlink_enabled.assert_called_once_with()
     assert store["Jetlink_BigModel"] == {"ref": "remote-ref", "displayName": "REMOTE"}
     assert store["ModelManager_ActiveBundleChestnut"] == {"ref": "native-ref"}
     assert store["ModelManager_DownloadRef"] is None
