@@ -386,6 +386,9 @@ jobs:
           patterns = [x.strip() for x in (Path(os.environ["NARUPILOT_PATCH_ROOT"]) / "operational-files.txt").read_text(encoding="utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")]
           if not patterns:
             raise SystemExit("operational-files.txt is empty")
+          # The editable roadmap belongs only to the default source branch.
+          if old_branch == "refs/remotes/origin/main-source":
+            patterns.append("ROADMAP.md")
           def entries(ref):
             out = subprocess.check_output(["git", "ls-tree", "-r", "-z", ref], cwd=root)
             rows = []
@@ -971,7 +974,8 @@ jobs:
           export PYTHONPATH="$BUILD_DIR:$BUILD_DIR/msgq_repo:$BUILD_DIR/opendbc_repo:$BUILD_DIR/rednose_repo:$BUILD_DIR/teleoprtc_repo:$BUILD_DIR/tinygrad_repo"
           ./tools/release/release_files.py | xargs -0 cp -pR --parents -t "$BUILD_DIR" --
           case "$NARUPILOT_CHANNEL" in
-            dev|stable) ;;
+            dev) ;;
+            stable) rm -f -- "$BUILD_DIR/ROADMAP.md" ;;
             *) echo "invalid trusted Narupilot channel: $NARUPILOT_CHANNEL" >&2; exit 1 ;;
           esac
           printf '{"schema_version":1,"channel":"%s"}\n' "$NARUPILOT_CHANNEL" > "$BUILD_DIR/narupilot-channel.json"
