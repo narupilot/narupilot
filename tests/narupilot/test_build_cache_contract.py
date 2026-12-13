@@ -7,6 +7,20 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BuildCacheContractTests(unittest.TestCase):
+  def test_arm64_workflow_key_uses_actual_sha256(self):
+    import hashlib
+    import os
+    from scripts.narupilot.artifact_cache import identity
+
+    path = ".github/workflows/narupilot-channel.yml"
+    line = next(line.strip() for line in (ROOT / path).read_text().splitlines() if line.strip().startswith("workflow=$("))
+    digest = subprocess.check_output(["bash", "-euo", "pipefail", "-c", line + '; echo "$workflow"'],
+                                     cwd=ROOT, env=dict(os.environ, GITHUB_SHA="HEAD"), text=True).strip()
+    expected = hashlib.sha256(subprocess.check_output(["git", "show", f"HEAD:{path}"], cwd=ROOT)).hexdigest()
+    self.assertEqual(digest, expected)
+    key = "-".join(["nrp-scons-v2-ARM64", "a" * 64, digest, "b" * 64, "c" * 40])
+    self.assertEqual(identity(key, "channel-dev-arm64")[0], "scons")
+
   def test_temporary_worktree_cleanup_does_not_fail_on_dirty_lfs_checkout(self):
     workflow = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
     self.assertIn('worktree remove --force "$docs_tree"', workflow)
@@ -34,8 +48,19 @@ class BuildCacheContractTests(unittest.TestCase):
     self.assertNotIn("artifact_cache.py", publisher)
     self.assertNotIn("uses: actions/cache/", channel)
     self.assertNotIn("cache-mode: write", channel)
-    for chunk in channel.split("artifact_cache.py\" pack")[:-1]:
-      self.assertIn("github.event_name != 'workflow_run'", chunk.rsplit("      - name:", 1)[1])
+    pack_steps = [block.split("\n", 1)[0] for block in channel.split("      - name: Pack ")[1:]]
+    self.assertEqual(sum("lfs build cache" in step for step in pack_steps), 1)
+    for block in channel.split("      - name: Pack ")[1:]:
+      if "artifact_cache.py\" pack" not in block.split("\n      - name:", 1)[0]:
+        continue
+      header = block.split("\n      - name:", 1)[0]
+      self.assertIn("inputs.channel == 'dev'", header)
+      self.assertIn("inputs.dev_patch_commit_sha != ''", header)
+      self.assertIn("CACHE_ORIGIN_SHA: ${{ inputs.dev_patch_commit_sha }}", header)
+    cache_source = (ROOT / "scripts/narupilot/artifact_cache.py").read_text()
+    self.assertIn('event == "push" and ref == "refs/heads/dev-source"', cache_source)
+    self.assertIn("verified_dev_push_origin()", cache_source)
+    self.assertIn('run.get("event") == "push"', cache_source)
     self.assertIn("git lfs fsck --objects", channel)
     self.assertIn('echo "$hash_raw  $RUNNER_TEMP/system.img" | sha256sum -c', channel)
     self.assertIn('echo "$hash  $RUNNER_TEMP/system.sparse.img" | sha256sum -c', channel)

@@ -207,6 +207,18 @@ class PatchStackTests(unittest.TestCase):
     with self.assertRaisesRegex(patch_stack.PatchStackError, "등록되지 않은"):
       patch_stack.validate("dev")
 
+  def test_stable_roadmap_is_operational_only_at_the_repository_root(self) -> None:
+    self.git("checkout", "-q", "stable-expected")
+    self.write("ROADMAP.md", "Project tasks\n")
+    self.git("add", "ROADMAP.md")
+    self.git("commit", "-qm", "edit roadmap")
+    patch_stack.verify("stable", self.base, "HEAD")
+    self.write("src/ROADMAP.md", "unexpected product file\n")
+    self.git("add", "src/ROADMAP.md")
+    self.git("commit", "-qm", "change product")
+    with self.assertRaises(patch_stack.PatchStackError):
+      patch_stack.verify("stable", self.base, "HEAD")
+
   def test_exact_suppression_allows_archived_copy(self) -> None:
     patch_stack.verify("stable", self.base, "stable-expected")
 

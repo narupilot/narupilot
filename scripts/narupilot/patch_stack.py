@@ -81,7 +81,7 @@ def _read_json(path: Path) -> dict[str, Any]:
   return value
 
 
-def _read_patterns(path: Path | None = None) -> list[str]:
+def _read_patterns(path: Path | None = None, *, channel: str | None = None) -> list[str]:
   path = path or OPERATIONS
   if not path.is_file():
     raise PatchStackError(f"운영 파일 목록이 없습니다: {path}")
@@ -98,6 +98,9 @@ def _read_patterns(path: Path | None = None) -> list[str]:
     patterns.append(value)
   if not patterns:
     raise PatchStackError("운영 파일 목록이 비어 있습니다")
+  # This source-only document is not part of the shared patch-set fingerprint.
+  if channel == "stable":
+    patterns.append("ROADMAP.md")
   # Migrated documentation remains present in the channel branch, but is no
   # longer part of the generated upstream product tree.
   return list(dict.fromkeys([*patterns, *OPERATIONAL_MIGRATION_MANIFEST]))
@@ -487,7 +490,7 @@ def sanitize_worktree(path: Path, suppressed: Sequence[dict[str, str]] | None = 
 
 
 def verify(channel: str, base: str, expected: str) -> None:
-  patterns = _read_patterns()
+  patterns = _read_patterns(channel=channel)
   suppressed = _read_suppressed_workflows()
   entries = _entries(_read_json(CATALOG))
   selected = _read_series(channel, entries, patterns, suppressed)
@@ -528,7 +531,7 @@ def verify(channel: str, base: str, expected: str) -> None:
 
 
 def validate(channel: str) -> list[str]:
-  patterns = _read_patterns()
+  patterns = _read_patterns(channel=channel)
   suppressed = _read_suppressed_workflows()
   entries = _entries(_read_json(CATALOG))
   selected = _read_series(channel, entries, patterns, suppressed)
