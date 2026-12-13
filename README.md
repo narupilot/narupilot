@@ -10,6 +10,7 @@ comma four 설치 서비스에서 사용하는 주소는 개발 채널 [`narupil
 
 ## 시작하기
 
+- [개발 로드맵과 할 일](https://github.com/narupilot/narupilot/blob/main-source/ROADMAP.md)
 - 개발 에이전트 진입점: [AGENTS.md](AGENTS.md)
 - 개발·패치 제작과 dev-source PR: [패치 개발 안내](docs/patch-development.md)
 - 브랜치·패치·업스트림·채널 정책: [업스트림 정책](docs/upstream-policy.md)
