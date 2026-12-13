@@ -155,3 +155,12 @@ main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드�
 ### 최종 ARM64 런타임 검증의 로더 범위
 
 종방향 MPC의 내부 acados 라이브러리는 실제 solver의 `$ORIGIN` 기반 종속성 탐색 범위에서 검사합니다. 지정된 네 개의 내부 라이브러리 외에는 별도 `LD_LIBRARY_PATH`를 사용하지 않습니다. solver와 Cython 진입점의 의존성 해석 및 실제 패키지 `LongitudinalMpc` 초기화·reset에서 네 라이브러리가 모두 배포 트리에서 로딩되는지 검사합니다. 다른 ELF 오류도 전부 모아 보고하며 실패는 게시를 차단합니다. Tinygrad 모델은 실제 GPU가 없는 runner에서 해당 고정 submodule의 test-only QCOM mock 지원으로 deserialize합니다. 제품 모듈은 최종 archive에서만 가져오며 실제 추론·카메라·차량 시험으로 간주하지 않습니다.
+
+## JetLink 모델 호환성 검토
+
+개발 채널에서만 [호환성 목록](../scripts/narupilot/jetlink-compatibility.json)을 사용합니다. 검증기는 신뢰된 워크플로 커밋의 목록을 읽습니다. 후보에 포함된 목록은 승인 근거가 아닙니다. stable의 모델 소비자와 두 채널의 운전자 모니터링 소비자는 원본과 바이트 단위로 같아야 합니다.
+
+1. 공식 staging에 대응하는 소스의 `modeld.py`와 개발 패치 재생 결과를 비교합니다. 원본 내용과 패치가 그대로면 staging SHA만 바뀌어도 같은 행을 적용합니다. 컴파일 입력, 모델, Tinygrad, 런타임 검증은 매번 별도로 수행합니다.
+2. JetLink 패치 버전이나 원본 소비자가 바뀌면 새 조합을 검토합니다. 패치 파일과 카탈로그 SHA-256, SDK gitlink와 공식 커밋, 어댑터 및 통합 소비자 SHA-256을 대조합니다. SDK 패키지 해시는 고정 SDK의 배포 대상 파일 경로·실행 비트·바이트를 `model_artifact_restore._jetlink_digest`로 계산하고 최종 archive와 대조합니다. 후보가 제시한 해시만 복사하지 않습니다.
+3. 검토한 조합을 한 행으로 추가합니다. 패치와 공식 소비자 해시가 같은 중복 행, 필드별 교차 조합, 미등록 조합은 허용하지 않습니다. 기존 행을 보존합니다. `python3 -m unittest tests.narupilot.test_model_artifact_restore`와 격리 AGNOS 빌드에서 SDK 로딩, API 일치 및 비활성 경로를 확인합니다.
+4. [PR 자동 병합](#pr-자동-병합) 절차에 따라 운영 PR의 최종 SHA를 독립 검토합니다. 관리자는 두 필수 검사와 최신 base를 확인한 후 해당 SHA에 대해 GitHub 일반 병합을 등록합니다. 운영 계약 검토로 제품 패치 병합, stable 편입 또는 실기기·외부 추론 검증을 대체하지 않습니다.
