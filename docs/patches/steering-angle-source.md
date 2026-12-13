@@ -195,3 +195,28 @@ SAS를 선택하면 sunnypilot 차량 인터페이스의 원본 CarState를 그�
 - [`1.3.1.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.1.patch)
 - SHA-256: `433f3f8180c5dea2b86c867a2dd207f07bd3d7f501403d7f7587130b5a9073cd`
 - 원본 커밋: `53c1b0e116cd0bef5d9fa180bdea71ab624e062b`
+
+<a id="version-1-3-2"></a>
+## 버전 1.3.2
+
+### 변경 사항
+
+SunnyLink의 Toyota BSM 항목과 로그 업로드 시험이 추가된 원본에서도 재생되도록 Hyundai capability 선언과 시험 함수의 위치를 옮겼습니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`.
+
+### 안전 영향
+
+조향 신호, 오류 판정, 전환 조건 및 원격 쓰기 제한을 변경하지 않았습니다. 두 파일 모두 행의 내용과 개수가 동일합니다.
+
+### 검증 결과
+
+승인 원본 `b12d757`과 후속 staging 대응 원본 `8058a22`에 대한 격리 재생을 확인했습니다. 후속 기준선의 운영 수용과 실기기 시험은 별도입니다.
+
+### 실제 패치 파일
+
+- [`1.3.2.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.2.patch)
+- SHA-256: `27fa747fe4d792dc52d354bc07505dc17f07100f5cc9975675a635e5a0bcf565`
+- 원본 커밋: `6a026ac844260968d309ff777385620feaca45c6`

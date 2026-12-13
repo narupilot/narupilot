@@ -70,3 +70,28 @@ comma four에서 외부 연산기를 선택적으로 사용합니다. 기본값�
 - [`1.0.1.patch`](../../narupilot/patches/versions/jetlink/1.0.1.patch)
 - SHA-256: `c32d712accf5d8d2adbaaabec3b5e64b5c3172c022eceaa421f58325357530c1`
 - 원본 커밋: `8cb36f4c0b0cc5e89aebe09108190ade6940e64b`
+
+<a id="version-1-0-2"></a>
+## 버전 1.0.2
+
+### 변경 사항
+
+새 staging 원본과 호환되는 조향각 패치 버전을 의존성으로 고정했습니다. Jetlink 연동 코드는 1.0.1과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`, `steering-angle-source@1.3.2`.
+
+### 안전 영향
+
+MADS와 순정 제어 중 외부 전환 금지, 장애 시 로컬 복귀, 운전자 모니터링을 유지합니다.
+
+### 검증 결과
+
+승인 원본 `b12d757`과 후속 staging 대응 원본 `8058a22`에 대한 격리 재생을 확인했습니다. 후속 기준선의 운영 수용과 실기기 시험은 별도입니다.
+
+### 실제 패치 파일
+
+- [`1.0.2.patch`](../../narupilot/patches/versions/jetlink/1.0.2.patch)
+- SHA-256: `c16be30d23508b3c0ee8a97548ba1a4832f77699dcef4605af686b511b6fc761`
+- 원본 커밋: `0868cf46105c681fda3366801e09131f0cb468ba`

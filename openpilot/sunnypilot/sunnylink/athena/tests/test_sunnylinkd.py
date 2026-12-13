@@ -50,19 +50,6 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
     assert "SpeedLimitOffset" in keys_saved
     assert "MyCustomParam" in keys_saved
 
-  def test_saveParams_mixed(self):
-    mixed_params = {
-      "GithubUsername": "attacker",
-      "SpeedLimitOffset": "10"
-    }
-
-    sunnylinkd.saveParams(mixed_params)
-
-    # should save allowed one
-    assert len(self.saved_params) == 1
-    assert self.saved_params[0][0] == "SpeedLimitOffset"
-    assert self.saved_params[0][1] == "10"
-
   def test_steering_angle_source_remote(self):
     key = "NarupilotSteeringAngleSource"
     for offroad, engaged, available, raw, compressed, expected in (
@@ -93,3 +80,16 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
   def test_manager_state_not_remotely_writable(self):
     sunnylinkd.saveParams({"IsOffroad": "MQ==", "IsEngaged": "MA==", "NarupilotMdpsRoute": "MQ=="})
     assert not self.saved_params
+
+  def test_saveParams_mixed(self):
+    mixed_params = {
+      "GithubUsername": "attacker",
+      "SpeedLimitOffset": "10"
+    }
+
+    sunnylinkd.saveParams(mixed_params)
+
+    # should save allowed one
+    assert len(self.saved_params) == 1
+    assert self.saved_params[0][0] == "SpeedLimitOffset"
+    assert self.saved_params[0][1] == "10"
