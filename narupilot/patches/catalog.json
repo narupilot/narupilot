@@ -434,6 +434,24 @@
           }
         }
       ]
+    },
+    {
+      "id": "jetlink",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/jetlink/1.0.0.patch",
+          "sha256": "d4ccbe16fd4427436ca7371518bab0f9d72dcdcd0aa7ed1a258ecd914fbcb7aa",
+          "source_commit": "84aeca92be2f08d492a451e902c79dd024bf0a00",
+          "depends_on": [
+            "vehicle-ui@1.2.0",
+            "steering-angle-source@1.3.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {

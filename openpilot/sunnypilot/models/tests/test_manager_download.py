@@ -28,7 +28,7 @@ from unittest import mock
 from openpilot.cereal import custom
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.models import manager as manager_module
-from openpilot.sunnypilot.models.fetcher import ModelFetcher, get_cached_bundles
+from openpilot.sunnypilot.models.fetcher import ModelFetcher, ModelParser, get_cached_bundles
 from openpilot.sunnypilot.models import helpers
 from openpilot.sunnypilot.models.helpers import (ACTIVE_BUNDLE_KEYS, get_active_bundle, get_active_source, get_selected_bundle,
                                                   resolve_bundle_by_ref, validate_active_bundles)
@@ -171,6 +171,10 @@ class ManagerDownloadTestBase(OpenpilotTestCase):
     self.params = self.manager.params = mock.MagicMock()
     self.params.get.return_value = b'0'  # not cancelled
     self.manager._download_ref = b'0'
+    self.manager.model_fetcher = mock.MagicMock()
+    self.manager.model_fetcher.lists_jetlink_big_models.return_value = False
+    self.manager.model_fetcher.jetlink_enabled.return_value = False
+    self.manager.model_fetcher._jetlink_hooks.return_value = None
     self.pm = self.manager.pm = mock.MagicMock()
     self.pm.send.side_effect = self._record_progress
     self.manager.selected_bundle = None
@@ -274,6 +278,25 @@ class ManagerDownloadTestBase(OpenpilotTestCase):
 
 
 class TestManagerDownload(ManagerDownloadTestBase):
+  def test_jetlink_catalog_selection_updates_slot_without_downloading(self):
+    bundle = ModelParser.parse_models({"bundles": [{
+      **manifest_bundle("remote", "remote-ref", is_big=True), "models": [],
+    }]})[0]
+    self.manager.source_models = {"qcom": [], "chestnut": [bundle]}
+    self.manager.model_fetcher.lists_jetlink_big_models.return_value = True
+    self.manager.model_fetcher.jetlink_enabled.return_value = True
+    self.manager.params, store = self._make_params_with_store()
+    self.params = self.manager.params
+    store["ModelManager_DownloadRef"] = "remote-ref"
+    store["ModelManager_ActiveBundleChestnut"] = {"ref": "native-ref"}
+    assert resolve_bundle_by_ref("remote-ref", self.manager.source_models) is not None
+    with mock.patch.object(self.manager, "download", side_effect=AssertionError("Jetlink models are not downloaded by the model manager")):
+      self.manager._process_download_requests()
+    self.manager.model_fetcher.jetlink_enabled.assert_called_once_with()
+    assert store["Jetlink_BigModel"] == {"ref": "remote-ref", "displayName": "REMOTE"}
+    assert store["ModelManager_ActiveBundleChestnut"] == {"ref": "native-ref"}
+    assert store["ModelManager_DownloadRef"] is None
+
   def test_download(self):
     artifact = self.download_file()
     assert self.read_path() == WHOLE_BODY
@@ -621,6 +644,46 @@ class TestModelFetcher(OpenpilotTestCase):
     with mock.patch.object(fetcher, "_fetch_and_cache_models", side_effect=AssertionError("cache should be used")):
       assert [bundle.ref for bundle in fetcher.get_bundles_for_source("qcom")] == ["aaa"]
       assert [bundle.ref for bundle in fetcher.get_bundles_for_source("chestnut")] == ["bbb"]
+
+  def test_jetlink_catalog_replaces_big_catalog_and_is_cached(self):
+    fetcher = ModelFetcher(manifest_params({"bundles": []}))
+    hooks = mock.MagicMock()
+    hooks.lists_big_models.return_value = True
+    catalog = {"bundles": [{**manifest_bundle("remote", "remote-ref", is_big=True), "models": []}]}
+    hooks.big_catalog.return_value = catalog
+    with mock.patch.object(fetcher, "_jetlink_hooks", return_value=hooks), \
+         mock.patch.object(fetcher, "jetlink_enabled", return_value=True), \
+         mock.patch.object(fetcher.jetlink_model_cache, "set") as cache_set, \
+         mock.patch.object(fetcher, "_fetch_and_cache_models", side_effect=AssertionError("should use Jetlink catalog")):
+      bundles = fetcher.get_bundles_for_source("chestnut")
+    assert [bundle.ref for bundle in bundles] == ["remote-ref"]
+    cache_set.assert_called_once_with(catalog)
+    hooks.big_catalog.assert_called_once_with(helpers.REQUIRED_JSON_VERSION)
+
+  def test_jetlink_mode_off_keeps_native_catalog_and_cache(self):
+    fetcher = ModelFetcher(manifest_params({"bundles": [manifest_bundle("small", "aaa")] }))
+    hooks = mock.MagicMock()
+    hooks.lists_big_models.return_value = True
+    with mock.patch.object(fetcher, "_jetlink_hooks", return_value=hooks), \
+         mock.patch.object(fetcher, "jetlink_enabled", return_value=False), \
+         mock.patch.object(fetcher.jetlink_model_cache, "get", side_effect=AssertionError("Jetlink cache used while off")), \
+         mock.patch.object(fetcher.jetlink_model_cache, "set", side_effect=AssertionError("Jetlink cache changed while off")):
+      assert [bundle.ref for bundle in fetcher.get_bundles_for_source("chestnut")] == ["bbb"]
+    hooks.big_catalog.assert_not_called()
+
+  def test_jetlink_catalog_failure_keeps_cached_big_catalog(self):
+    params = mock.MagicMock()
+    params.get.side_effect = {"Jetlink_ModelCache": {"bundles": [{
+      **manifest_bundle("remote", "remote-ref", is_big=True), "models": [],
+    }]}}.get
+    fetcher = ModelFetcher(params)
+    hooks = mock.MagicMock()
+    hooks.lists_big_models.return_value = True
+    hooks.big_catalog.return_value = None
+    with mock.patch.object(fetcher, "_jetlink_hooks", return_value=hooks), \
+         mock.patch.object(fetcher, "jetlink_enabled", return_value=True), \
+         mock.patch.object(fetcher, "_fetch_and_cache_models", side_effect=AssertionError("must keep cached catalog")):
+      assert [bundle.ref for bundle in fetcher.get_bundles_for_source("chestnut")] == ["remote-ref"]
 
   def test_unusable_cache_is_refetched(self):
     stale = {**manifest_bundle("small", "aaa"), "minimum_selector_version": "16"}  # parses to zero valid bundles
