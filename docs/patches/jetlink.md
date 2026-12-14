@@ -15,7 +15,7 @@ comma four에서 외부 연산기를 선택적으로 사용합니다. 기본값�
 
 [공식 Jetlink v0.11.0](https://github.com/zoompilot/jetlink/tree/2a7b0bac4e38672a962ccd1644d4932ef8b732ee)의 [포팅 계약](https://github.com/zoompilot/jetlink/blob/v0.11.0/docs/porting.md)에 따라 별도 서브모듈의 API 4를 사용합니다. 소스 checkout에서는 `git submodule update --init jetlink_repo`로 준비합니다. 외부 호스트에는 호환되는 공식 서버가 필요합니다.
 
-비주행 상태에서 Mici 설정의 Jetlink를 열고 off, USB 또는 iOS를 선택합니다. comma 전원은 하네스나 전용 전원 포트에서 공급해야 합니다. 시험용 Wi-Fi는 지원하지 않습니다. 모델 메뉴의 big models에서 선택한 항목과 캐시는 순정 Chestnut 슬롯과 분리합니다. 선택만으로 다운로드나 활성화가 완료되지 않습니다. 연결 단계는 설정과 주행 화면에 표시합니다.
+비주행 상태에서 sunnypilot Mici 설정의 `models → JetLink`를 열고 off, USB 또는 iOS를 선택합니다. comma 전원은 하네스나 전용 전원 포트에서 공급해야 합니다. 시험용 Wi-Fi는 지원하지 않습니다. 모델 메뉴의 big models에서 선택한 항목과 캐시는 순정 Chestnut 슬롯과 분리합니다. 선택만으로 다운로드나 활성화가 완료되지 않습니다. 연결 단계는 설정과 주행 화면에 표시합니다.
 
 ## 변경 범위
 
@@ -95,3 +95,28 @@ MADS와 순정 제어 중 외부 전환 금지, 장애 시 로컬 복귀, 운전
 - [`1.0.2.patch`](../../narupilot/patches/versions/jetlink/1.0.2.patch)
 - SHA-256: `c16be30d23508b3c0ee8a97548ba1a4832f77699dcef4605af686b511b6fc761`
 - 원본 커밋: `0868cf46105c681fda3366801e09131f0cb468ba`
+
+<a id="version-1-0-3"></a>
+## 버전 1.0.3
+
+### 변경 사항
+
+최상위 JetLink 항목을 기존 `models`로 이동했습니다. `connection`은 순정 BigMultiToggle, `status`와 `details`는 InfoLayoutMici로 표시합니다. 꺼진 연결을 켜면 순정 BigDialog로 USB-C 전원 경고를 표시합니다. 모델 선택은 `models → select model`에서만 합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`, `steering-angle-source@1.3.2`. JetLink SDK v0.11.0과 기존 API 계약을 유지합니다.
+
+### 안전 영향
+
+설정 UI만 변경했습니다. 기본값 Off, 주행 중 변경 제한, 외부 추론과 로컬 복귀, 운전자 모니터링은 변경하지 않았습니다.
+
+### 검증 결과
+
+연결 모드와 상태 표시 단위 시험 3건이 통과했습니다. 실기기와 실제 외부 추론, 주행은 미검증입니다.
+
+### 실제 패치 파일
+
+- [`1.0.3.patch`](../../narupilot/patches/versions/jetlink/1.0.3.patch)
+- SHA-256: `7e217c3d0c3c3dd7a9d0ffd0573512648ce492bdd35283657a872779afba6655`
+- 원본 커밋: `953451c92b5ad0f23c7e3e8eaac1a123f27c8b1d`
