@@ -16,10 +16,10 @@ from typing import Any
 if __package__:
   from . import prebuilt_ref, published_artifact
   from .staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
-  from .publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
+  from .publish_source_pr import PublishError, classify_required_checks, jetlink_publication_held, publish_release, required_contexts
 else:
   from staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
-  from publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
+  from publish_source_pr import PublishError, classify_required_checks, jetlink_publication_held, publish_release, required_contexts
   import prebuilt_ref
   import published_artifact
 
@@ -178,6 +178,9 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   finally:
     subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
                     str(worktree)], check=True)
+  # Both discovery and the final write job resolve this protected candidate afresh.
+  if jetlink_publication_held(channel, candidate_sha):
+    return None
   return metadata
 
 

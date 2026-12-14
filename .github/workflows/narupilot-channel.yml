@@ -1002,6 +1002,7 @@ jobs:
 
       - name: Restore model outputs from the exact compatible official staging tree
         env:
+          CHANNEL: ${{ inputs.channel }}
           CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           STAGING_SHA: ${{ inputs.staging_sha }}
@@ -1017,7 +1018,7 @@ jobs:
           [[ "$(git rev-parse refs/remotes/sunnypilot/staging)" == "$STAGING_SHA" ]] || { echo "::error::Official staging moved or does not match the requested staging SHA; model restoration is blocked."; exit 1; }
           mkdir -p "$RUNNER_TEMP/prebuilt"
           python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/model_artifact_restore.py" restore \
-            --repo-root "$GITHUB_WORKSPACE" --build-root /data/openpilot \
+            --repo-root "$GITHUB_WORKSPACE" --build-root /data/openpilot --channel "$CHANNEL" \
             --candidate-sha "$CANDIDATE_SHA" --source-sha "$SOURCE_SHA" \
             --staging-sha "$STAGING_SHA" \
             --output "$RUNNER_TEMP/prebuilt/model-restoration.json"
@@ -1090,6 +1091,15 @@ jobs:
           import tinygrad
           import tinygrad.runtime.support.system as system
           root = Path("/data/openpilot").resolve()
+          if (root / "openpilot/jetlink_adapter.py").exists():
+            import jetlink
+            from jetlink.openpilot import API
+            from openpilot import jetlink_adapter
+            assert Path(jetlink.__file__).resolve() == root / "jetlink_repo/jetlink/__init__.py"
+            assert API == jetlink_adapter.API
+            assert not jetlink_adapter.link_on()
+            assert not jetlink_adapter.hooks().prepare(False)
+            assert jetlink_adapter.owner_config()
           assert Path(tinygrad.__file__).resolve().is_relative_to(root), "Tinygrad must be from the packaged tree"
           assert system.FileIOInterface.__name__ == "MockFileIOInterface", "QCOM smoke requires the pinned mock backend"
           assert Device.DEFAULT == "QCOM", "QCOM buffer allocation must use the mock backend"
