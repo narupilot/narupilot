@@ -426,6 +426,18 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/software-update-ui/1.0.1.patch",
+          "sha256": "d67d0587128ad4e884dfe5aeccc6f0fcb93d1418b3106acb80c496cbcf048bbf",
+          "source_commit": "1da1063f14f08df3d609ed46077f0227afb697b7",
+          "depends_on": [
+            "runtime-channel-contract@1.0.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
