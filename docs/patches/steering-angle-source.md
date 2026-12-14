@@ -220,3 +220,53 @@ SunnyLink의 Toyota BSM 항목과 로그 업로드 시험이 추가된 원본에
 - [`1.3.2.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.2.patch)
 - SHA-256: `27fa747fe4d792dc52d354bc07505dc17f07100f5cc9975675a635e5a0bcf565`
 - 원본 커밋: `6a026ac844260968d309ff777385620feaca45c6`
+
+<a id="version-1-3-3"></a>
+## 버전 1.3.3
+
+### 변경 사항
+
+선행 Vehicle 화면의 버전 고정만 갱신했습니다. 1.3.2와 같은 조향각 소스를 재생합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.1`.
+
+### 안전 영향
+
+센서 선택, 오류 처리, 안전 제한과 차량 제어는 변경하지 않습니다.
+
+### 검증 결과
+
+이전 버전과 제품 파일 변경이 없음을 확인했습니다. 실차 안전 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.3.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.3.patch)
+- SHA-256: `fc515d2f2ad8a78774bfbe0192be7fa502af6f14b5e8dc76cae264125a4d9008`
+- 원본 커밋: `df14fe9866dcb67861818815e8a5c6cfccdc545a`
+
+<a id="version-1-3-4"></a>
+## 버전 1.3.4
+
+### 변경 사항
+
+선행 패치의 정확한 버전 고정만 갱신했습니다. 직전 버전과 제품 코드는 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.2`.
+
+### 안전 영향
+
+센서 선택, 오류 처리, 안전 제한과 차량 제어는 변경하지 않습니다.
+
+### 검증 결과
+
+이전 버전과 제품 파일 변경이 없음을 확인했습니다. 실차 안전 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.4.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.4.patch)
+- SHA-256: `08c687e021ef59556ffd1fef15ab92aa054cceda95dca405813bbcb1c6faf216`
+- 원본 커밋: `43a6856968105bb76e90c2986060d07311c7dad4`
