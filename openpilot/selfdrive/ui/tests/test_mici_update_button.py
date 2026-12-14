@@ -6,7 +6,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings import software as sw
 
 class TestMiciUpdateButton(unittest.TestCase):
   def setUp(self):
-    self.params = {"UpdaterState": "idle"}
+    self.params: dict[str, str | bool | int] = {"UpdaterState": "idle"}
     self.ui = self.enterContext(patch.object(sw, "ui_state"))
     self.ui.started = self.ui.ignition = self.ui.engaged = False
     self.ui.is_offroad.side_effect = lambda: not self.ui.started

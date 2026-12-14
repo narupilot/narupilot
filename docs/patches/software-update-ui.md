@@ -68,3 +68,28 @@ Mici 업데이트 버튼에서 확인 중에만 기존 확인 아이콘을 회�
 - [`1.0.1.patch`](../../narupilot/patches/versions/software-update-ui/1.0.1.patch)
 - SHA-256: `d67d0587128ad4e884dfe5aeccc6f0fcb93d1418b3106acb80c496cbcf048bbf`
 - 원본 커밋: `1da1063f14f08df3d609ed46077f0227afb697b7`
+
+<a id="version-1-0-2"></a>
+## 버전 1.0.2
+
+### 변경 사항
+
+1.0.1의 상태별 아이콘을 그대로 적용하고 회귀 시험의 모의 파라미터에 문자열·불리언·정수 타입을 명시했습니다. 1.0.1은 정적 분석에서 실패해 배포 대상으로 선택하지 않았습니다.
+
+### 의존성
+
+`runtime-channel-contract@1.0.1`.
+
+### 안전 영향
+
+버튼 표시 외 업데이트 처리와 설치 제한은 유지합니다. 1.0.1과 실행 코드는 동일합니다.
+
+### 검증 결과
+
+단위 시험 5개, 기존 업데이트 플래그 시험, Ruff 및 테스트 파일의 ty 검사를 통과했습니다. [Linux Mici 렌더링](https://github.com/narupilot/narupilot/actions/runs/49204109054)에서 536×240 화면 13장을 확인했습니다. 확인 중에만 회전하며 다운로드 중 두 프레임은 동일합니다. 실기기 설치나 재부팅은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.2.patch`](../../narupilot/patches/versions/software-update-ui/1.0.2.patch)
+- SHA-256: `8280b2b49e526becb804b1c66cfc4512ad86febbefd7f4ccbbd5857ad6bb5f2c`
+- 원본 커밋: `73704daa5c4e8f8445200cab914ded2dcd1bedae`
