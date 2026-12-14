@@ -165,4 +165,4 @@ main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드�
 3. 검토한 조합을 한 행으로 추가합니다. 패치와 공식 소비자 해시가 같은 중복 행, 필드별 교차 조합, 미등록 조합은 허용하지 않습니다. 기존 행을 보존합니다. `python3 -m unittest tests.narupilot.test_model_artifact_restore`와 격리 AGNOS 빌드에서 SDK 로딩, API 일치 및 비활성 경로를 확인합니다.
 4. [PR 자동 병합](#pr-자동-병합) 절차에 따라 운영 PR의 최종 SHA를 독립 검토합니다. 관리자는 두 필수 검사와 최신 base를 확인한 후 해당 SHA에 대해 GitHub 일반 병합을 등록합니다. 운영 계약 검토로 제품 패치 병합, stable 편입 또는 실기기·외부 추론 검증을 대체하지 않습니다.
 
-[JetLink 소스 편입과 배포 기준](upstream-policy.md)에 따라 보호된 소스 병합 후 `jetlink_publication_held`가 후보 커밋의 채널별 series와 런타임 경로를 확인합니다. 적용 대상이면 `JetLink source only` 공지를 남기고 공개 Release와 배포 ref 쓰기 전에 종료합니다. 게시 복구도 탐색과 쓰기 직전에 같은 후보를 확인합니다. 이 경우 워크플로 성공은 소스 검증·병합까지만 의미합니다. 보류 해제는 검증 근거와 신뢰 경로 변경을 함께 검토합니다.
+[개발 채널 배포 기준](upstream-policy.md)에 따라 최초 게시와 복구는 같은 Release 생성 절차를 사용합니다. dev 후보에 JetLink 어댑터가 포함되면 사전 릴리스의 미검증 항목과 격리 시험 안내를 확인합니다. 게시 성공 후에도 `device_validation_status: not_performed`는 실기기 검증 미수행을 뜻합니다.

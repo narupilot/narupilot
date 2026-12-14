@@ -58,22 +58,6 @@ def _git(*args: str, cwd: Path, check: bool = True) -> str:
   return _run(["git", *args], cwd=cwd, check=check).stdout.strip()
 
 
-def jetlink_publication_held(channel: str, candidate_sha: str) -> bool:
-  """Temporary JetLink rollout hold. Inspect only the verified commit, never the checkout."""
-  if channel not in REQUIRED_CHECKS or not SHA_RE.fullmatch(candidate_sha):
-    raise PublishError("invalid candidate for JetLink publication check")
-  root = Path.cwd()
-  series = _git("cat-file", "blob", f"{candidate_sha}:narupilot/patches/{channel}.series", cwd=root)
-  if not series:
-    raise PublishError("missing candidate series for JetLink publication check")
-  runtime = _git("ls-tree", "--name-only", candidate_sha, "--", "jetlink", "jetlink_repo",
-                 "openpilot/jetlink_adapter.py", cwd=root)
-  if runtime or any(line.strip().startswith("jetlink@") for line in series.splitlines()):
-    print(f"::notice::JetLink source only: holding public Release and distribution ref for {channel} {candidate_sha}")
-    return True
-  return False
-
-
 def _gh_api_json(endpoint: str, *, fields: tuple[tuple[str, str], ...] = (),
                  check: bool = True) -> tuple[object | None, subprocess.CompletedProcess[str]]:
   argv = ["gh", "api", endpoint]
@@ -597,6 +581,11 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
     f"- Patch set SHA-256: `{args.patchset_sha}`",
   ])
   prerelease = args.channel == "dev"
+  if prerelease and _git("ls-tree", "--name-only", args.candidate_sha, "--", "openpilot/jetlink_adapter.py", cwd=Path.cwd()):
+    notes += ("\n\n### JetLink 개발 시험 안내\n"
+              "기본값은 Off입니다. comma four 실기기 설치, 실제 외부 추론과 지연·연결 장애 시 복귀, "
+              "Mirror 동시 부하, HIL 및 차량 주행은 미검증입니다. "
+              "실제 차량 시험은 일반 도로와 분리된 통제된 시험 환경에서만 진행하세요.")
   directory = Path(args.artifact_dir).resolve()
   files = [directory / name for name in ("prebuilt.tar.gz", "SHA256SUMS", "provenance.json")]
   expected = {}
@@ -737,8 +726,6 @@ def main() -> int:
     args = _parser().parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     number, merge_sha, _ = publish(args)
-    if jetlink_publication_held(args.channel, args.candidate_sha):
-      return 0
     publish_release(repo, args, number, merge_sha)
     _run(["gh", "auth", "setup-git"])
     provenance = json.loads((Path(args.artifact_dir) / "provenance.json").read_text(encoding="utf-8"))
