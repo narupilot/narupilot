@@ -32,6 +32,45 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
       "completed_at": "2026-12-10T00:01:00Z",
     }
 
+  def test_jetlink_hold_reads_exact_candidate_and_active_series(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      repo = Path(tmp)
+      def git(*args):
+        return subprocess.check_output(["git", "-C", tmp, *args], text=True).strip()
+      git("init", "-q")
+      patches = repo / "narupilot/patches"
+      patches.mkdir(parents=True)
+      (patches / "dev.series").write_text("jetlink@2.0.0\n")
+      (patches / "stable.series").write_text("branding@1.0.0\n")
+      git("add", ".")
+      git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "series")
+      original = git("rev-parse", "HEAD")
+      (patches / "dev.series").write_text("branding@1.0.0\n")
+      (repo / "jetlink_repo").mkdir()
+      (repo / "jetlink_repo/LICENSE").write_text("fixture")
+      git("add", ".")
+      git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "runtime")
+      with patch.object(Path, "cwd", return_value=repo):
+        self.assertTrue(publish_source_pr.jetlink_publication_held("dev", original))
+        self.assertFalse(publish_source_pr.jetlink_publication_held("stable", original))
+        self.assertTrue(publish_source_pr.jetlink_publication_held("dev", git("rev-parse", "HEAD")))
+        with self.assertRaises(PublishError):
+          publish_source_pr.jetlink_publication_held("dev", "f" * 40)
+
+  def test_jetlink_allows_source_merge_but_no_release_or_ref_write(self) -> None:
+    args = argparse.Namespace(channel="dev", candidate_sha="a" * 40)
+    with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot"), patch.object(publish_source_pr, "_parser") as parser, \
+         patch.object(publish_source_pr, "publish", return_value=(1, "b" * 40, "c" * 40)) as merge, \
+         patch.object(publish_source_pr, "jetlink_publication_held", return_value=True) as hold, \
+         patch.object(publish_source_pr, "publish_release") as release, \
+         patch.object(publish_source_pr.prebuilt_ref, "publish_distribution_ref") as deploy:
+      parser.return_value.parse_args.return_value = args
+      self.assertEqual(publish_source_pr.main(), 0)
+      merge.assert_called_once_with(args)
+      hold.assert_called_once_with("dev", args.candidate_sha)
+      release.assert_not_called()
+      deploy.assert_not_called()
+
   def test_required_checks_are_channel_specific(self) -> None:
     self.assertEqual(
       required_contexts("dev"),

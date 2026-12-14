@@ -93,6 +93,26 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
       self.assertIsNone(release_resume.candidate_for("dev"))
       ref.assert_called_once_with("dev-source")
 
+  def test_jetlink_hold_blocks_discovery_and_stale_publish_target(self) -> None:
+    sha = "a" * 40
+    candidate = {"candidate_sha": sha, "source_sha": "b" * 40, "staging_sha": "c" * 40, "patchset_sha": "d" * 64}
+    marker = f"Narupilot-Model-Build-Contract: {release_resume.prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}"
+    calls = ["", sha, sha, marker, f"{sha} {sha}", "same tree", "same tree"]
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, RUNNER_TEMP=tmp), \
+         patch.object(release_resume, "ref_sha", return_value=sha), patch.object(release_resume, "git", side_effect=calls * 2), \
+         patch.object(release_resume, "merged_candidate_from_tip", return_value=candidate), \
+         patch.object(release_resume, "latest_ledger_baseline", return_value=dict(candidate, staging_version="test")), \
+         patch.object(subprocess, "run"), patch.object(release_resume, "patch_replay"), \
+         patch.object(release_resume, "jetlink_publication_held", return_value=True) as hold, \
+         patch.object(release_resume, "publish_release") as release, patch.object(release_resume.prebuilt_ref, "publish_distribution_ref") as deploy:
+      self.assertIsNone(release_resume.discover_channel("dev"))
+      with self.assertRaises(RuntimeError):
+        release_resume.verify_download(dict(candidate, channel="dev"), Path(tmp))
+      self.assertEqual(hold.call_count, 2)
+      hold.assert_called_with("dev", sha)
+      release.assert_not_called()
+      deploy.assert_not_called()
+
   def test_legacy_candidate_never_reuses_old_actions_artifact(self) -> None:
     with patch.object(release_resume, "ref_sha", return_value="a" * 40), \
          patch.object(release_resume, "git", side_effect=["", "a" * 40, "b" * 40, "legacy candidate"]), \

@@ -58,6 +58,22 @@ def _git(*args: str, cwd: Path, check: bool = True) -> str:
   return _run(["git", *args], cwd=cwd, check=check).stdout.strip()
 
 
+def jetlink_publication_held(channel: str, candidate_sha: str) -> bool:
+  """Temporary JetLink rollout hold. Inspect only the verified commit, never the checkout."""
+  if channel not in REQUIRED_CHECKS or not SHA_RE.fullmatch(candidate_sha):
+    raise PublishError("invalid candidate for JetLink publication check")
+  root = Path.cwd()
+  series = _git("cat-file", "blob", f"{candidate_sha}:narupilot/patches/{channel}.series", cwd=root)
+  if not series:
+    raise PublishError("missing candidate series for JetLink publication check")
+  runtime = _git("ls-tree", "--name-only", candidate_sha, "--", "jetlink", "jetlink_repo",
+                 "openpilot/jetlink_adapter.py", cwd=root)
+  if runtime or any(line.strip().startswith("jetlink@") for line in series.splitlines()):
+    print(f"::notice::JetLink source only: holding public Release and distribution ref for {channel} {candidate_sha}")
+    return True
+  return False
+
+
 def _gh_api_json(endpoint: str, *, fields: tuple[tuple[str, str], ...] = (),
                  check: bool = True) -> tuple[object | None, subprocess.CompletedProcess[str]]:
   argv = ["gh", "api", endpoint]
@@ -721,6 +737,8 @@ def main() -> int:
     args = _parser().parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     number, merge_sha, _ = publish(args)
+    if jetlink_publication_held(args.channel, args.candidate_sha):
+      return 0
     publish_release(repo, args, number, merge_sha)
     _run(["gh", "auth", "setup-git"])
     provenance = json.loads((Path(args.artifact_dir) / "provenance.json").read_text(encoding="utf-8"))

@@ -36,6 +36,8 @@
 
 `origin`은 narupilot이고 `upstream` 원격은 sunnypilot입니다. sunnypilot 원격은 fetch 전용입니다. 개발 PR은 `dev-source`를, stable 승인 및 운영 PR은 `main-source`를 대상으로 합니다. `dev-source` 전체를 `main-source`에 병합하거나 fast-forward하지 않습니다. 검증된 안정 채널 갱신은 같은 기준선에 승인된 `stable.series`를 적용해 별도로 생성합니다. staging/rebuild publisher는 검증된 후보 SHA를 `narupilot-publish-<channel>-<candidate SHA>` 임시 소스 브랜치에만 올리고 `dev-source` 또는 `main-source` 대상 PR을 엽니다. 보호된 소스 ref에는 직접 push하지 않습니다. 게시자는 검증 후 배포 ref `dev` 또는 `main`을 갱신합니다.
 
+JetLink의 `dev-source` 편입은 운영 계약 검토와 보호된 개발 PR 검증을 기준으로 합니다. 기본값은 Off이며 실기기 시험은 소스 편입 조건이 아닙니다. 실기기와 실제 외부 추론 검증을 마칠 때까지 JetLink 포함 후보의 공개 Release, 설치용 ref 갱신과 stable 편입을 보류합니다. 기존 정상 배포와 JetLink가 없는 채널은 유지합니다. stable 편입에는 별도 명시적 승인이 필요합니다.
+
 기존 실행 기록, 원장, provenance 및 workflow run에는 이전 이름(`dev`, `main`, `dev-prebuilt`, `main-prebuilt`)이 기록되어 있을 수 있습니다. 이들은 기록 당시 역할을 가리키는 역사적 스냅샷으로 보존하며 새 이름으로 고쳐 쓰지 않습니다. 검증기는 기록 시점의 workflow/ref 문맥을 보존한 채 다음 호환 매핑으로 의미를 판별합니다: 과거 소스 `dev` → 현재 `dev-source`, 과거 소스 `main` → 현재 `main-source`, 과거 배포 `dev-prebuilt` → 현재 `dev`, 과거 배포 `main-prebuilt` → 현재 `main`. 과거 bare `dev`/`main` 레코드는 필드가 소스인지 배포 ref인지 확인하지 못하면 추측해 변환하지 않고 검증을 실패시킵니다. 이름 변경만으로 빌드·재게시를 유발하지 않습니다.
 
 장기 소스 브랜치의 이력, 커밋 SHA와 작성자 정보를 보존합니다. 강제 push, squash/rebase로 장기 브랜치 계보를 재작성하거나 기여도 집계 목적으로 작성자를 바꾸지 않습니다.
