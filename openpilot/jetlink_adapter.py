@@ -84,3 +84,93 @@ class _NoJetlink:
   def model_state(self, ref): return None
   def request_shutdown(self, reason=''): return False
   def shutdown_pending(self): return False
+
+
+class UsbLease:
+  """Manager owns the saved setting, so even SIGKILL of jetlinkd is recoverable."""
+  KEY = 'JetlinkAdbRestore'
+  # AGNOS's adb-param-watcher asynchronously stops adbd and unbinds g1.
+  ADB_TIMEOUT = 10
+  INIT_TIMEOUT = 90  # allow both SDK root operations (gadget and NCM) plus retries
+
+  def __init__(self, params, gadget):
+    self.params = params
+    self.gadget = gadget
+    self.pending = False
+    self.mode = None
+    self.deadline = 0.
+    self.failed = False
+
+  @staticmethod
+  def _bound(udc):
+    try:
+      return bool(udc.read_text().strip())
+    except FileNotFoundError:
+      return False
+
+  def ready(self, proc, now, mode, started):
+    """Poll without blocking the manager loop. Never infer protocol readiness here."""
+    if self.failed or mode not in (1, 2):
+      return False
+    if not self.pending:
+      if self.params.get(self.KEY):
+        # Manager restarted with a durable receipt. Recover before acquiring again.
+        self.restore()
+        return False
+      saved = 2 if self.params.get_bool('AdbEnabled') else 1
+      self.params.put(self.KEY, saved, block=True)
+      if self.params.get(self.KEY) != saved:
+        raise OSError('cannot persist ADB restore setting')
+      self.pending = True
+      self.deadline = now + self.ADB_TIMEOUT
+    if self.params.get_bool('AdbEnabled'):
+      self.params.put_bool('AdbEnabled', False, block=True)
+    if proc is None:
+      if self.params.get_bool('AdbEnabled') or self._bound(self.gadget.GADGET_PATH.parent / 'g1/UDC'):
+        if now >= self.deadline:
+          self.failed = True
+        return False
+      self.mode = mode
+      self.deadline = now + self.INIT_TIMEOUT
+      return True
+    if self.mode != mode:
+      self.mode = mode
+      self.deadline = now + self.INIT_TIMEOUT
+    # Never interrupt an onroad modeld loan based on a setup diagnostic.
+    if self.deadline and now >= self.deadline:
+      if started and self.gadget.bound_udc():
+        return True
+      # No host, engine or HELLO is required for a working USB gadget.
+      status = self.gadget.owner_status() or {}
+      if (status.get('pid') != proc.pid or not self.gadget.owner_alive(status) or status.get('error')
+          or not self.gadget.link_configured() or self.gadget.built_for_ios() != (mode == 2)
+          or (mode == 2 and (not self.gadget.bound_udc() or not (status.get('net') or '').startswith('ok ')))
+          or (mode == 1 and not self.gadget.bound_udc() and not status.get('dormant'))):
+        self.failed = True
+        return False
+      self.deadline = 0.
+    return True
+
+  def restore(self):
+    import fcntl
+    saved = self.params.get(self.KEY)
+    if saved is None:
+      self.pending = False
+      return
+    if saved not in (1, 2):
+      raise OSError('invalid ADB restore setting')
+    # An orphaned live SDK owner must finish first. Only release Jetlink's UDC.
+    lock = self.gadget.OWNER_LOCK
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open('a') as fd:
+      fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      udc = self.gadget.GADGET_PATH / 'UDC'
+      if self._bound(udc):
+        udc.write_text('\n')
+        if self._bound(udc):
+          raise OSError('Jetlink still owns the USB controller')
+      self.params.put_bool('AdbEnabled', saved == 2, block=True)
+      if self.params.get_bool('AdbEnabled') != (saved == 2):
+        raise OSError('ADB setting restore failed')
+      self.params.remove(self.KEY)
+      self.pending = False

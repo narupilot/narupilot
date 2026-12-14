@@ -63,6 +63,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Jetlink_ModelCache", {PERSISTENT, JSON}},
     {"Jetlink_ModelLastSyncTime", {PERSISTENT, INT, "0"}},
     {"Jetlink_BigModel", {PERSISTENT, JSON}},
+    {"JetlinkAdbRestore", {PERSISTENT, INT}},
     {"JetlinkLink", {PERSISTENT | BACKUP, INT, "0"}},
     {"JetlinkProgress", {CLEAR_ON_MANAGER_START, JSON}},
     {"JetlinkSpec", {PERSISTENT, JSON}},
