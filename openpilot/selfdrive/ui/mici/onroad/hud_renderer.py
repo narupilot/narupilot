@@ -7,6 +7,7 @@ from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA, glow_highlight
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import SHADOW_OFFSET, SHADOW_SIGMA
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade, lerp_color
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
+from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink_state import onroad_phase
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, ChestnutState
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
@@ -83,6 +84,9 @@ def _draw_text(font: rl.Font, text: str, pos: rl.Vector2, size: int, alpha: floa
   rl.draw_text_ex(font, text, pos, size, 0, rl.Color(255, 255, 255, int(255 * 0.9 * alpha)))
 
 
+JETLINK_STATUS_POLL_INTERVAL = 0.2
+
+
 class HudRenderer(Widget):
   def __init__(self):
     super().__init__()
@@ -95,6 +99,8 @@ class HudRenderer(Widget):
     self._show_personality = False
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
+    self._jetlink_status_poll_t = -JETLINK_STATUS_POLL_INTERVAL
+    self._jetlink_phase: str | None = None
     self._engaged: bool = False
     self._chestnut_fade_time: float = 0
 
@@ -140,6 +146,7 @@ class HudRenderer(Widget):
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
+    self._update_jetlink_status()
     sm = ui_state.sm
     personality = str(sm['selfdriveState'].personality) if ui_state.received_since_started("selfdriveState") else ''
     if self._personality and personality != self._personality:
@@ -183,6 +190,39 @@ class HudRenderer(Widget):
       self._draw_set_speed(rect)
 
     self._draw_model_source(rect)
+    self._draw_jetlink_status(rect)
+
+  def _update_jetlink_status(self) -> None:
+    if not ui_state.is_onroad():
+      self._jetlink_phase = None
+      return
+
+    try:
+      now = rl.get_time()
+      if now - self._jetlink_status_poll_t < JETLINK_STATUS_POLL_INTERVAL:
+        return
+      self._jetlink_status_poll_t = now
+      if ui_state.params.get("JetlinkLink") not in (1, 2):
+        self._jetlink_phase = None
+        return
+
+      from openpilot.jetlink_adapter import hooks
+      status = hooks().status()
+    except Exception:
+      status = None
+
+    self._jetlink_phase = onroad_phase(status)
+
+  def _draw_jetlink_status(self, rect: rl.Rectangle) -> None:
+    if self._jetlink_phase is None:
+      return
+
+    label = f"JETLINK  {tr(self._jetlink_phase)}"
+    x = int(rect.x + 14 + 76)
+    y = int(rect.y + rect.height - 10 - 40)
+    badge = rl.Rectangle(x, y, 220, 36)
+    rl.draw_rectangle_rounded(badge, 0.35, 6, rl.Color(0, 0, 0, 150))
+    rl.draw_text_ex(self._font_medium, label, rl.Vector2(x + 12, y + 7), 20, 0, rl.WHITE)
 
   def render_steering_wheel(self, rect: rl.Rectangle) -> None:
     """Draw the steering wheel centered at the bottom of rect, after render() has updated state."""
