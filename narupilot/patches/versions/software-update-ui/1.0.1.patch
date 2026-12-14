@@ -1,0 +1,538 @@
+From 1da1063f14f08df3d609ed46077f0227afb697b7 Mon Sep 17 00:00:00 2001
+From: SangUk Lee <dltkddnr04@icloud.com>
+Date: Mon, 14 Dec 2026 12:19:22 +0900
+Subject: [PATCH] Show Mici update actions and progress with state-specific
+ icons
+
+---
+ .../ui/mici/layouts/settings/software.py      | 178 ++++++++++--------
+ .../ui/tests/test_mici_update_button.py       | 137 ++++++++++++++
+ .../tests/test_narupilot_update_flags.py      |  20 ++
+ openpilot/system/updated/updated.py           |  37 ++--
+ 4 files changed, 279 insertions(+), 93 deletions(-)
+ create mode 100644 openpilot/selfdrive/ui/tests/test_mici_update_button.py
+ create mode 100644 openpilot/sunnypilot/system/updated/tests/test_narupilot_update_flags.py
+
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/software.py b/openpilot/selfdrive/ui/mici/layouts/settings/software.py
+index c46f996fc3ac3cda6ecfaf85d7116144d6e488f7..f430f274bcf8dbe1f9f0e656d9654ee48f02d01e 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/software.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/software.py
+@@ -1,8 +1,11 @@
+ import subprocess
+ import threading
+-import raylib_nb as rl
+-from enum import IntEnum
+ from collections.abc import Callable
++from enum import IntEnum
++from functools import cache
++
++import numpy as np
++import raylib_nb as rl
+ 
+ from openpilot.common.time_helpers import system_time_valid
+ from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import EngagedConfirmationButton
+@@ -10,7 +13,7 @@ from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
+ from openpilot.selfdrive.ui.mici.widgets.button import BigButton
+ from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
+ from openpilot.selfdrive.ui.ui_state import ui_state
+-from openpilot.system.ui.lib.application import gui_app, MousePos
++from openpilot.system.ui.lib.application import ASSETS_DIR, gui_app, MousePos
+ from openpilot.system.ui.lib.multilang import tr
+ from openpilot.system.ui.widgets.scroller import NavScroller
+ 
+@@ -30,6 +33,7 @@ class UpdaterState(IntEnum):
+   IDLE = 0
+   WAITING_FOR_UPDATER = 1
+   UPDATER_RESPONDING = 2
++  INSTALLING = 3
+ 
+ 
+ class SoftwareInfoLayoutMici(InfoLayoutMici):
+@@ -49,6 +53,24 @@ class SoftwareInfoLayoutMici(InfoLayoutMici):
+       self.subtext2.set_text(ui_state.params.get("GitBranch") or "N/A")
+ 
+ 
++@cache
++def _download_icon() -> rl.Texture:
++  # Turn Mici's left-facing slider arrow down once, without animating the button.
++  image = gui_app._load_image_from_path(str(ASSETS_DIR / "icons_mici/setup/small_slider/slider_arrow.png"), 64, 56)
++  w, h = image.width, image.height
++  try:
++    pixels = np.frombuffer(image.to_bytes(w * h * 4), dtype=np.uint8).reshape(h, w, 4)
++    arrow = np.ascontiguousarray(np.rot90(pixels))
++  finally:
++    rl.unload_image(image)
++  texture = rl.load_texture_from_image(rl.Image(None, h, w, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8))
++  rl.update_texture(texture, arrow)
++  rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
++  rl.set_texture_wrap(texture, rl.TextureWrap.TEXTURE_WRAP_CLAMP)
++  texture.width, texture.height = 56, 64
++  return texture
++
++
+ class CheckUpdateButton(BigButton):
+   UPDATER_PROC = "openpilot.system.updated.updated"
+   CHECK_FOR_UPDATE = "SIGUSR1"
+@@ -57,6 +79,9 @@ class CheckUpdateButton(BigButton):
+   def __init__(self):
+     self._txt_update_icon = gui_app.texture("icons_mici/settings/device/update.png", 64, 75)
+     self._txt_up_to_date_icon = gui_app.texture("icons_mici/settings/device/up_to_date.png", 64, 64)
++    self._txt_download_icon = _download_icon()
++    self._txt_reboot_icon = gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70)
++    self._txt_warning_icon = gui_app.texture("icons_mici/offroad_alerts/red_warning.png", 64, 64)
+     super().__init__("check for update", "", self._txt_update_icon)
+ 
+     self._waiting_for_updater_t: float | None = None
+@@ -66,8 +91,7 @@ class CheckUpdateButton(BigButton):
+     ui_state.add_offroad_transition_callback(self.offroad_transition)
+ 
+   def offroad_transition(self):
+-    if ui_state.is_offroad():
+-      self.set_enabled(True)
++    self._update_state()
+ 
+   def _handle_mouse_release(self, mouse_pos: MousePos):
+     super()._handle_mouse_release(mouse_pos)
+@@ -77,120 +101,119 @@ class CheckUpdateButton(BigButton):
+       gui_app.push_widget(dlg)
+       return
+ 
+-    self._signal_updater(self.DOWNLOAD_UPDATE if self.get_value() == "download update" else self.CHECK_FOR_UPDATE)
++    if ui_state.params.get_bool("UpdateAvailable"):
++      self._install()
++    else:
++      self._signal_updater(self.DOWNLOAD_UPDATE if ui_state.params.get_bool("UpdaterFetchAvailable") else self.CHECK_FOR_UPDATE)
++
++  def _install(self):
++    if not ui_state.is_offroad() or ui_state.ignition or ui_state.engaged or not ui_state.params.get_bool("UpdateAvailable"):
++      return
++    self._present("installing...", enabled=False)
++    self._state = UpdaterState.INSTALLING
++    self._waiting_for_updater_t = rl.get_time()
++
++    def run():
++      ui_state.params.put_bool("DoReboot", True, block=True)
++
++    threading.Thread(target=run, daemon=True).start()
+ 
+   def check_for_update(self):
+     self._signal_updater(self.CHECK_FOR_UPDATE)
+ 
+   def _signal_updater(self, sig: str):
+-    self.set_enabled(False)
+     self._state = UpdaterState.WAITING_FOR_UPDATER
+     self._hide_value_t = None
+-    self.set_value("")
+-    self.set_icon(self._txt_update_icon)
++    self._present("downloading..." if sig == self.DOWNLOAD_UPDATE else "checking...", enabled=False)
+ 
+     def run():
+       subprocess.run(f"pkill -{sig} -f {self.UPDATER_PROC}", shell=True)
+ 
+     threading.Thread(target=run, daemon=True).start()
+ 
+-  def set_value(self, value: str):
+-    super().set_value(value)
+-    if value:
+-      self.set_text("")
++  def _present(self, value: str, *, enabled: bool):
++    if value in ("download update", "downloading...", "finalizing update..."):
++      icon = self._txt_download_icon
++    elif value in ("install now", "installing..."):
++      icon = self._txt_reboot_icon
++    elif value == "up to date":
++      icon = self._txt_up_to_date_icon
++    elif value in ("failed to update", "updater failed\nto respond"):
++      icon = self._txt_warning_icon
+     else:
+-      self.set_text("check for update")
++      icon = self._txt_update_icon
++
++    if self.get_value() != value:
++      self.set_value(value)
++      self.set_text("" if value else "check for update")
++    self.set_icon(icon)
++    self.set_rotate_icon(value == "checking...")
++    self.set_enabled(enabled)
+ 
+   def _update_state(self):
+     super()._update_state()
+ 
+     if ui_state.started:
++      self.set_rotate_icon(False)
+       self.set_enabled(False)
+       return
+ 
+     updater_state = ui_state.params.get("UpdaterState") or ""
+     failed_count = ui_state.params.get("UpdateFailedCount") or 0
+     failed = int(failed_count) > 0
++    now = rl.get_time()
++
++    if self._state == UpdaterState.INSTALLING:
++      if self._waiting_for_updater_t is not None and now - self._waiting_for_updater_t > 30:
++        self._state = UpdaterState.IDLE
++      else:
++        self._present("installing...", enabled=False)
++        return
+ 
+     if self._state == UpdaterState.WAITING_FOR_UPDATER:
+-      self.set_rotate_icon(True)
++      if self._waiting_for_updater_t is None:
++        self._waiting_for_updater_t = now
+       if updater_state != "idle":
+         self._state = UpdaterState.UPDATER_RESPONDING
+-
+-      # Recover from updater not responding (time invalid shortly after boot)
+-      if self._waiting_for_updater_t is None:
+-        self._waiting_for_updater_t = rl.get_time()
+-
+-      if self._waiting_for_updater_t is not None and rl.get_time() - self._waiting_for_updater_t > UPDATER_TIMEOUT:
+-        self.set_rotate_icon(False)
+-        self.set_value("updater failed\nto respond")
++      if now - self._waiting_for_updater_t > UPDATER_TIMEOUT:
+         self._state = UpdaterState.IDLE
+-        self._hide_value_t = rl.get_time()
++        self._hide_value_t = now
++        self._waiting_for_updater_t = None
++        self._present("updater failed\nto respond", enabled=False)
++        return
++      else:
++        self._present(updater_state if updater_state != "idle" else self.get_value(), enabled=False)
+ 
+     elif self._state == UpdaterState.UPDATER_RESPONDING:
+       if updater_state == "idle":
+-        self.set_rotate_icon(False)
+         self._state = UpdaterState.IDLE
+-        self._hide_value_t = rl.get_time()
++        self._hide_value_t = now
+       else:
+-        if self.get_value() != updater_state:
+-          self.set_value(updater_state)
+-
+-    elif self._state == UpdaterState.IDLE:
+-      self.set_rotate_icon(False)
+-      if failed:
+-        self.set_enabled(True)  # allow retry when failure came from updater param
+-        if self.get_value() != "failed to update":
+-          self.set_value("failed to update")
+-
++        self._present(updater_state, enabled=False)
++
++    if self._state == UpdaterState.IDLE:
++      if ui_state.params.get_bool("UpdateAvailable"):
++        self._present("install now", enabled=not ui_state.ignition and not ui_state.engaged)
++      elif failed:
++        self._present("failed to update", enabled=True)
++      elif updater_state in ("checking...", "downloading...", "finalizing update..."):
++        # A newly opened panel may not have sent the updater signal itself.
++        self._present(updater_state, enabled=False)
+       elif ui_state.params.get_bool("UpdaterFetchAvailable"):
+-        self.set_enabled(True)
+-        if self.get_value() != "download update":
+-          self.set_value("download update")
+-
+-      elif self._hide_value_t is not None:
+-        self.set_enabled(True)
+-        if self.get_value() == "checking...":
+-          self.set_value("up to date")
+-          self.set_icon(self._txt_up_to_date_icon)
+-
+-        # Hide previous text after short amount of time (up to date or failed)
+-        if rl.get_time() - self._hide_value_t > 3.0:
+-          self._hide_value_t = None
+-          self.set_value("")
+-          self.set_icon(self._txt_update_icon)
++        self._present("download update", enabled=True)
++      elif self._hide_value_t is not None and now - self._hide_value_t <= 3.0:
++        value = self.get_value()
++        if value == "checking...":
++          value = "up to date"
++        self._present(value if value in ("up to date", "updater failed\nto respond") else "", enabled=True)
+       else:
+-        if self.get_value() != "":
+-          self.set_value("")
++        self._hide_value_t = None
++        self._present("", enabled=True)
+ 
+     if self._state != UpdaterState.WAITING_FOR_UPDATER:
+       self._waiting_for_updater_t = None
+ 
+ 
+-class InstallUpdateButton(BigButton):
+-  def __init__(self):
+-    super().__init__("install now", "", gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70))
+-    self.set_visible(lambda: ui_state.is_offroad() and ui_state.params.get_bool("UpdateAvailable"))
+-
+-  def _update_state(self):
+-    super()._update_state()
+-
+-    desc = _split_description(ui_state.params.get("UpdaterNewDescription") or "")
+-    value = f"{desc[0]} ({desc[1]})" if desc is not None else ""
+-    if self.get_value() != value:
+-      self.set_value(value)
+-
+-  def _handle_mouse_release(self, mouse_pos: MousePos):
+-    super()._handle_mouse_release(mouse_pos)
+-
+-    self.set_enabled(False)
+-
+-    def run():
+-      ui_state.params.put_bool("DoReboot", True, block=True)
+-
+-    threading.Thread(target=run, daemon=True).start()
+-
+-
+ class BranchSelectPage(NavScroller):
+   def __init__(self, on_select: Callable[[str], None]):
+     super().__init__()
+@@ -261,7 +284,6 @@ class SoftwareLayoutMici(NavScroller):
+     self._scroller.add_widgets([
+       SoftwareInfoLayoutMici(),
+       check_update_btn,
+-      InstallUpdateButton(),
+       TargetBranchButton(check_update_btn),
+       uninstall_openpilot_btn,
+     ])
+diff --git a/openpilot/selfdrive/ui/tests/test_mici_update_button.py b/openpilot/selfdrive/ui/tests/test_mici_update_button.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb7d4889b1112ebc00ba34b4724c12d5f57707de
+--- /dev/null
++++ b/openpilot/selfdrive/ui/tests/test_mici_update_button.py
+@@ -0,0 +1,137 @@
++import unittest
++from unittest.mock import Mock, patch
++
++from openpilot.selfdrive.ui.mici.layouts.settings import software as sw
++
++
++class TestMiciUpdateButton(unittest.TestCase):
++  def setUp(self):
++    self.params = {"UpdaterState": "idle"}
++    self.ui = self.enterContext(patch.object(sw, "ui_state"))
++    self.ui.started = self.ui.ignition = self.ui.engaged = False
++    self.ui.is_offroad.side_effect = lambda: not self.ui.started
++    self.ui.params.get.side_effect = self.params.get
++    self.ui.params.get_bool.side_effect = lambda k: bool(self.params.get(k))
++    self.clock = self.enterContext(patch.object(sw.rl, "get_time", return_value=10.0))
++    self.thread = self.enterContext(patch.object(sw.threading, "Thread"))
++    self.enterContext(patch.object(sw, "_download_icon", return_value="download"))
++    self.enterContext(patch.object(sw.gui_app, "texture", side_effect=lambda path, *_: path.split("/")[-1]))
++    self.enterContext(patch.object(sw.BigButton, "__init__", return_value=None))
++    self.button = self.new_button()
++
++  @staticmethod
++  def new_button():
++    # Keep BigButton's real value, icon, rotation and enabled setters without a graphics context.
++    button = sw.CheckUpdateButton()
++    button._label, button._sub_label = Mock(), Mock()
++    button.value, button.text = "", "check for update"
++    button._rotate_icon_t = None
++    button._update_state()
++    return button
++
++  def expect(self, value, icon, enabled, spinning=False):
++    button = self.button
++    self.assertEqual((button.text, button.get_value()), ("" if value else "check for update", value))
++    self.assertEqual((button._txt_icon, button.enabled, button._rotate_icon_t is not None), (icon, enabled, spinning))
++
++  def tick(self, state="idle", **flags):
++    self.params.update(UpdaterState=state, **flags)
++    self.button._update_state()
++
++  def test_check_success_and_expiry(self):
++    self.expect("", "update.png", True)
++    self.button.check_for_update()
++    self.expect("checking...", "update.png", False, True)
++    self.tick()
++    self.clock.return_value += 1
++    self.tick("checking...")
++    self.assertEqual(self.button._rotate_icon_t, 10.0)
++    self.tick()
++    self.expect("up to date", "up_to_date.png", True)
++    self.clock.return_value += 3.1
++    self.tick()
++    self.expect("", "update.png", True)
++
++  def test_download_install_and_reboot_timeout(self):
++    self.button.check_for_update()
++    self.tick("checking...")
++    self.tick(UpdaterFetchAvailable=True)
++    self.expect("download update", "download", True)
++    self.button._signal_updater(self.button.DOWNLOAD_UPDATE)
++    self.tick()
++    self.expect("downloading...", "download", False)
++    self.tick("checking...")
++    self.expect("checking...", "update.png", False, True)
++    for state in ("downloading...", "finalizing update..."):
++      self.tick(state)
++      self.expect(state, "download", False)
++    self.tick(UpdateAvailable=True)
++    self.expect("install now", "reboot.png", True)
++    self.button._install()
++    self.expect("installing...", "reboot.png", False)
++    self.thread.call_args.kwargs["target"]()
++    self.ui.params.put_bool.assert_called_once_with("DoReboot", True, block=True)
++    self.clock.return_value += 30
++    self.tick()
++    self.expect("installing...", "reboot.png", False)
++    self.clock.return_value += 0.1
++    self.tick()
++    self.expect("install now", "reboot.png", True)
++
++  def test_failure_retry_and_no_response(self):
++    self.button.check_for_update()
++    self.tick("checking...")
++    self.tick(UpdateFailedCount=1, UpdaterFetchAvailable=True)
++    self.expect("failed to update", "red_warning.png", True)
++    self.button.check_for_update()
++    self.tick(UpdateFailedCount=0, UpdaterFetchAvailable=False)
++    self.clock.return_value += sw.UPDATER_TIMEOUT
++    self.tick()
++    self.expect("checking...", "update.png", False, True)
++    self.clock.return_value += 0.1
++    self.tick()
++    self.expect("updater failed\nto respond", "red_warning.png", False)
++    self.tick()
++    self.expect("updater failed\nto respond", "red_warning.png", True)
++    self.clock.return_value += 3.1
++    self.tick()
++    self.expect("", "update.png", True)
++
++  def test_all_presentation_pairs_clear_previous_icon_and_rotation(self):
++    states = [("", "update.png", True), ("checking...", "update.png", False),
++              ("download update", "download", True), ("downloading...", "download", False),
++              ("finalizing update...", "download", False), ("install now", "reboot.png", True),
++              ("installing...", "reboot.png", False), ("up to date", "up_to_date.png", True),
++              ("failed to update", "red_warning.png", True), ("updater failed\nto respond", "red_warning.png", True)]
++    for previous, _, was_enabled in states:
++      for value, icon, enabled in states:
++        with self.subTest(previous=previous, value=value):
++          self.button._present(previous, enabled=was_enabled)
++          self.button._present(value, enabled=enabled)
++          self.expect(value, icon, enabled, value == "checking...")
++
++  def test_reentry_and_install_guards(self):
++    for state in ("checking...", "downloading...", "finalizing update..."):
++      self.params["UpdaterState"] = state
++      self.button = self.new_button()
++      checking = state == "checking..."
++      self.expect(state, "update.png" if checking else "download", False, checking)
++    self.tick("checking...")
++    self.ui.started = True
++    self.button.offroad_transition()
++    self.assertFalse(self.button.enabled)
++    self.assertIsNone(self.button._rotate_icon_t)
++    self.params.update(UpdaterState="idle", UpdateAvailable=True, UpdateFailedCount=1, UpdaterFetchAvailable=True)
++    self.button._install()
++    self.ui.started = False
++    for attr in ("ignition", "engaged"):
++      setattr(self.ui, attr, True)
++      self.button.offroad_transition()
++      self.expect("install now", "reboot.png", False)
++      self.button._install()
++      setattr(self.ui, attr, False)
++    self.thread.assert_not_called()
++    self.tick()
++    self.expect("install now", "reboot.png", True)
++    self.tick(UpdateAvailable=False, UpdateFailedCount=0, UpdaterFetchAvailable=False)
++    self.expect("", "update.png", True)
+diff --git a/openpilot/sunnypilot/system/updated/tests/test_narupilot_update_flags.py b/openpilot/sunnypilot/system/updated/tests/test_narupilot_update_flags.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..07124e4d78ea8d571eb682aba037d11ff0a8ca4d
+--- /dev/null
++++ b/openpilot/sunnypilot/system/updated/tests/test_narupilot_update_flags.py
+@@ -0,0 +1,20 @@
++from collections import defaultdict
++from unittest.mock import patch
++
++from openpilot.system.updated import updated
++
++
++def test_update_flags_distinguish_download_install_and_current(tmp_path):
++  updater = updated.Updater.__new__(updated.Updater)
++  updater.branches = defaultdict(str, {"dev": "new"})
++  states = {updated.BASEDIR: ("dev", "old"), str(tmp_path): ("dev", "new")}
++  with patch.object(updated, "FINALIZED", str(tmp_path)), patch.object(updated.Updater, "target_branch", "dev"), \
++       patch.object(updated.Updater, "get_branch", side_effect=lambda path: states[path][0]), \
++       patch.object(updated.Updater, "get_commit_hash", side_effect=lambda path: states[path][1]):
++    assert updater.update_flags() == (True, False)
++    (tmp_path / ".overlay_consistent").touch()
++    assert updater.update_flags() == (False, True)
++    states[str(tmp_path)] = ("dev", "stale")
++    assert updater.update_flags() == (True, False)
++    states[updated.BASEDIR] = ("dev", "new")
++    assert updater.update_flags() == (False, False)
+diff --git a/openpilot/system/updated/updated.py b/openpilot/system/updated/updated.py
+index 6fc46704fb26d0149358d81159f7371731fa0f9a..3e30077348f9c5018aa54c29a4bb65e6d7a02d3b 100755
+--- a/openpilot/system/updated/updated.py
++++ b/openpilot/system/updated/updated.py
+@@ -238,23 +238,27 @@ class Updater:
+       return b
+     return validate_update_target_branch(b, get_origin(BASEDIR))
+ 
++  def update_flags(self) -> tuple[bool, bool]:
++    remote = self.branches.get(self.target_branch)
++    if not remote:
++      return False, False
++    target = (self.target_branch, remote)
++    current = (self.get_branch(BASEDIR), self.get_commit_hash(BASEDIR))
++    if current == target:
++      return False, False
++    if Path(FINALIZED, ".overlay_consistent").is_file():
++      finalized = (self.get_branch(FINALIZED), self.get_commit_hash(FINALIZED))
++      if finalized == target:
++        return False, True
++    return True, False
++
+   @property
+   def update_ready(self) -> bool:
+-    consistent_file = Path(os.path.join(FINALIZED, ".overlay_consistent"))
+-    if consistent_file.is_file():
+-      hash_mismatch = self.get_commit_hash(BASEDIR) != self.branches[self.target_branch]
+-      branch_mismatch = self.get_branch(BASEDIR) != self.target_branch
+-      on_target_branch = self.get_branch(FINALIZED) == self.target_branch
+-      return ((hash_mismatch or branch_mismatch) and on_target_branch)
+-    return False
++    return self.update_flags()[1]
+ 
+   @property
+   def update_available(self) -> bool:
+-    if os.path.isdir(OVERLAY_MERGED) and len(self.branches) > 0:
+-      hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != self.branches[self.target_branch]
+-      branch_mismatch = self.get_branch(OVERLAY_MERGED) != self.target_branch
+-      return hash_mismatch or branch_mismatch
+-    return False
++    return self.update_flags()[0]
+ 
+   def get_branch(self, path: str) -> str:
+     return run(["git", "rev-parse", "--abbrev-ref", "HEAD"], path).rstrip()
+@@ -266,7 +270,8 @@ class Updater:
+     self.params.put("UpdateFailedCount", failed_count, block=True)
+     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
+ 
+-    self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
++    fetch_available, install_available = self.update_flags()
++    self.params.put_bool("UpdaterFetchAvailable", fetch_available, block=True)
+     if self.branches or get_build_metadata(BASEDIR).narupilot_channel is not None:
+       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
+ 
+@@ -310,7 +315,7 @@ class Updater:
+     self.params.put("UpdaterCurrentReleaseNotes", parse_release_notes(BASEDIR), block=True)
+     self.params.put("UpdaterNewDescription", get_description(FINALIZED), block=True)
+     self.params.put("UpdaterNewReleaseNotes", parse_release_notes(FINALIZED), block=True)
+-    self.params.put_bool("UpdateAvailable", self.update_ready, block=True)
++    self.params.put_bool("UpdateAvailable", install_available, block=True)
+ 
+     # Handle user prompt
+     for alert in ("Offroad_UpdateFailed", "Offroad_ConnectivityNeeded", "Offroad_ConnectivityNeededPrompt"):
+@@ -355,7 +360,9 @@ class Updater:
+     cur_branch = self.get_branch(OVERLAY_MERGED)
+     cur_commit = self.get_commit_hash(OVERLAY_MERGED)
+     new_branch = self.target_branch
+-    new_commit = self.branches[new_branch]
++    new_commit = self.branches.get(new_branch)
++    if not new_commit:
++      raise RuntimeError(f"update target {new_branch} missing from remote")
+     if (cur_branch, cur_commit) != (new_branch, new_commit):
+       cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
+     else:
