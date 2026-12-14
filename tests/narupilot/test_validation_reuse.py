@@ -231,6 +231,18 @@ class TargetCommitTests(unittest.TestCase):
         publisher = validation_reuse._source_head_for_target("pull_request", event, pub_head, "narupilot/narupilot")
       self.assertEqual(publisher, (source, base, "dev-source", source_tree))
 
+      published = self.git(repo, "commit-tree", source_tree, "-p", merge, "-p", pub_head)
+      publisher_pr = {"number": 81, "merge_commit_sha": published, "base": {"ref": "dev-source"},
+                      "head": {"sha": pub_head, "ref": "narupilot-publish-dev-" + pub_head}}
+      with (mock.patch.object(validation_reuse, "_run", side_effect=lambda command, **kwargs: self.run_in_repo(repo, command, **kwargs)),
+            mock.patch.object(validation_reuse, "_pull_request_for_commit",
+                              side_effect=lambda _, sha, head: {published: publisher_pr, merge: pr}[sha])):
+        context = validation_reuse._target_context("narupilot/narupilot", {"path": validation_reuse.WORKFLOW_PATH},
+                                                  "push", {}, published)
+      self.assertEqual(context["source_head_sha"], source)
+      self.assertEqual(context["source_pr"], pr)
+      self.assertEqual(context["trusted_source_base_sha"], base)
+
       self.git(repo, "checkout", "-q", "--detach", pub_head)
       (repo / "publisher-change").write_text("must not be reused\n", encoding="utf-8")
       self.git(repo, "add", "publisher-change")
@@ -282,32 +294,23 @@ class TargetCommitTests(unittest.TestCase):
       self.git(repo, "checkout", "-q", "--detach", merge_sha)
 
       workflow_path = validation_reuse.WORKFLOW_PATH
-      pr = {"number": 80, "merged_at": "2026-12-12T09:50:00Z", "merge_commit_sha": merge_sha,
+      now = dt.datetime.now(dt.timezone.utc)
+      pr = {"number": 80, "merged_at": now.isoformat(), "merge_commit_sha": merge_sha,
             "head": {"sha": head_sha, "repo": {"full_name": "narupilot/narupilot"}},
             "base": {"ref": "dev-source", "sha": base_sha}}
       source_run = {"id": 101, "run_attempt": 1, "status": "completed", "conclusion": "success",
                     "event": "pull_request", "head_sha": head_sha, "workflow_id": 445609327,
-                    "path": workflow_path, "created_at": "2026-12-12T09:30:00Z",
+                    "path": workflow_path, "created_at": (now - dt.timedelta(minutes=20)).isoformat(),
                     "repository": {"full_name": "narupilot/narupilot"},
                     "head_repository": {"full_name": "narupilot/narupilot"}, "pull_requests": []}
-      evidence = {"schema": 1, "repo": "narupilot/narupilot", "run_id": 101, "attempt": 1,
-                  "workflow_id": 445609327, "workflow_path": workflow_path, "event": "pull_request",
-                  "pr_number": 80, "base_ref": "dev-source", "base_sha": base_sha,
-                  "head_sha": head_sha, "test_tree_sha": tree_sha, "workflow_blob": blob,
-                  "policy_base_hashes": {path: blob if path == workflow_path else None for path in validation_reuse.POLICY_PATHS},
-                  "policy_test_hashes": {path: blob if path == workflow_path else None for path in validation_reuse.POLICY_PATHS},
-                  "runner_image": {"os": "ubuntu24", "version": "20261201.1"},
-                  "toolchain_digest": "toolchain-hash", "dependency_digest": "deps-hash",
-                  "render_required": False, "created_at": source_run["created_at"]}
       archive_path = root / "evidence.zip"
-      with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("evidence.json", json.dumps(evidence))
-      artifact = {"name": "linux-evidence-101-1", "expired": False, "size_in_bytes": archive_path.stat().st_size,
+      artifact = {"name": "linux-evidence-101-1", "expired": False, "size_in_bytes": 1024,
                   "workflow_run": {"id": 101},
                   "archive_download_url": "https://api.github.com/repos/narupilot/narupilot/actions/artifacts/9/zip"}
       full_job = {"name": validation_reuse.FULL_JOB_NAME, "status": "completed", "conclusion": "success",
                   "steps": [{"name": name, "conclusion": "success"} for name in validation_reuse.REQUIRED_STEPS]}
       api = {
+        "repos/narupilot/narupilot/actions/runs/101": source_run,
         "repos/narupilot/narupilot/actions/runs/202": {"id": 202, "workflow_id": 445609327,
           "path": workflow_path, "repository": {"full_name": "narupilot/narupilot"}},
         "repos/narupilot/narupilot/commits/" + merge_sha + "/pulls?per_page=100": [pr],
@@ -343,6 +346,22 @@ class TargetCommitTests(unittest.TestCase):
                   "GITHUB_SHA": merge_sha, "GITHUB_OUTPUT": str(output_path), "NARUPILOT_TRUSTED_BASE": "dev-source",
                   "ImageOS": "ubuntu24", "ImageVersion": "20261201.1", "NARUPILOT_TOOLCHAIN": "toolchain-hash",
                   "NARUPILOT_DEPS": "deps-hash", "NARUPILOT_RENDER": "false"})
+      self.git(repo, "checkout", "-q", "--detach", head_sha)
+      event_path.write_text(json.dumps({"pull_request": pr}), encoding="utf-8")
+      record = root / "record.json"
+      for render in ("true", "false"):
+        record_env = dict(env, GITHUB_EVENT_NAME="pull_request", GITHUB_RUN_ID="101", GITHUB_RUN_ATTEMPT="1",
+                          NARUPILOT_RENDER=render)
+        subprocess.run([sys.executable, "-I", str(ROOT / "scripts/narupilot/validation_reuse.py"), "record",
+                        "--output", str(record)], cwd=repo, env=record_env, check=True)
+        evidence = json.loads(record.read_text())
+        self.assertEqual(evidence["render_required"], render == "true")
+        self.assertEqual(evidence["test_tree_sha"], tree_sha)
+        self.assertEqual(evidence["workflow_blob"], blob)
+      with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(record, "evidence.json")
+      self.git(repo, "checkout", "-q", "--detach", merge_sha)
+      event_path.write_text("{}", encoding="utf-8")
       result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/narupilot/validation_reuse.py"), "validate"],
                               cwd=repo, env=env, text=True, capture_output=True, check=True)
       self.assertIn("reuse=true:", result.stdout)

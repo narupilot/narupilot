@@ -297,7 +297,7 @@ def _record(args: argparse.Namespace) -> None:
     "runner_image": {"os": os.environ.get("ImageOS"), "version": os.environ.get("ImageVersion")},
     "toolchain_digest": os.environ.get("NARUPILOT_TOOLCHAIN"),
     "dependency_digest": os.environ.get("NARUPILOT_DEPS"),
-    "render_required": render_required,
+    "render_required": _bool_env("NARUPILOT_RENDER"),
     "created_at": run.get("created_at"),
   }
   if not evidence["runner_image"]["os"] or not evidence["runner_image"]["version"]:
@@ -423,12 +423,16 @@ def _artifact_record(repo: str, run: dict[str, Any]) -> tuple[dict[str, Any], di
 
 def _target_context(repo: str, current: dict[str, Any], event_name: str, event: dict[str, Any], merge_sha: str) -> dict[str, Any]:
   source_head, target_base_sha, target_base_ref, test_tree = _source_head_for_target(event_name, event, merge_sha, repo)
-  if event_name == "push":
-    target_pr = _pull_request_for_commit(repo, merge_sha, source_head)
-  else:
-    protected_base_sha = (event.get("pull_request") or {}).get("base", {}).get("sha")
-    protected_parents = str(_run(["git", "show", "-s", "--format=%P", protected_base_sha])).split()
-    target_pr = _pull_request_for_commit(repo, protected_base_sha, protected_parents[1]) if len(protected_parents) == 2 else None
+  protected_merge = merge_sha if event_name == "push" else event["pull_request"]["base"]["sha"]
+  target_pr = _pull_request_for_commit(repo, protected_merge, source_head)
+  if (event_name == "push" and target_pr and target_base_ref == "dev-source"
+      and (target_pr.get("head") or {}).get("ref") == f"narupilot-publish-dev-{source_head}"
+      and _git(f"{target_base_sha}^{{tree}}") == test_tree == _git(f"{source_head}^{{tree}}")):
+    # A publisher PR can itself have reused evidence. Resolve exactly one
+    # protected merge back to the original full run, never a chain of proofs.
+    protected_merge = target_base_sha
+    source_head, target_base_sha, target_base_ref, test_tree = _source_head_for_target("push", {}, protected_merge, repo)
+    target_pr = _pull_request_for_commit(repo, protected_merge, source_head)
   trusted_base_ref = os.environ.get("NARUPILOT_TRUSTED_BASE", "dev-source")
   workflow_path = current.get("path")
   if not workflow_path:
