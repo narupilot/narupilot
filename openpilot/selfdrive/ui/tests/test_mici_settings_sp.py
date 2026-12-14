@@ -22,9 +22,9 @@ class TestMiciSettingsSP(unittest.TestCase):
     with (patch.object(settings_sp.OP.SettingsLayout, "__init__", init_base),
           patch.object(settings_sp.gui_app, "texture", return_value=Mock()),
           patch.object(settings_sp.gui_app, "push_widget") as push_widget,
-          patch.object(settings_sp.SettingsBigButton, "__new__", side_effect=lambda cls, *args, **kwargs: Mock()),
-          patch.object(settings_sp.SunnylinkBigButton, "__new__", side_effect=lambda cls, *args, **kwargs: Mock()),
-          patch.object(settings_sp.BigCircleButton, "__new__", side_effect=lambda cls, *args, **kwargs: Mock()),
+          patch.object(settings_sp, "SettingsBigButton"),
+          patch.object(settings_sp, "SunnylinkBigButton"),
+          patch.object(settings_sp, "BigCircleButton"),
           patch.object(settings_sp, "SunnylinkLayoutMici"),
           patch.object(settings_sp, "ModelsLayoutMici")):
       settings_sp.SettingsLayoutSP()

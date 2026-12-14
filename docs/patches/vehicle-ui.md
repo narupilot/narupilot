@@ -120,3 +120,28 @@ Vehicle 삽입 후 Network와 Device 클릭이 각각 원래 패널을 여는지
 - [`1.2.1.patch`](../../narupilot/patches/versions/vehicle-ui/1.2.1.patch)
 - SHA-256: `6f8f81d6e88004d71eef2e76e3380471fd2612f61fcafea33f6a809bfe0b66d1`
 - 원본 커밋: `35b2f06c7d07ab28a62863fd2275d9efe48d4e7b`
+
+<a id="version-1-2-2"></a>
+## 버전 1.2.2
+
+### 변경 사항
+
+1.2.1의 Network 수정은 유지하고, 탐색 시험의 모의 버튼을 해당 모듈에만 적용해 후속 Raylib 화면 생성에 영향을 주지 않도록 했습니다.
+
+### 의존성
+
+없음.
+
+### 안전 영향
+
+메뉴 탐색만 변경합니다. 차량 설정값과 제어 로직은 유지합니다.
+
+### 검증 결과
+
+모의 탐색 직후 실제 버튼 클래스의 인스턴스 할당을 두 차례 확인했습니다. 실차 안전 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.2.2.patch`](../../narupilot/patches/versions/vehicle-ui/1.2.2.patch)
+- SHA-256: `d380b98cd8bcf02aafff29c2ab9951682a73627d06b8d1f04a77043a5819e3e1`
+- 원본 커밋: `20e88b5e827ff025ffe1e01fa46ac0c83ba9d4bd`
