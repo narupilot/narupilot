@@ -1,0 +1,97 @@
+<!-- patch-doc
+id: jetlink
+category: product
+name: Jetlink 외부 연산기
+summary: USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다.
+-->
+
+# jetlink — 외부 주행 모델 연동
+
+## 개발 목적
+
+comma four에서 외부 연산기를 선택적으로 사용합니다. 기본값은 꺼짐입니다. dev 실험 패치이며 stable 승인과 실기기 검증은 받지 않았습니다.
+
+## 작동 원리
+
+[공식 Jetlink v0.11.0](https://github.com/zoompilot/jetlink/tree/2a7b0bac4e38672a962ccd1644d4932ef8b732ee)의 [포팅 계약](https://github.com/zoompilot/jetlink/blob/v0.11.0/docs/porting.md)에 따라 별도 서브모듈의 API 4를 사용합니다. 소스 checkout에서는 `git submodule update --init jetlink_repo`로 준비합니다. 외부 호스트에는 호환되는 공식 서버가 필요합니다.
+
+비주행 상태에서 Mici 설정의 Jetlink를 열고 off, USB 또는 iOS를 선택합니다. comma 전원은 하네스나 전용 전원 포트에서 공급해야 합니다. 시험용 Wi-Fi는 지원하지 않습니다. 모델 메뉴의 big models에서 선택한 항목과 캐시는 순정 Chestnut 슬롯과 분리합니다. 선택만으로 다운로드나 활성화가 완료되지 않습니다. 연결 단계는 설정과 주행 화면에 표시합니다.
+
+## 변경 범위
+
+관리자·USB 소유 프로세스, 종료 처리, 모델 매니저, Mici 화면, 두 modeld 경로, 전환 알림, 파라미터, 패키징 및 회귀 시험입니다. 외부 SDK는 복사해 유지하지 않고 gitlink로 고정합니다. 호스트 앱과 개발용 테스트는 설치 트리에 포함하지 않습니다.
+
+<a id="version-1-0-0"></a>
+## 버전 1.0.0
+
+### 변경 사항
+
+로컬 모델을 먼저 준비하고 실제 Chestnut이 장착되면 해당 장치를 우선합니다. modeld_v2는 두 카메라 입력 이름과 20 Hz, 8개 desire 입력 계약이 맞는 경우에만 연결합니다. 배포에는 신뢰된 모델 소비 코드 및 SDK 검증 변경 [#93](https://github.com/narupilot/narupilot/pull/93)이 선행되어야 합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`, `steering-angle-source@1.3.1` 적용 후 사용합니다. Jetlink 서브모듈 커밋은 `2a7b0bac4e38672a962ccd1644d4932ef8b732ee`입니다.
+
+### 안전 영향
+
+제어 상태가 오래되거나 유효하지 않은 경우 및 MADS 일시정지를 포함한 제어 중에는 외부 모델로 전환하지 않습니다. 전환 직후 재진입 제한과 연결 손실 알림을 사용합니다. 기존 통신·위치 추정 오류, 차량 제한과 운전자 모니터링을 억제하지 않습니다. SDK는 외부 오류 시 로컬 모델로 되돌리고, 지연 판정 시 다음 프레임에서 복귀합니다. 실제 차량의 전환 지연과 안전성은 미검증입니다.
+
+### 검증 결과
+
+공식 어댑터·연결 지점 검사, 모의 추론을 이용한 연결 끊김·시간 초과·지연·프레임 누락, UI 상태 및 모델 매니저 회귀 시험을 수행했습니다. 공개 로그 분석과 모의 동시 실행은 실기기 시험을 대체하지 않습니다. 실제 영상 추론, 전체 메시지 리플레이, 차량과 Mirror 동시 부하, HIL, 설치 및 주행은 확인되지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.0.patch`](../../narupilot/patches/versions/jetlink/1.0.0.patch)
+- SHA-256: `d4ccbe16fd4427436ca7371518bab0f9d72dcdcd0aa7ed1a258ecd914fbcb7aa`
+- 원본 커밋: `84aeca92be2f08d492a451e902c79dd024bf0a00`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+기본 Mici와 sunnypilot 모드의 공통 설정·HUD에서 Jetlink를 제공합니다. Jetlink USB 연결을 Chestnut으로 잘못 판단하지 않도록 하고, 모델 상태와 폴백 경로 및 테스트 대역의 타입 오류를 수정했습니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`, `steering-angle-source@1.3.1`과 동일한 공식 Jetlink v0.11.0 고정본을 사용합니다.
+
+### 안전 영향
+
+제어 중 전환 금지와 로컬 복귀 조건은 동일합니다. 모델 선택과 다운로드 성공을 구분하며, 운전자 모니터링과 차량 제어 제한을 변경하지 않습니다.
+
+### 검증 결과
+
+로컬 Ruff 및 변경 파일 타입 검사를 통과했습니다. 공개 로그 구간의 carState, carControl, selfdriveState를 격리한 메시지 버스로 재생했습니다. selfdriveStateSP가 없어 17,814번 모두 전환을 차단했습니다. MADS 비활성 상태를 합성한 시험과 구분합니다. 실기기 및 주행은 미검증입니다.
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/jetlink/1.0.1.patch)
+- SHA-256: `c32d712accf5d8d2adbaaabec3b5e64b5c3172c022eceaa421f58325357530c1`
+- 원본 커밋: `8cb36f4c0b0cc5e89aebe09108190ade6940e64b`
+
+<a id="version-1-0-2"></a>
+## 버전 1.0.2
+
+### 변경 사항
+
+새 staging 원본과 호환되는 조향각 패치 버전을 의존성으로 고정했습니다. Jetlink 연동 코드는 1.0.1과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`, `steering-angle-source@1.3.2`.
+
+### 안전 영향
+
+MADS와 순정 제어 중 외부 전환 금지, 장애 시 로컬 복귀, 운전자 모니터링을 유지합니다.
+
+### 검증 결과
+
+승인 원본 `b12d757`과 후속 staging 대응 원본 `8058a22`에 대한 격리 재생을 확인했습니다. 후속 기준선의 운영 수용과 실기기 시험은 별도입니다.
+
+### 실제 패치 파일
+
+- [`1.0.2.patch`](../../narupilot/patches/versions/jetlink/1.0.2.patch)
+- SHA-256: `c16be30d23508b3c0ee8a97548ba1a4832f77699dcef4605af686b511b6fc761`
+- 원본 커밋: `0868cf46105c681fda3366801e09131f0cb468ba`
