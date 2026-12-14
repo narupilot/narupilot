@@ -246,6 +246,16 @@
             "status": "experimental",
             "evidence": "Complete Vehicle settings feature with a polished Mici menu layout, native multi-choice controls for suitable settings, and inline speed-limit options; existing parameter values and behavior are preserved."
           }
+        },
+        {
+          "version": "1.2.1",
+          "file": "versions/vehicle-ui/1.2.1.patch",
+          "sha256": "6f8f81d6e88004d71eef2e76e3380471fd2612f61fcafea33f6a809bfe0b66d1",
+          "source_commit": "35b2f06c7d07ab28a62863fd2275d9efe48d4e7b",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -347,6 +357,18 @@
           "source_commit": "6a026ac844260968d309ff777385620feaca45c6",
           "depends_on": [
             "vehicle-ui@1.2.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.3.3",
+          "file": "versions/steering-angle-source/1.3.3.patch",
+          "sha256": "fc515d2f2ad8a78774bfbe0192be7fa502af6f14b5e8dc76cae264125a4d9008",
+          "source_commit": "df14fe9866dcb67861818815e8a5c6cfccdc545a",
+          "depends_on": [
+            "vehicle-ui@1.2.1"
           ],
           "approval": {
             "status": "experimental"
@@ -521,6 +543,19 @@
           "depends_on": [
             "vehicle-ui@1.2.0",
             "steering-angle-source@1.3.2"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.4",
+          "file": "versions/jetlink/1.0.4.patch",
+          "sha256": "4b7d46485f818503b7fedcd3a0105cf62f6b0257e9cecf15299b3d8b9b2f30d3",
+          "source_commit": "09cce1d1fe965b702884abeb6e398030b5886677",
+          "depends_on": [
+            "vehicle-ui@1.2.1",
+            "steering-angle-source@1.3.3"
           ],
           "approval": {
             "status": "experimental"
