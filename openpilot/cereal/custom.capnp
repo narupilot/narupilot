@@ -453,6 +453,15 @@ struct BackupManagerSP @0xf98d843bfd7004a3 {
 
 struct CarStateSP @0xb86e6369214c01c8 {
   speedLimit @0 :Float32;
+  narupilotMdpsAngleDeg @1 :Float32;
+  narupilotMdpsAngleValid @2 :Bool;
+  narupilotMdpsAlignedDeg @3 :Float32;
+  narupilotMdpsSelected @4 :Bool;
+  narupilotSasAngleDeg @5 :Float32;
+  narupilotSasRateDeg @6 :Float32;
+  narupilotMdpsFeedbackFault @7 :Bool;
+  narupilotMdpsMinusSasDeg @8 :Float32;
+  narupilotMdpsDeltaValid @9 :Bool;
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {
