@@ -32,44 +32,19 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
       "completed_at": "2026-12-10T00:01:00Z",
     }
 
-  def test_jetlink_hold_reads_exact_candidate_and_active_series(self) -> None:
+  def test_dev_publication_continues_after_protected_merge(self) -> None:
     with tempfile.TemporaryDirectory() as tmp:
-      repo = Path(tmp)
-      def git(*args):
-        return subprocess.check_output(["git", "-C", tmp, *args], text=True).strip()
-      git("init", "-q")
-      patches = repo / "narupilot/patches"
-      patches.mkdir(parents=True)
-      (patches / "dev.series").write_text("jetlink@2.0.0\n")
-      (patches / "stable.series").write_text("branding@1.0.0\n")
-      git("add", ".")
-      git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "series")
-      original = git("rev-parse", "HEAD")
-      (patches / "dev.series").write_text("branding@1.0.0\n")
-      (repo / "jetlink_repo").mkdir()
-      (repo / "jetlink_repo/LICENSE").write_text("fixture")
-      git("add", ".")
-      git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "runtime")
-      with patch.object(Path, "cwd", return_value=repo):
-        self.assertTrue(publish_source_pr.jetlink_publication_held("dev", original))
-        self.assertFalse(publish_source_pr.jetlink_publication_held("stable", original))
-        self.assertTrue(publish_source_pr.jetlink_publication_held("dev", git("rev-parse", "HEAD")))
-        with self.assertRaises(PublishError):
-          publish_source_pr.jetlink_publication_held("dev", "f" * 40)
-
-  def test_jetlink_allows_source_merge_but_no_release_or_ref_write(self) -> None:
-    args = argparse.Namespace(channel="dev", candidate_sha="a" * 40)
-    with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot"), patch.object(publish_source_pr, "_parser") as parser, \
-         patch.object(publish_source_pr, "publish", return_value=(1, "b" * 40, "c" * 40)) as merge, \
-         patch.object(publish_source_pr, "jetlink_publication_held", return_value=True) as hold, \
-         patch.object(publish_source_pr, "publish_release") as release, \
-         patch.object(publish_source_pr.prebuilt_ref, "publish_distribution_ref") as deploy:
-      parser.return_value.parse_args.return_value = args
-      self.assertEqual(publish_source_pr.main(), 0)
-      merge.assert_called_once_with(args)
-      hold.assert_called_once_with("dev", args.candidate_sha)
-      release.assert_not_called()
-      deploy.assert_not_called()
+      args = argparse.Namespace(channel="dev", candidate_sha="a" * 40, artifact_dir=tmp)
+      result = {"branch": "dev", "commit_sha": "d" * 40, "status": "published"}
+      (Path(tmp) / "provenance.json").write_text("{}")
+      with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot"), patch.object(publish_source_pr, "_parser") as parser, \
+           patch.object(publish_source_pr, "publish", return_value=(96, "b" * 40, "c" * 40)), patch.object(publish_source_pr, "_run"), \
+           patch.object(publish_source_pr, "publish_release") as release, \
+           patch.object(publish_source_pr.prebuilt_ref, "publish_distribution_ref", return_value=result) as deploy:
+        parser.return_value.parse_args.return_value = args
+        self.assertEqual(publish_source_pr.main(), 0)
+        release.assert_called_once_with("narupilot/narupilot", args, 96, "b" * 40)
+        deploy.assert_called_once()
 
   def test_required_checks_are_channel_specific(self) -> None:
     self.assertEqual(
@@ -144,6 +119,11 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
     self.assertEqual(release_metadata_mismatches(actual, expected), ["body"])
 
   def test_release_resume_uses_exact_created_id_and_retries_transient_get(self) -> None:
+    for jetlink in (True, False):
+      with self.subTest(jetlink=jetlink):
+        self._exercise_release(jetlink)
+
+  def _exercise_release(self, jetlink: bool) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-release-id-") as tmp:
       directory = Path(tmp)
       archive = directory / "prebuilt.tar.gz"
@@ -166,6 +146,11 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
         f"- Upstream source: `{'c' * 40}`", f"- Candidate: `{candidate_sha}`",
         f"- Protected merge: `{merge_sha}` (#17)", f"- Patch set SHA-256: `{'d' * 64}`",
       ])
+      if jetlink:
+        notes += ("\n\n### JetLink 개발 시험 안내\n"
+                  "기본값은 Off입니다. comma four 실기기 설치, 실제 외부 추론과 지연·연결 장애 시 복귀, "
+                  "Mirror 동시 부하, HIL 및 차량 주행은 미검증입니다. "
+                  "실제 차량 시험은 일반 도로와 분리된 통제된 시험 환경에서만 진행하세요.")
       release = {"id": 777, "tag_name": tag, "name": "narupilot v2026.003.000 (dev)",
                  "body": notes, "prerelease": True, "draft": True, "html_url": "https://example.invalid/release",
                  "assets": []}
@@ -173,6 +158,9 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
 
       def fake_run(argv, *, cwd=None, env=None, check=True):
         command = " ".join(str(value) for value in argv)
+        if argv[:2] == ["git", "ls-tree"]:
+          self.assertEqual(argv[3], candidate_sha)
+          return subprocess.CompletedProcess(argv, 0, "openpilot/jetlink_adapter.py" if jetlink else "", "")
         if "releases?per_page=100" in command:
           return subprocess.CompletedProcess(argv, 0, "[[]]", "")
         if "git/ref/tags/" in command:

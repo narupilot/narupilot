@@ -93,7 +93,7 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
       self.assertIsNone(release_resume.candidate_for("dev"))
       ref.assert_called_once_with("dev-source")
 
-  def test_jetlink_hold_blocks_discovery_and_stale_publish_target(self) -> None:
+  def test_dev_resume_discovers_candidate_but_rejects_stale_publish_target(self) -> None:
     sha = "a" * 40
     candidate = {"candidate_sha": sha, "source_sha": "b" * 40, "staging_sha": "c" * 40, "patchset_sha": "d" * 64}
     marker = f"Narupilot-Model-Build-Contract: {release_resume.prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}"
@@ -103,13 +103,14 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
          patch.object(release_resume, "merged_candidate_from_tip", return_value=candidate), \
          patch.object(release_resume, "latest_ledger_baseline", return_value=dict(candidate, staging_version="test")), \
          patch.object(subprocess, "run"), patch.object(release_resume, "patch_replay"), \
-         patch.object(release_resume, "jetlink_publication_held", return_value=True) as hold, \
          patch.object(release_resume, "publish_release") as release, patch.object(release_resume.prebuilt_ref, "publish_distribution_ref") as deploy:
-      self.assertIsNone(release_resume.discover_channel("dev"))
-      with self.assertRaises(RuntimeError):
-        release_resume.verify_download(dict(candidate, channel="dev"), Path(tmp))
-      self.assertEqual(hold.call_count, 2)
-      hold.assert_called_with("dev", sha)
+      with patch.object(release_resume, "verify_accepted_staging"), patch.object(release_resume, "verify_merged_pr_and_checks", return_value=96), \
+           patch.object(release_resume, "public_artifact_for", return_value=None), patch.object(release_resume, "verify_candidate_patchset"), \
+           patch.object(release_resume, "artifact_for", return_value={"name": "dev", "trusted_workflow_sha": sha, "workflow_run": {"id": 123}}):
+        target = release_resume.discover_channel("dev")
+      self.assertEqual(target["artifact_source"], "actions")
+      with self.assertRaisesRegex(RuntimeError, "protected branch moved"):
+        release_resume.verify_download(dict(target, branch_tip_sha="e" * 40), Path(tmp))
       release.assert_not_called()
       deploy.assert_not_called()
 
