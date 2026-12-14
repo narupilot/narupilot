@@ -41,326 +41,326 @@ const static double MAHA_THRESH_31 = 3.8414588206941227;
  *                                                                            *
  *                         This file is part of 'ekf'                         *
  ******************************************************************************/
-void err_fun(double *nom_x, double *delta_x, double *out_2780041122828202691) {
-   out_2780041122828202691[0] = delta_x[0] + nom_x[0];
-   out_2780041122828202691[1] = delta_x[1] + nom_x[1];
-   out_2780041122828202691[2] = delta_x[2] + nom_x[2];
-   out_2780041122828202691[3] = delta_x[3] + nom_x[3];
-   out_2780041122828202691[4] = delta_x[4] + nom_x[4];
-   out_2780041122828202691[5] = delta_x[5] + nom_x[5];
-   out_2780041122828202691[6] = delta_x[6] + nom_x[6];
-   out_2780041122828202691[7] = delta_x[7] + nom_x[7];
-   out_2780041122828202691[8] = delta_x[8] + nom_x[8];
+void err_fun(double *nom_x, double *delta_x, double *out_7841566855680709977) {
+   out_7841566855680709977[0] = delta_x[0] + nom_x[0];
+   out_7841566855680709977[1] = delta_x[1] + nom_x[1];
+   out_7841566855680709977[2] = delta_x[2] + nom_x[2];
+   out_7841566855680709977[3] = delta_x[3] + nom_x[3];
+   out_7841566855680709977[4] = delta_x[4] + nom_x[4];
+   out_7841566855680709977[5] = delta_x[5] + nom_x[5];
+   out_7841566855680709977[6] = delta_x[6] + nom_x[6];
+   out_7841566855680709977[7] = delta_x[7] + nom_x[7];
+   out_7841566855680709977[8] = delta_x[8] + nom_x[8];
 }
-void inv_err_fun(double *nom_x, double *true_x, double *out_2357206057898161314) {
-   out_2357206057898161314[0] = -nom_x[0] + true_x[0];
-   out_2357206057898161314[1] = -nom_x[1] + true_x[1];
-   out_2357206057898161314[2] = -nom_x[2] + true_x[2];
-   out_2357206057898161314[3] = -nom_x[3] + true_x[3];
-   out_2357206057898161314[4] = -nom_x[4] + true_x[4];
-   out_2357206057898161314[5] = -nom_x[5] + true_x[5];
-   out_2357206057898161314[6] = -nom_x[6] + true_x[6];
-   out_2357206057898161314[7] = -nom_x[7] + true_x[7];
-   out_2357206057898161314[8] = -nom_x[8] + true_x[8];
+void inv_err_fun(double *nom_x, double *true_x, double *out_5826258594864861450) {
+   out_5826258594864861450[0] = -nom_x[0] + true_x[0];
+   out_5826258594864861450[1] = -nom_x[1] + true_x[1];
+   out_5826258594864861450[2] = -nom_x[2] + true_x[2];
+   out_5826258594864861450[3] = -nom_x[3] + true_x[3];
+   out_5826258594864861450[4] = -nom_x[4] + true_x[4];
+   out_5826258594864861450[5] = -nom_x[5] + true_x[5];
+   out_5826258594864861450[6] = -nom_x[6] + true_x[6];
+   out_5826258594864861450[7] = -nom_x[7] + true_x[7];
+   out_5826258594864861450[8] = -nom_x[8] + true_x[8];
 }
-void H_mod_fun(double *state, double *out_4686045867228007714) {
-   out_4686045867228007714[0] = 1.0;
-   out_4686045867228007714[1] = 0.0;
-   out_4686045867228007714[2] = 0.0;
-   out_4686045867228007714[3] = 0.0;
-   out_4686045867228007714[4] = 0.0;
-   out_4686045867228007714[5] = 0.0;
-   out_4686045867228007714[6] = 0.0;
-   out_4686045867228007714[7] = 0.0;
-   out_4686045867228007714[8] = 0.0;
-   out_4686045867228007714[9] = 0.0;
-   out_4686045867228007714[10] = 1.0;
-   out_4686045867228007714[11] = 0.0;
-   out_4686045867228007714[12] = 0.0;
-   out_4686045867228007714[13] = 0.0;
-   out_4686045867228007714[14] = 0.0;
-   out_4686045867228007714[15] = 0.0;
-   out_4686045867228007714[16] = 0.0;
-   out_4686045867228007714[17] = 0.0;
-   out_4686045867228007714[18] = 0.0;
-   out_4686045867228007714[19] = 0.0;
-   out_4686045867228007714[20] = 1.0;
-   out_4686045867228007714[21] = 0.0;
-   out_4686045867228007714[22] = 0.0;
-   out_4686045867228007714[23] = 0.0;
-   out_4686045867228007714[24] = 0.0;
-   out_4686045867228007714[25] = 0.0;
-   out_4686045867228007714[26] = 0.0;
-   out_4686045867228007714[27] = 0.0;
-   out_4686045867228007714[28] = 0.0;
-   out_4686045867228007714[29] = 0.0;
-   out_4686045867228007714[30] = 1.0;
-   out_4686045867228007714[31] = 0.0;
-   out_4686045867228007714[32] = 0.0;
-   out_4686045867228007714[33] = 0.0;
-   out_4686045867228007714[34] = 0.0;
-   out_4686045867228007714[35] = 0.0;
-   out_4686045867228007714[36] = 0.0;
-   out_4686045867228007714[37] = 0.0;
-   out_4686045867228007714[38] = 0.0;
-   out_4686045867228007714[39] = 0.0;
-   out_4686045867228007714[40] = 1.0;
-   out_4686045867228007714[41] = 0.0;
-   out_4686045867228007714[42] = 0.0;
-   out_4686045867228007714[43] = 0.0;
-   out_4686045867228007714[44] = 0.0;
-   out_4686045867228007714[45] = 0.0;
-   out_4686045867228007714[46] = 0.0;
-   out_4686045867228007714[47] = 0.0;
-   out_4686045867228007714[48] = 0.0;
-   out_4686045867228007714[49] = 0.0;
-   out_4686045867228007714[50] = 1.0;
-   out_4686045867228007714[51] = 0.0;
-   out_4686045867228007714[52] = 0.0;
-   out_4686045867228007714[53] = 0.0;
-   out_4686045867228007714[54] = 0.0;
-   out_4686045867228007714[55] = 0.0;
-   out_4686045867228007714[56] = 0.0;
-   out_4686045867228007714[57] = 0.0;
-   out_4686045867228007714[58] = 0.0;
-   out_4686045867228007714[59] = 0.0;
-   out_4686045867228007714[60] = 1.0;
-   out_4686045867228007714[61] = 0.0;
-   out_4686045867228007714[62] = 0.0;
-   out_4686045867228007714[63] = 0.0;
-   out_4686045867228007714[64] = 0.0;
-   out_4686045867228007714[65] = 0.0;
-   out_4686045867228007714[66] = 0.0;
-   out_4686045867228007714[67] = 0.0;
-   out_4686045867228007714[68] = 0.0;
-   out_4686045867228007714[69] = 0.0;
-   out_4686045867228007714[70] = 1.0;
-   out_4686045867228007714[71] = 0.0;
-   out_4686045867228007714[72] = 0.0;
-   out_4686045867228007714[73] = 0.0;
-   out_4686045867228007714[74] = 0.0;
-   out_4686045867228007714[75] = 0.0;
-   out_4686045867228007714[76] = 0.0;
-   out_4686045867228007714[77] = 0.0;
-   out_4686045867228007714[78] = 0.0;
-   out_4686045867228007714[79] = 0.0;
-   out_4686045867228007714[80] = 1.0;
+void H_mod_fun(double *state, double *out_6782341200439595010) {
+   out_6782341200439595010[0] = 1.0;
+   out_6782341200439595010[1] = 0.0;
+   out_6782341200439595010[2] = 0.0;
+   out_6782341200439595010[3] = 0.0;
+   out_6782341200439595010[4] = 0.0;
+   out_6782341200439595010[5] = 0.0;
+   out_6782341200439595010[6] = 0.0;
+   out_6782341200439595010[7] = 0.0;
+   out_6782341200439595010[8] = 0.0;
+   out_6782341200439595010[9] = 0.0;
+   out_6782341200439595010[10] = 1.0;
+   out_6782341200439595010[11] = 0.0;
+   out_6782341200439595010[12] = 0.0;
+   out_6782341200439595010[13] = 0.0;
+   out_6782341200439595010[14] = 0.0;
+   out_6782341200439595010[15] = 0.0;
+   out_6782341200439595010[16] = 0.0;
+   out_6782341200439595010[17] = 0.0;
+   out_6782341200439595010[18] = 0.0;
+   out_6782341200439595010[19] = 0.0;
+   out_6782341200439595010[20] = 1.0;
+   out_6782341200439595010[21] = 0.0;
+   out_6782341200439595010[22] = 0.0;
+   out_6782341200439595010[23] = 0.0;
+   out_6782341200439595010[24] = 0.0;
+   out_6782341200439595010[25] = 0.0;
+   out_6782341200439595010[26] = 0.0;
+   out_6782341200439595010[27] = 0.0;
+   out_6782341200439595010[28] = 0.0;
+   out_6782341200439595010[29] = 0.0;
+   out_6782341200439595010[30] = 1.0;
+   out_6782341200439595010[31] = 0.0;
+   out_6782341200439595010[32] = 0.0;
+   out_6782341200439595010[33] = 0.0;
+   out_6782341200439595010[34] = 0.0;
+   out_6782341200439595010[35] = 0.0;
+   out_6782341200439595010[36] = 0.0;
+   out_6782341200439595010[37] = 0.0;
+   out_6782341200439595010[38] = 0.0;
+   out_6782341200439595010[39] = 0.0;
+   out_6782341200439595010[40] = 1.0;
+   out_6782341200439595010[41] = 0.0;
+   out_6782341200439595010[42] = 0.0;
+   out_6782341200439595010[43] = 0.0;
+   out_6782341200439595010[44] = 0.0;
+   out_6782341200439595010[45] = 0.0;
+   out_6782341200439595010[46] = 0.0;
+   out_6782341200439595010[47] = 0.0;
+   out_6782341200439595010[48] = 0.0;
+   out_6782341200439595010[49] = 0.0;
+   out_6782341200439595010[50] = 1.0;
+   out_6782341200439595010[51] = 0.0;
+   out_6782341200439595010[52] = 0.0;
+   out_6782341200439595010[53] = 0.0;
+   out_6782341200439595010[54] = 0.0;
+   out_6782341200439595010[55] = 0.0;
+   out_6782341200439595010[56] = 0.0;
+   out_6782341200439595010[57] = 0.0;
+   out_6782341200439595010[58] = 0.0;
+   out_6782341200439595010[59] = 0.0;
+   out_6782341200439595010[60] = 1.0;
+   out_6782341200439595010[61] = 0.0;
+   out_6782341200439595010[62] = 0.0;
+   out_6782341200439595010[63] = 0.0;
+   out_6782341200439595010[64] = 0.0;
+   out_6782341200439595010[65] = 0.0;
+   out_6782341200439595010[66] = 0.0;
+   out_6782341200439595010[67] = 0.0;
+   out_6782341200439595010[68] = 0.0;
+   out_6782341200439595010[69] = 0.0;
+   out_6782341200439595010[70] = 1.0;
+   out_6782341200439595010[71] = 0.0;
+   out_6782341200439595010[72] = 0.0;
+   out_6782341200439595010[73] = 0.0;
+   out_6782341200439595010[74] = 0.0;
+   out_6782341200439595010[75] = 0.0;
+   out_6782341200439595010[76] = 0.0;
+   out_6782341200439595010[77] = 0.0;
+   out_6782341200439595010[78] = 0.0;
+   out_6782341200439595010[79] = 0.0;
+   out_6782341200439595010[80] = 1.0;
 }
-void f_fun(double *state, double dt, double *out_8469875044460827544) {
-   out_8469875044460827544[0] = state[0];
-   out_8469875044460827544[1] = state[1];
-   out_8469875044460827544[2] = state[2];
-   out_8469875044460827544[3] = state[3];
-   out_8469875044460827544[4] = state[4];
-   out_8469875044460827544[5] = dt*(stiffness_front*(-state[2] - state[3] + state[7])*state[0]/state[1] + (-stiffness_front*state[0] - stiffness_rear*state[0])*state[5]/state[4] + ((-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/state[4] - state[4])*state[6] - 9.8100000000000005*state[8]) + state[5];
-   out_8469875044460827544[6] = dt*(center_to_front*stiffness_front*(-state[2] - state[3] + state[7])*state[0]/(rotational_inertia*state[1]) + (-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])*state[5]/(rotational_inertia*state[4]) + (-pow(center_to_front, 2)*stiffness_front*state[0] - pow(center_to_rear, 2)*stiffness_rear*state[0])*state[6]/(rotational_inertia*state[4])) + state[6];
-   out_8469875044460827544[7] = state[7];
-   out_8469875044460827544[8] = state[8];
+void f_fun(double *state, double dt, double *out_5809578435940711501) {
+   out_5809578435940711501[0] = state[0];
+   out_5809578435940711501[1] = state[1];
+   out_5809578435940711501[2] = state[2];
+   out_5809578435940711501[3] = state[3];
+   out_5809578435940711501[4] = state[4];
+   out_5809578435940711501[5] = dt*(stiffness_front*(-state[2] - state[3] + state[7])*state[0]/state[1] + (-stiffness_front*state[0] - stiffness_rear*state[0])*state[5]/state[4] + ((-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/state[4] - state[4])*state[6] - 9.8100000000000005*state[8]) + state[5];
+   out_5809578435940711501[6] = dt*(center_to_front*stiffness_front*(-state[2] - state[3] + state[7])*state[0]/(rotational_inertia*state[1]) + (-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])*state[5]/(rotational_inertia*state[4]) + (-pow(center_to_front, 2)*stiffness_front*state[0] - pow(center_to_rear, 2)*stiffness_rear*state[0])*state[6]/(rotational_inertia*state[4])) + state[6];
+   out_5809578435940711501[7] = state[7];
+   out_5809578435940711501[8] = state[8];
 }
-void F_fun(double *state, double dt, double *out_5570629348350297757) {
-   out_5570629348350297757[0] = 1;
-   out_5570629348350297757[1] = 0;
-   out_5570629348350297757[2] = 0;
-   out_5570629348350297757[3] = 0;
-   out_5570629348350297757[4] = 0;
-   out_5570629348350297757[5] = 0;
-   out_5570629348350297757[6] = 0;
-   out_5570629348350297757[7] = 0;
-   out_5570629348350297757[8] = 0;
-   out_5570629348350297757[9] = 0;
-   out_5570629348350297757[10] = 1;
-   out_5570629348350297757[11] = 0;
-   out_5570629348350297757[12] = 0;
-   out_5570629348350297757[13] = 0;
-   out_5570629348350297757[14] = 0;
-   out_5570629348350297757[15] = 0;
-   out_5570629348350297757[16] = 0;
-   out_5570629348350297757[17] = 0;
-   out_5570629348350297757[18] = 0;
-   out_5570629348350297757[19] = 0;
-   out_5570629348350297757[20] = 1;
-   out_5570629348350297757[21] = 0;
-   out_5570629348350297757[22] = 0;
-   out_5570629348350297757[23] = 0;
-   out_5570629348350297757[24] = 0;
-   out_5570629348350297757[25] = 0;
-   out_5570629348350297757[26] = 0;
-   out_5570629348350297757[27] = 0;
-   out_5570629348350297757[28] = 0;
-   out_5570629348350297757[29] = 0;
-   out_5570629348350297757[30] = 1;
-   out_5570629348350297757[31] = 0;
-   out_5570629348350297757[32] = 0;
-   out_5570629348350297757[33] = 0;
-   out_5570629348350297757[34] = 0;
-   out_5570629348350297757[35] = 0;
-   out_5570629348350297757[36] = 0;
-   out_5570629348350297757[37] = 0;
-   out_5570629348350297757[38] = 0;
-   out_5570629348350297757[39] = 0;
-   out_5570629348350297757[40] = 1;
-   out_5570629348350297757[41] = 0;
-   out_5570629348350297757[42] = 0;
-   out_5570629348350297757[43] = 0;
-   out_5570629348350297757[44] = 0;
-   out_5570629348350297757[45] = dt*(stiffness_front*(-state[2] - state[3] + state[7])/state[1] + (-stiffness_front - stiffness_rear)*state[5]/state[4] + (-center_to_front*stiffness_front + center_to_rear*stiffness_rear)*state[6]/state[4]);
-   out_5570629348350297757[46] = -dt*stiffness_front*(-state[2] - state[3] + state[7])*state[0]/pow(state[1], 2);
-   out_5570629348350297757[47] = -dt*stiffness_front*state[0]/state[1];
-   out_5570629348350297757[48] = -dt*stiffness_front*state[0]/state[1];
-   out_5570629348350297757[49] = dt*(-(-stiffness_front*state[0] - stiffness_rear*state[0])*state[5]/pow(state[4], 2) + (-(-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/pow(state[4], 2) - 1)*state[6]);
-   out_5570629348350297757[50] = dt*(-stiffness_front*state[0] - stiffness_rear*state[0])/state[4] + 1;
-   out_5570629348350297757[51] = dt*((-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/state[4] - state[4]);
-   out_5570629348350297757[52] = dt*stiffness_front*state[0]/state[1];
-   out_5570629348350297757[53] = -9.8100000000000005*dt;
-   out_5570629348350297757[54] = dt*(center_to_front*stiffness_front*(-state[2] - state[3] + state[7])/(rotational_inertia*state[1]) + (-center_to_front*stiffness_front + center_to_rear*stiffness_rear)*state[5]/(rotational_inertia*state[4]) + (-pow(center_to_front, 2)*stiffness_front - pow(center_to_rear, 2)*stiffness_rear)*state[6]/(rotational_inertia*state[4]));
-   out_5570629348350297757[55] = -center_to_front*dt*stiffness_front*(-state[2] - state[3] + state[7])*state[0]/(rotational_inertia*pow(state[1], 2));
-   out_5570629348350297757[56] = -center_to_front*dt*stiffness_front*state[0]/(rotational_inertia*state[1]);
-   out_5570629348350297757[57] = -center_to_front*dt*stiffness_front*state[0]/(rotational_inertia*state[1]);
-   out_5570629348350297757[58] = dt*(-(-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])*state[5]/(rotational_inertia*pow(state[4], 2)) - (-pow(center_to_front, 2)*stiffness_front*state[0] - pow(center_to_rear, 2)*stiffness_rear*state[0])*state[6]/(rotational_inertia*pow(state[4], 2)));
-   out_5570629348350297757[59] = dt*(-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/(rotational_inertia*state[4]);
-   out_5570629348350297757[60] = dt*(-pow(center_to_front, 2)*stiffness_front*state[0] - pow(center_to_rear, 2)*stiffness_rear*state[0])/(rotational_inertia*state[4]) + 1;
-   out_5570629348350297757[61] = center_to_front*dt*stiffness_front*state[0]/(rotational_inertia*state[1]);
-   out_5570629348350297757[62] = 0;
-   out_5570629348350297757[63] = 0;
-   out_5570629348350297757[64] = 0;
-   out_5570629348350297757[65] = 0;
-   out_5570629348350297757[66] = 0;
-   out_5570629348350297757[67] = 0;
-   out_5570629348350297757[68] = 0;
-   out_5570629348350297757[69] = 0;
-   out_5570629348350297757[70] = 1;
-   out_5570629348350297757[71] = 0;
-   out_5570629348350297757[72] = 0;
-   out_5570629348350297757[73] = 0;
-   out_5570629348350297757[74] = 0;
-   out_5570629348350297757[75] = 0;
-   out_5570629348350297757[76] = 0;
-   out_5570629348350297757[77] = 0;
-   out_5570629348350297757[78] = 0;
-   out_5570629348350297757[79] = 0;
-   out_5570629348350297757[80] = 1;
+void F_fun(double *state, double dt, double *out_4280016076129541200) {
+   out_4280016076129541200[0] = 1;
+   out_4280016076129541200[1] = 0;
+   out_4280016076129541200[2] = 0;
+   out_4280016076129541200[3] = 0;
+   out_4280016076129541200[4] = 0;
+   out_4280016076129541200[5] = 0;
+   out_4280016076129541200[6] = 0;
+   out_4280016076129541200[7] = 0;
+   out_4280016076129541200[8] = 0;
+   out_4280016076129541200[9] = 0;
+   out_4280016076129541200[10] = 1;
+   out_4280016076129541200[11] = 0;
+   out_4280016076129541200[12] = 0;
+   out_4280016076129541200[13] = 0;
+   out_4280016076129541200[14] = 0;
+   out_4280016076129541200[15] = 0;
+   out_4280016076129541200[16] = 0;
+   out_4280016076129541200[17] = 0;
+   out_4280016076129541200[18] = 0;
+   out_4280016076129541200[19] = 0;
+   out_4280016076129541200[20] = 1;
+   out_4280016076129541200[21] = 0;
+   out_4280016076129541200[22] = 0;
+   out_4280016076129541200[23] = 0;
+   out_4280016076129541200[24] = 0;
+   out_4280016076129541200[25] = 0;
+   out_4280016076129541200[26] = 0;
+   out_4280016076129541200[27] = 0;
+   out_4280016076129541200[28] = 0;
+   out_4280016076129541200[29] = 0;
+   out_4280016076129541200[30] = 1;
+   out_4280016076129541200[31] = 0;
+   out_4280016076129541200[32] = 0;
+   out_4280016076129541200[33] = 0;
+   out_4280016076129541200[34] = 0;
+   out_4280016076129541200[35] = 0;
+   out_4280016076129541200[36] = 0;
+   out_4280016076129541200[37] = 0;
+   out_4280016076129541200[38] = 0;
+   out_4280016076129541200[39] = 0;
+   out_4280016076129541200[40] = 1;
+   out_4280016076129541200[41] = 0;
+   out_4280016076129541200[42] = 0;
+   out_4280016076129541200[43] = 0;
+   out_4280016076129541200[44] = 0;
+   out_4280016076129541200[45] = dt*(stiffness_front*(-state[2] - state[3] + state[7])/state[1] + (-stiffness_front - stiffness_rear)*state[5]/state[4] + (-center_to_front*stiffness_front + center_to_rear*stiffness_rear)*state[6]/state[4]);
+   out_4280016076129541200[46] = -dt*stiffness_front*(-state[2] - state[3] + state[7])*state[0]/pow(state[1], 2);
+   out_4280016076129541200[47] = -dt*stiffness_front*state[0]/state[1];
+   out_4280016076129541200[48] = -dt*stiffness_front*state[0]/state[1];
+   out_4280016076129541200[49] = dt*(-(-stiffness_front*state[0] - stiffness_rear*state[0])*state[5]/pow(state[4], 2) + (-(-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/pow(state[4], 2) - 1)*state[6]);
+   out_4280016076129541200[50] = dt*(-stiffness_front*state[0] - stiffness_rear*state[0])/state[4] + 1;
+   out_4280016076129541200[51] = dt*((-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/state[4] - state[4]);
+   out_4280016076129541200[52] = dt*stiffness_front*state[0]/state[1];
+   out_4280016076129541200[53] = -9.8100000000000005*dt;
+   out_4280016076129541200[54] = dt*(center_to_front*stiffness_front*(-state[2] - state[3] + state[7])/(rotational_inertia*state[1]) + (-center_to_front*stiffness_front + center_to_rear*stiffness_rear)*state[5]/(rotational_inertia*state[4]) + (-pow(center_to_front, 2)*stiffness_front - pow(center_to_rear, 2)*stiffness_rear)*state[6]/(rotational_inertia*state[4]));
+   out_4280016076129541200[55] = -center_to_front*dt*stiffness_front*(-state[2] - state[3] + state[7])*state[0]/(rotational_inertia*pow(state[1], 2));
+   out_4280016076129541200[56] = -center_to_front*dt*stiffness_front*state[0]/(rotational_inertia*state[1]);
+   out_4280016076129541200[57] = -center_to_front*dt*stiffness_front*state[0]/(rotational_inertia*state[1]);
+   out_4280016076129541200[58] = dt*(-(-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])*state[5]/(rotational_inertia*pow(state[4], 2)) - (-pow(center_to_front, 2)*stiffness_front*state[0] - pow(center_to_rear, 2)*stiffness_rear*state[0])*state[6]/(rotational_inertia*pow(state[4], 2)));
+   out_4280016076129541200[59] = dt*(-center_to_front*stiffness_front*state[0] + center_to_rear*stiffness_rear*state[0])/(rotational_inertia*state[4]);
+   out_4280016076129541200[60] = dt*(-pow(center_to_front, 2)*stiffness_front*state[0] - pow(center_to_rear, 2)*stiffness_rear*state[0])/(rotational_inertia*state[4]) + 1;
+   out_4280016076129541200[61] = center_to_front*dt*stiffness_front*state[0]/(rotational_inertia*state[1]);
+   out_4280016076129541200[62] = 0;
+   out_4280016076129541200[63] = 0;
+   out_4280016076129541200[64] = 0;
+   out_4280016076129541200[65] = 0;
+   out_4280016076129541200[66] = 0;
+   out_4280016076129541200[67] = 0;
+   out_4280016076129541200[68] = 0;
+   out_4280016076129541200[69] = 0;
+   out_4280016076129541200[70] = 1;
+   out_4280016076129541200[71] = 0;
+   out_4280016076129541200[72] = 0;
+   out_4280016076129541200[73] = 0;
+   out_4280016076129541200[74] = 0;
+   out_4280016076129541200[75] = 0;
+   out_4280016076129541200[76] = 0;
+   out_4280016076129541200[77] = 0;
+   out_4280016076129541200[78] = 0;
+   out_4280016076129541200[79] = 0;
+   out_4280016076129541200[80] = 1;
 }
-void h_25(double *state, double *unused, double *out_6391045138441808010) {
-   out_6391045138441808010[0] = state[6];
+void h_25(double *state, double *unused, double *out_8117246331824227098) {
+   out_8117246331824227098[0] = state[6];
 }
-void H_25(double *state, double *unused, double *out_6967384604079944497) {
-   out_6967384604079944497[0] = 0;
-   out_6967384604079944497[1] = 0;
-   out_6967384604079944497[2] = 0;
-   out_6967384604079944497[3] = 0;
-   out_6967384604079944497[4] = 0;
-   out_6967384604079944497[5] = 0;
-   out_6967384604079944497[6] = 1;
-   out_6967384604079944497[7] = 0;
-   out_6967384604079944497[8] = 0;
+void H_25(double *state, double *unused, double *out_2471214647357719369) {
+   out_2471214647357719369[0] = 0;
+   out_2471214647357719369[1] = 0;
+   out_2471214647357719369[2] = 0;
+   out_2471214647357719369[3] = 0;
+   out_2471214647357719369[4] = 0;
+   out_2471214647357719369[5] = 0;
+   out_2471214647357719369[6] = 1;
+   out_2471214647357719369[7] = 0;
+   out_2471214647357719369[8] = 0;
 }
-void h_24(double *state, double *unused, double *out_5490763375861718770) {
-   out_5490763375861718770[0] = state[4];
-   out_5490763375861718770[1] = state[5];
+void h_24(double *state, double *unused, double *out_6261898642068829024) {
+   out_6261898642068829024[0] = state[4];
+   out_6261898642068829024[1] = state[5];
 }
-void H_24(double *state, double *unused, double *out_2147063099423956234) {
-   out_2147063099423956234[0] = 0;
-   out_2147063099423956234[1] = 0;
-   out_2147063099423956234[2] = 0;
-   out_2147063099423956234[3] = 0;
-   out_2147063099423956234[4] = 1;
-   out_2147063099423956234[5] = 0;
-   out_2147063099423956234[6] = 0;
-   out_2147063099423956234[7] = 0;
-   out_2147063099423956234[8] = 0;
-   out_2147063099423956234[9] = 0;
-   out_2147063099423956234[10] = 0;
-   out_2147063099423956234[11] = 0;
-   out_2147063099423956234[12] = 0;
-   out_2147063099423956234[13] = 0;
-   out_2147063099423956234[14] = 1;
-   out_2147063099423956234[15] = 0;
-   out_2147063099423956234[16] = 0;
-   out_2147063099423956234[17] = 0;
+void H_24(double *state, double *unused, double *out_4696922431336587931) {
+   out_4696922431336587931[0] = 0;
+   out_4696922431336587931[1] = 0;
+   out_4696922431336587931[2] = 0;
+   out_4696922431336587931[3] = 0;
+   out_4696922431336587931[4] = 1;
+   out_4696922431336587931[5] = 0;
+   out_4696922431336587931[6] = 0;
+   out_4696922431336587931[7] = 0;
+   out_4696922431336587931[8] = 0;
+   out_4696922431336587931[9] = 0;
+   out_4696922431336587931[10] = 0;
+   out_4696922431336587931[11] = 0;
+   out_4696922431336587931[12] = 0;
+   out_4696922431336587931[13] = 0;
+   out_4696922431336587931[14] = 1;
+   out_4696922431336587931[15] = 0;
+   out_4696922431336587931[16] = 0;
+   out_4696922431336587931[17] = 0;
 }
-void h_30(double *state, double *unused, double *out_5692104956965927745) {
-   out_5692104956965927745[0] = state[4];
+void h_30(double *state, double *unused, double *out_235973681070177913) {
+   out_235973681070177913[0] = state[4];
 }
-void H_30(double *state, double *unused, double *out_6838045656936704427) {
-   out_6838045656936704427[0] = 0;
-   out_6838045656936704427[1] = 0;
-   out_6838045656936704427[2] = 0;
-   out_6838045656936704427[3] = 0;
-   out_6838045656936704427[4] = 1;
-   out_6838045656936704427[5] = 0;
-   out_6838045656936704427[6] = 0;
-   out_6838045656936704427[7] = 0;
-   out_6838045656936704427[8] = 0;
+void H_30(double *state, double *unused, double *out_9058839084860215492) {
+   out_9058839084860215492[0] = 0;
+   out_9058839084860215492[1] = 0;
+   out_9058839084860215492[2] = 0;
+   out_9058839084860215492[3] = 0;
+   out_9058839084860215492[4] = 1;
+   out_9058839084860215492[5] = 0;
+   out_9058839084860215492[6] = 0;
+   out_9058839084860215492[7] = 0;
+   out_9058839084860215492[8] = 0;
 }
-void h_26(double *state, double *unused, double *out_4524361155889786008) {
-   out_4524361155889786008[0] = state[7];
+void h_26(double *state, double *unused, double *out_5237646948731023558) {
+   out_5237646948731023558[0] = state[7];
 }
-void H_26(double *state, double *unused, double *out_3225881285205888273) {
-   out_3225881285205888273[0] = 0;
-   out_3225881285205888273[1] = 0;
-   out_3225881285205888273[2] = 0;
-   out_3225881285205888273[3] = 0;
-   out_3225881285205888273[4] = 0;
-   out_3225881285205888273[5] = 0;
-   out_3225881285205888273[6] = 0;
-   out_3225881285205888273[7] = 1;
-   out_3225881285205888273[8] = 0;
+void H_26(double *state, double *unused, double *out_1270288671516336855) {
+   out_1270288671516336855[0] = 0;
+   out_1270288671516336855[1] = 0;
+   out_1270288671516336855[2] = 0;
+   out_1270288671516336855[3] = 0;
+   out_1270288671516336855[4] = 0;
+   out_1270288671516336855[5] = 0;
+   out_1270288671516336855[6] = 0;
+   out_1270288671516336855[7] = 1;
+   out_1270288671516336855[8] = 0;
 }
-void h_27(double *state, double *unused, double *out_611717565351257769) {
-   out_611717565351257769[0] = state[3];
+void h_27(double *state, double *unused, double *out_5367117744204031286) {
+   out_5367117744204031286[0] = state[3];
 }
-void H_27(double *state, double *unused, double *out_4663282345136279516) {
-   out_4663282345136279516[0] = 0;
-   out_4663282345136279516[1] = 0;
-   out_4663282345136279516[2] = 0;
-   out_4663282345136279516[3] = 1;
-   out_4663282345136279516[4] = 0;
-   out_4663282345136279516[5] = 0;
-   out_4663282345136279516[6] = 0;
-   out_4663282345136279516[7] = 0;
-   out_4663282345136279516[8] = 0;
+void H_27(double *state, double *unused, double *out_167112388414054388) {
+   out_167112388414054388[0] = 0;
+   out_167112388414054388[1] = 0;
+   out_167112388414054388[2] = 0;
+   out_167112388414054388[3] = 1;
+   out_167112388414054388[4] = 0;
+   out_167112388414054388[5] = 0;
+   out_167112388414054388[6] = 0;
+   out_167112388414054388[7] = 0;
+   out_167112388414054388[8] = 0;
 }
-void h_29(double *state, double *unused, double *out_8504657060235781128) {
-   out_8504657060235781128[0] = state[1];
+void h_29(double *state, double *unused, double *out_521876464090640897) {
+   out_521876464090640897[0] = state[1];
 }
-void H_29(double *state, double *unused, double *out_7348277001251096611) {
-   out_7348277001251096611[0] = 0;
-   out_7348277001251096611[1] = 1;
-   out_7348277001251096611[2] = 0;
-   out_7348277001251096611[3] = 0;
-   out_7348277001251096611[4] = 0;
-   out_7348277001251096611[5] = 0;
-   out_7348277001251096611[6] = 0;
-   out_7348277001251096611[7] = 0;
-   out_7348277001251096611[8] = 0;
+void H_29(double *state, double *unused, double *out_2852107044528871483) {
+   out_2852107044528871483[0] = 0;
+   out_2852107044528871483[1] = 1;
+   out_2852107044528871483[2] = 0;
+   out_2852107044528871483[3] = 0;
+   out_2852107044528871483[4] = 0;
+   out_2852107044528871483[5] = 0;
+   out_2852107044528871483[6] = 0;
+   out_2852107044528871483[7] = 0;
+   out_2852107044528871483[8] = 0;
 }
-void h_28(double *state, double *unused, double *out_4389955702309587876) {
-   out_4389955702309587876[0] = state[0];
+void h_28(double *state, double *unused, double *out_8457440300049412016) {
+   out_8457440300049412016[0] = state[0];
 }
-void H_28(double *state, double *unused, double *out_2265877984181566037) {
-   out_2265877984181566037[0] = 1;
-   out_2265877984181566037[1] = 0;
-   out_2265877984181566037[2] = 0;
-   out_2265877984181566037[3] = 0;
-   out_2265877984181566037[4] = 0;
-   out_2265877984181566037[5] = 0;
-   out_2265877984181566037[6] = 0;
-   out_2265877984181566037[7] = 0;
-   out_2265877984181566037[8] = 0;
+void H_28(double *state, double *unused, double *out_417379933109829606) {
+   out_417379933109829606[0] = 1;
+   out_417379933109829606[1] = 0;
+   out_417379933109829606[2] = 0;
+   out_417379933109829606[3] = 0;
+   out_417379933109829606[4] = 0;
+   out_417379933109829606[5] = 0;
+   out_417379933109829606[6] = 0;
+   out_417379933109829606[7] = 0;
+   out_417379933109829606[8] = 0;
 }
-void h_31(double *state, double *unused, double *out_2529361662013306358) {
-   out_2529361662013306358[0] = state[8];
+void h_31(double *state, double *unused, double *out_353981075003554657) {
+   out_353981075003554657[0] = state[8];
 }
-void H_31(double *state, double *unused, double *out_6998030565956904925) {
-   out_6998030565956904925[0] = 0;
-   out_6998030565956904925[1] = 0;
-   out_6998030565956904925[2] = 0;
-   out_6998030565956904925[3] = 0;
-   out_6998030565956904925[4] = 0;
-   out_6998030565956904925[5] = 0;
-   out_6998030565956904925[6] = 0;
-   out_6998030565956904925[7] = 0;
-   out_6998030565956904925[8] = 1;
+void H_31(double *state, double *unused, double *out_2501860609234679797) {
+   out_2501860609234679797[0] = 0;
+   out_2501860609234679797[1] = 0;
+   out_2501860609234679797[2] = 0;
+   out_2501860609234679797[3] = 0;
+   out_2501860609234679797[4] = 0;
+   out_2501860609234679797[5] = 0;
+   out_2501860609234679797[6] = 0;
+   out_2501860609234679797[7] = 0;
+   out_2501860609234679797[8] = 1;
 }
 #include <eigen3/Eigen/Dense>
 #include <iostream>
@@ -514,68 +514,68 @@ void car_update_28(double *in_x, double *in_P, double *in_z, double *in_R, doubl
 void car_update_31(double *in_x, double *in_P, double *in_z, double *in_R, double *in_ea) {
   update<1, 3, 0>(in_x, in_P, h_31, H_31, NULL, in_z, in_R, in_ea, MAHA_THRESH_31);
 }
-void car_err_fun(double *nom_x, double *delta_x, double *out_2780041122828202691) {
-  err_fun(nom_x, delta_x, out_2780041122828202691);
+void car_err_fun(double *nom_x, double *delta_x, double *out_7841566855680709977) {
+  err_fun(nom_x, delta_x, out_7841566855680709977);
 }
-void car_inv_err_fun(double *nom_x, double *true_x, double *out_2357206057898161314) {
-  inv_err_fun(nom_x, true_x, out_2357206057898161314);
+void car_inv_err_fun(double *nom_x, double *true_x, double *out_5826258594864861450) {
+  inv_err_fun(nom_x, true_x, out_5826258594864861450);
 }
-void car_H_mod_fun(double *state, double *out_4686045867228007714) {
-  H_mod_fun(state, out_4686045867228007714);
+void car_H_mod_fun(double *state, double *out_6782341200439595010) {
+  H_mod_fun(state, out_6782341200439595010);
 }
-void car_f_fun(double *state, double dt, double *out_8469875044460827544) {
-  f_fun(state,  dt, out_8469875044460827544);
+void car_f_fun(double *state, double dt, double *out_5809578435940711501) {
+  f_fun(state,  dt, out_5809578435940711501);
 }
-void car_F_fun(double *state, double dt, double *out_5570629348350297757) {
-  F_fun(state,  dt, out_5570629348350297757);
+void car_F_fun(double *state, double dt, double *out_4280016076129541200) {
+  F_fun(state,  dt, out_4280016076129541200);
 }
-void car_h_25(double *state, double *unused, double *out_6391045138441808010) {
-  h_25(state, unused, out_6391045138441808010);
+void car_h_25(double *state, double *unused, double *out_8117246331824227098) {
+  h_25(state, unused, out_8117246331824227098);
 }
-void car_H_25(double *state, double *unused, double *out_6967384604079944497) {
-  H_25(state, unused, out_6967384604079944497);
+void car_H_25(double *state, double *unused, double *out_2471214647357719369) {
+  H_25(state, unused, out_2471214647357719369);
 }
-void car_h_24(double *state, double *unused, double *out_5490763375861718770) {
-  h_24(state, unused, out_5490763375861718770);
+void car_h_24(double *state, double *unused, double *out_6261898642068829024) {
+  h_24(state, unused, out_6261898642068829024);
 }
-void car_H_24(double *state, double *unused, double *out_2147063099423956234) {
-  H_24(state, unused, out_2147063099423956234);
+void car_H_24(double *state, double *unused, double *out_4696922431336587931) {
+  H_24(state, unused, out_4696922431336587931);
 }
-void car_h_30(double *state, double *unused, double *out_5692104956965927745) {
-  h_30(state, unused, out_5692104956965927745);
+void car_h_30(double *state, double *unused, double *out_235973681070177913) {
+  h_30(state, unused, out_235973681070177913);
 }
-void car_H_30(double *state, double *unused, double *out_6838045656936704427) {
-  H_30(state, unused, out_6838045656936704427);
+void car_H_30(double *state, double *unused, double *out_9058839084860215492) {
+  H_30(state, unused, out_9058839084860215492);
 }
-void car_h_26(double *state, double *unused, double *out_4524361155889786008) {
-  h_26(state, unused, out_4524361155889786008);
+void car_h_26(double *state, double *unused, double *out_5237646948731023558) {
+  h_26(state, unused, out_5237646948731023558);
 }
-void car_H_26(double *state, double *unused, double *out_3225881285205888273) {
-  H_26(state, unused, out_3225881285205888273);
+void car_H_26(double *state, double *unused, double *out_1270288671516336855) {
+  H_26(state, unused, out_1270288671516336855);
 }
-void car_h_27(double *state, double *unused, double *out_611717565351257769) {
-  h_27(state, unused, out_611717565351257769);
+void car_h_27(double *state, double *unused, double *out_5367117744204031286) {
+  h_27(state, unused, out_5367117744204031286);
 }
-void car_H_27(double *state, double *unused, double *out_4663282345136279516) {
-  H_27(state, unused, out_4663282345136279516);
+void car_H_27(double *state, double *unused, double *out_167112388414054388) {
+  H_27(state, unused, out_167112388414054388);
 }
-void car_h_29(double *state, double *unused, double *out_8504657060235781128) {
-  h_29(state, unused, out_8504657060235781128);
+void car_h_29(double *state, double *unused, double *out_521876464090640897) {
+  h_29(state, unused, out_521876464090640897);
 }
-void car_H_29(double *state, double *unused, double *out_7348277001251096611) {
-  H_29(state, unused, out_7348277001251096611);
+void car_H_29(double *state, double *unused, double *out_2852107044528871483) {
+  H_29(state, unused, out_2852107044528871483);
 }
-void car_h_28(double *state, double *unused, double *out_4389955702309587876) {
-  h_28(state, unused, out_4389955702309587876);
+void car_h_28(double *state, double *unused, double *out_8457440300049412016) {
+  h_28(state, unused, out_8457440300049412016);
 }
-void car_H_28(double *state, double *unused, double *out_2265877984181566037) {
-  H_28(state, unused, out_2265877984181566037);
+void car_H_28(double *state, double *unused, double *out_417379933109829606) {
+  H_28(state, unused, out_417379933109829606);
 }
-void car_h_31(double *state, double *unused, double *out_2529361662013306358) {
-  h_31(state, unused, out_2529361662013306358);
+void car_h_31(double *state, double *unused, double *out_353981075003554657) {
+  h_31(state, unused, out_353981075003554657);
 }
-void car_H_31(double *state, double *unused, double *out_6998030565956904925) {
-  H_31(state, unused, out_6998030565956904925);
+void car_H_31(double *state, double *unused, double *out_2501860609234679797) {
+  H_31(state, unused, out_2501860609234679797);
 }
 void car_predict(double *in_x, double *in_P, double *in_Q, double dt) {
   predict(in_x, in_P, in_Q, dt);
