@@ -238,23 +238,27 @@ class Updater:
       return b
     return validate_update_target_branch(b, get_origin(BASEDIR))
 
+  def update_flags(self) -> tuple[bool, bool]:
+    remote = self.branches.get(self.target_branch)
+    if not remote:
+      return False, False
+    target = (self.target_branch, remote)
+    current = (self.get_branch(BASEDIR), self.get_commit_hash(BASEDIR))
+    if current == target:
+      return False, False
+    if Path(FINALIZED, ".overlay_consistent").is_file():
+      finalized = (self.get_branch(FINALIZED), self.get_commit_hash(FINALIZED))
+      if finalized == target:
+        return False, True
+    return True, False
+
   @property
   def update_ready(self) -> bool:
-    consistent_file = Path(os.path.join(FINALIZED, ".overlay_consistent"))
-    if consistent_file.is_file():
-      hash_mismatch = self.get_commit_hash(BASEDIR) != self.branches[self.target_branch]
-      branch_mismatch = self.get_branch(BASEDIR) != self.target_branch
-      on_target_branch = self.get_branch(FINALIZED) == self.target_branch
-      return ((hash_mismatch or branch_mismatch) and on_target_branch)
-    return False
+    return self.update_flags()[1]
 
   @property
   def update_available(self) -> bool:
-    if os.path.isdir(OVERLAY_MERGED) and len(self.branches) > 0:
-      hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != self.branches[self.target_branch]
-      branch_mismatch = self.get_branch(OVERLAY_MERGED) != self.target_branch
-      return hash_mismatch or branch_mismatch
-    return False
+    return self.update_flags()[0]
 
   def get_branch(self, path: str) -> str:
     return run(["git", "rev-parse", "--abbrev-ref", "HEAD"], path).rstrip()
@@ -266,7 +270,8 @@ class Updater:
     self.params.put("UpdateFailedCount", failed_count, block=True)
     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
 
-    self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
+    fetch_available, install_available = self.update_flags()
+    self.params.put_bool("UpdaterFetchAvailable", fetch_available, block=True)
     if self.branches or get_build_metadata(BASEDIR).narupilot_channel is not None:
       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
 
@@ -310,7 +315,7 @@ class Updater:
     self.params.put("UpdaterCurrentReleaseNotes", parse_release_notes(BASEDIR), block=True)
     self.params.put("UpdaterNewDescription", get_description(FINALIZED), block=True)
     self.params.put("UpdaterNewReleaseNotes", parse_release_notes(FINALIZED), block=True)
-    self.params.put_bool("UpdateAvailable", self.update_ready, block=True)
+    self.params.put_bool("UpdateAvailable", install_available, block=True)
 
     # Handle user prompt
     for alert in ("Offroad_UpdateFailed", "Offroad_ConnectivityNeeded", "Offroad_ConnectivityNeededPrompt"):
@@ -355,7 +360,9 @@ class Updater:
     cur_branch = self.get_branch(OVERLAY_MERGED)
     cur_commit = self.get_commit_hash(OVERLAY_MERGED)
     new_branch = self.target_branch
-    new_commit = self.branches[new_branch]
+    new_commit = self.branches.get(new_branch)
+    if not new_commit:
+      raise RuntimeError(f"update target {new_branch} missing from remote")
     if (cur_branch, cur_commit) != (new_branch, new_commit):
       cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
     else:
