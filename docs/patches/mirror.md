@@ -116,5 +116,5 @@ comma four 전용 manager 항목이 Mirror 감독 프로세스의 비정상 종�
 ### 실제 패치 파일
 
 - [`1.0.3.patch`](../../narupilot/patches/versions/mirror/1.0.3.patch)
-- SHA-256: `a71cf2438f8b96d1da110065dd4f927a2c298625d43346aa245ac5136b9b5ce5`
-- 원본 커밋: `d66f9aca83f0a18b5777890eedbf31376892752e`
+- SHA-256: `bd6dec3b0aa9e48322d3e8d3bd3e826a323070eb8b0a4b0e4cee3a30e9092ae0`
+- 원본 커밋: `427da9941da014c5584a51f52c8027aa58178ebb`

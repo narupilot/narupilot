@@ -72,7 +72,9 @@ class TestMirrorSender(unittest.TestCase):
                                            popen_factory=launch, owner_lock=owner.fileno())
         with patch.object(native, "validate_helper_runtime"), patch.object(native.threading.Thread, "start"):
           session.start()
-        with session._process as helper:
+        helper = session._process
+        assert helper is not None
+        with helper:
           owner.close()
           with self.assertRaises(BlockingIOError):
             fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
