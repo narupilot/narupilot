@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Conservatively reuse a successful full PR Linux validation run.
+"""Conservatively reuse a successful full Linux validation run.
 
 This helper treats artifacts as inert JSON. GitHub's run, PR, artifact, job, and
 step APIs are authoritative for identity and success; evidence JSON contains
@@ -11,6 +11,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -50,6 +51,33 @@ REQUIRED_STEPS = (
 )
 RENDER_STEP = "Render Mici branding screens with upstream replay"
 FULL_JOB_NAME = "Linux build, patch replay and regression tests"
+DEV_WORKFLOW_ID = 445609327
+CHANNEL_WORKFLOW_PATH = ".github/workflows/narupilot-channel.yml"
+CHANNEL_SHARED_PATHS = (
+  WORKFLOW_PATH,
+  "scripts/narupilot/validation_reuse.py",
+  "scripts/narupilot/build_cache.py",
+  "scripts/narupilot/change_scope.py",
+  "tools/op.sh",
+  "scripts/lint/lint.sh",
+  "pyproject.toml",
+  "uv.lock",
+  "SConstruct",
+)
+CHANNEL_STEP_PAIRS = (
+  ("Install Linux build dependencies", "Install Linux build dependencies"),
+  ("Static analysis", "Static analysis"),
+  ("Build Linux targets", "Linux build"),
+  ("Run unit and integration tests", "Unit and integration tests"),
+  ("Install pinned pytest for safety regressions", "Install pinned pytest for safety regressions"),
+  ("Run safety and vehicle regression tests", "Safety and vehicle regression tests"),
+)
+CHANNEL_SOURCE_STEPS = (
+  "Fetch narupilot source mirror and verify patch tree",
+  "Verify pinned submodules and read-only LFS assets",
+  "Record full Linux verification inputs",
+  "Store Linux verification inputs",
+)
 
 
 @dataclass(frozen=True)
@@ -108,9 +136,10 @@ def evaluate_reuse(
     reasons.append("evidence artifact expired")
   if source_run.get("status") != "completed" or source_run.get("conclusion") != "success":
     reasons.append("source workflow run did not complete successfully")
-  if source_run.get("event") != "pull_request" or evidence.get("event") != "pull_request":
+  protected_push = target.get("event") == "channel" and source_run.get("event") == evidence.get("event") == "push"
+  if not protected_push and (source_run.get("event") != "pull_request" or evidence.get("event") != "pull_request"):
     reasons.append("evidence must come from a full pull_request run; chained proofs are rejected")
-  if target.get("event") not in {"push", "pull_request"}:
+  if target.get("event") not in {"push", "pull_request", "channel"}:
     reasons.append("target event type is not eligible for reuse")
   if source_job is None:
     reasons.append("full Linux CI job is missing")
@@ -135,7 +164,11 @@ def evaluate_reuse(
     reasons.append("evidence repository does not match GitHub run")
 
   source_pr = target.get("source_pr")
-  if source_pr is None:
+  if protected_push:
+    if (source_run.get("head_branch") != "dev-source" or evidence.get("base_ref") != "dev-source"
+        or evidence.get("pr_number") is not None or source_run.get("head_sha") != target.get("source_head_sha")):
+      reasons.append("source push is not the exact protected dev-source snapshot")
+  elif source_pr is None:
     reasons.append("source workflow run has no matching GitHub PR association")
   else:
     if not source_pr.get("merged_at") or source_pr.get("number") != evidence.get("pr_number"):
@@ -192,8 +225,8 @@ def evaluate_reuse(
   return Decision(not reasons, tuple(dict.fromkeys(reasons)))
 
 
-def _run(command: list[str], *, check: bool = True, binary: bool = False) -> bytes | str:
-  proc = subprocess.run(command, check=False, capture_output=True, text=not binary)
+def _run(command: list[str], *, check: bool = True, binary: bool = False, input_text: str | None = None) -> bytes | str:
+  proc = subprocess.run(command, check=False, capture_output=True, text=not binary, input=input_text)
   if check and proc.returncode:
     stderr = proc.stderr.decode(errors="replace") if isinstance(proc.stderr, bytes) else proc.stderr
     raise RuntimeError(stderr.strip() or "command failed: " + " ".join(command))
@@ -245,16 +278,25 @@ def _record(args: argparse.Namespace) -> None:
   run_id = int(os.environ["GITHUB_RUN_ID"])
   attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
   event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-  if event_name != "pull_request":
-    raise RuntimeError("record accepts only pull_request CI runs")
   event = _event(os.environ["GITHUB_EVENT_PATH"])
   pr = event.get("pull_request") or {}
-  base, head = pr.get("base") or {}, pr.get("head") or {}
-  if not pr or not base.get("sha") or not head.get("sha"):
-    raise RuntimeError("GitHub event has no complete pull_request base/head identity")
+  if event_name == "pull_request":
+    base, head = pr.get("base") or {}, pr.get("head") or {}
+    base_sha, head_sha, base_ref = base.get("sha"), head.get("sha"), base.get("ref")
+  elif event_name == "push" and event.get("ref") == os.environ.get("GITHUB_REF") == "refs/heads/dev-source":
+    base_sha, head_sha, base_ref = event.get("before"), event.get("after"), "dev-source"
+    if head_sha != os.environ.get("GITHUB_SHA") or base_sha != _git("HEAD^1"):
+      raise RuntimeError("protected push does not match its exact checkout and first parent")
+  else:
+    raise RuntimeError("record only accepts pull_request or protected dev-source push CI")
+  if not base_sha or not head_sha or not base_ref:
+    raise RuntimeError("GitHub event has no complete run base/head identity")
   run = _gh_api(f"repos/{repo}/actions/runs/{run_id}")
-  if run.get("event") != "pull_request" or run.get("run_attempt") != attempt or run.get("head_sha") != head.get("sha"):
-    raise RuntimeError("current GitHub run does not match PR event identity")
+  if run.get("event") != event_name or run.get("run_attempt") != attempt or run.get("head_sha") != head_sha:
+    raise RuntimeError("current GitHub run does not match event identity")
+  if event_name == "push" and (run.get("head_branch") != base_ref or run.get("workflow_id") != DEV_WORKFLOW_ID
+                               or run.get("path") != WORKFLOW_PATH):
+    raise RuntimeError("current GitHub run is not protected dev-source CI")
   if run.get("repository", {}).get("full_name") != repo or run.get("head_repository", {}).get("full_name") != repo:
     raise RuntimeError("cross-repository PR runs cannot produce reusable evidence")
   # The record step runs before the job completes. The consumer rechecks the
@@ -266,11 +308,9 @@ def _record(args: argparse.Namespace) -> None:
   # synthetic github.sha merge ref), so HEAD is the exact tree that ran CI.
   test_sha = _git("HEAD")
   test_tree = _git(f"{test_sha}^{{tree}}")
-  head_sha = head["sha"]
   if test_sha != head_sha:
-    raise RuntimeError("checkout changed after PR validation")
+    raise RuntimeError("checkout changed after Linux validation")
   head_tree = _git(f"{head_sha}^{{tree}}")
-  base_sha = base["sha"]
   base_tree = _git(f"{base_sha}^{{tree}}")
   policy_base = _blob_map(base_sha)
   policy_test = _blob_map(test_sha)
@@ -283,7 +323,7 @@ def _record(args: argparse.Namespace) -> None:
     "workflow_path": workflow_path,
     "event": event_name,
     "pr_number": pr.get("number"),
-    "base_ref": base.get("ref"),
+    "base_ref": base_ref,
     "base_sha": base_sha,
     "target_base_sha": base_sha,
     "base_tree_sha": base_tree,
@@ -385,7 +425,7 @@ def _source_head_for_target(event_name: str, event: dict[str, Any], merge_sha: s
 
 
 def _find_source_run(repo: str, workflow_id: int, source_head: str, current_run_id: int) -> dict[str, Any] | None:
-  response = _gh_api(f"repos/{repo}/actions/workflows/{workflow_id}/runs?event=pull_request&per_page=100")
+  response = _gh_api(f"repos/{repo}/actions/workflows/{workflow_id}/runs?event=pull_request&head_sha={source_head}&per_page=100")
   runs = response.get("workflow_runs", [])
   matches = [run for run in runs if run.get("id") != current_run_id and run.get("event") == "pull_request"
              and run.get("head_sha") == source_head]
@@ -405,8 +445,10 @@ def _artifact_record(repo: str, run: dict[str, Any]) -> tuple[dict[str, Any], di
   if artifact.get("size_in_bytes", 0) > MAX_EVIDENCE_BYTES:
     raise RuntimeError("evidence artifact exceeds size limit")
   archive_url = artifact.get("archive_download_url")
-  if not archive_url:
-    raise RuntimeError("GitHub artifact archive URL is missing")
+  archive_match = re.fullmatch(rf"https://api\.github\.com/repos/{re.escape(repo)}/actions/artifacts/([1-9][0-9]*)/zip",
+                              archive_url or "")
+  if archive_match is None or artifact.get("id", int(archive_match[1])) != int(archive_match[1]):
+    raise RuntimeError("GitHub artifact archive URL does not identify a repository artifact")
   binary = _gh_api(archive_url.removeprefix("https://api.github.com/"), binary=True)
   with zipfile.ZipFile(BytesIO(binary)) as archive:
     infos = [info for info in archive.infolist() if not info.is_dir()]
@@ -506,13 +548,208 @@ def _validate(args: argparse.Namespace) -> bool:
   return True
 
 
+def _channel_workflow_job(ref: str, path: str) -> tuple[dict[str, Any], dict[str, Any]]:
+  workflow = _run(["git", "show", f"{ref}:{path}"])
+  parsed = json.loads(_run(
+    ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(STDIN.read))"],
+    input_text=str(workflow),
+  ))
+  return parsed, parsed["jobs"]["linux-validation"]
+
+
+def _unique_step(job: dict[str, Any], name: str) -> dict[str, Any]:
+  steps = [step for step in job["steps"] if step.get("name") == name]
+  if len(steps) != 1:
+    raise RuntimeError(f"expected exactly one Linux workflow step named {name}")
+  return steps[0]
+
+
+def _verify_channel_commands(dev_sha: str, main_sha: str) -> None:
+  dev, dev_job = _channel_workflow_job(dev_sha, WORKFLOW_PATH)
+  main, main_job = _channel_workflow_job(main_sha, CHANNEL_WORKFLOW_PATH)
+  for key in ("defaults", "env"):
+    if dev.get(key) != main.get(key) or dev_job.get(key) != main_job.get(key):
+      raise RuntimeError(f"Linux workflow {key} differs between dev CI and the channel")
+  if not dev_job.get("runs-on") or dev_job.get("runs-on") != main_job.get("runs-on"):
+    raise RuntimeError("Linux workflow runner differs between dev CI and the channel")
+  for dev_name, main_name in CHANNEL_STEP_PAIRS:
+    dev_step = _unique_step(dev_job, dev_name)
+    main_step = _unique_step(main_job, main_name)
+    if not dev_step.get("run") or any(dev_step.get(key) != main_step.get(key) for key in (
+        "run", "shell", "working-directory", "env", "uses", "with", "continue-on-error",
+    )) or dev_step.get("continue-on-error") not in (None, False):
+      raise RuntimeError(f"Linux validation commands differ for {dev_name}")
+
+
+def _channel_source_run(repo: str, head_sha: str, event_name: str) -> dict[str, Any]:
+  branch = "&branch=dev-source" if event_name == "push" else ""
+  query = f"event={event_name}&head_sha={head_sha}{branch}&per_page=10"
+  runs = _gh_api(f"repos/{repo}/actions/workflows/{DEV_WORKFLOW_ID}/runs?{query}")["workflow_runs"]
+  matches = [run for run in runs if run.get("event") == event_name and run.get("head_sha") == head_sha]
+  if not matches:
+    raise RuntimeError(f"no successful full dev CI {event_name} run for {head_sha}")
+  latest = max(matches, key=lambda run: (run["created_at"], run["id"]))
+  if latest.get("status") != "completed" or latest.get("conclusion") != "success":
+    raise RuntimeError("latest dev CI run did not complete successfully")
+  run = _gh_api(f"repos/{repo}/actions/runs/{int(latest['id'])}")
+  if (run.get("id") != latest["id"] or run.get("run_attempt") != latest.get("run_attempt")
+      or run.get("status") != "completed" or run.get("conclusion") != "success"
+      or run.get("event") != event_name or run.get("head_sha") != head_sha):
+    raise RuntimeError("source dev CI run attempt changed")
+  return run
+
+
+def _channel_source_pr(repo: str, snapshot: str, tree: str) -> tuple[dict[str, Any], str]:
+  def merged_pr(commit: str) -> tuple[dict[str, Any], str]:
+    parents = str(_run(["git", "show", "-s", "--format=%P", commit])).split()
+    if len(parents) != 2:
+      raise RuntimeError("protected dev-source snapshot is not a two-parent merge")
+    pr = _pull_request_for_commit(repo, commit, parents[1])
+    if pr is None or (pr.get("base") or {}).get("ref") != "dev-source":
+      raise RuntimeError("protected merge is not associated with a unique dev-source PR")
+    return pr, parents[0]
+
+  pr, base = merged_pr(snapshot)
+  head = pr["head"]
+  if head["ref"] == f"narupilot-publish-dev-{head['sha']}":
+    if _git(f"{base}^{{tree}}") != tree or _git(f"{head['sha']}^{{tree}}") != tree:
+      raise RuntimeError("publisher PR changed the protected source tree")
+    pr, base = merged_pr(base)
+    head = pr["head"]
+    if head["ref"] == f"narupilot-publish-dev-{head['sha']}":
+      raise RuntimeError("chained publisher PR evidence is not reusable")
+  return pr, base
+
+
+def _channel_render_required(main_sha: str, base: str, head: str) -> bool:
+  source = _run(["git", "show", f"{main_sha}:scripts/narupilot/change_scope.py"])
+  output = str(_run([sys.executable, "-I", "-", "classify", "--base", base, "--head", head], input_text=str(source)))
+  facts = dict(line.split("=", 1) for line in output.splitlines())
+  if facts.get("product_change") != "true" or facts.get("render_required") not in {"true", "false"}:
+    raise RuntimeError("source full validation or its render scope could not be established")
+  return facts["render_required"] == "true"
+
+
+def _validate_channel_source(
+  repo: str, main_sha: str, snapshot: str, tree: str, dev_policy: dict[str, str | None], event_name: str,
+) -> None:
+  if event_name == "push":
+    pr, head, base = None, snapshot, _git(f"{snapshot}^1")
+  else:
+    pr, base = _channel_source_pr(repo, snapshot, tree)
+    head = pr["head"]["sha"]
+  if (_git(f"{head}^{{tree}}") != tree or _blob_map(base) != dev_policy
+      or _blob_map(head) != dev_policy):
+    raise RuntimeError("source head tree or protected dev policy differs from the channel candidate")
+
+  run = _channel_source_run(repo, head, event_name)
+  if run.get("event") != event_name or run.get("head_sha") != head:
+    raise RuntimeError("source dev CI event or head changed")
+  evidence, artifact = _artifact_record(repo, run)
+  if (evidence.get("test_sha") != head or evidence.get("head_tree_sha") != tree
+      or evidence.get("target_base_sha") != base or evidence.get("base_tree_sha") != _git(f"{base}^{{tree}}")):
+    raise RuntimeError("evidence checkout or base differs from the exact committed source")
+  source_render = _channel_render_required(main_sha, base, head)
+  if evidence.get("render_required") is not source_render or (_bool_env("NARUPILOT_RENDER") and not source_render):
+    raise RuntimeError("render scope does not meet the channel requirement")
+  jobs = _gh_api(
+    f"repos/{repo}/actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs?per_page=100",
+  )["jobs"]
+  job = _required_source_job(jobs, source_render)
+  if job is None:
+    raise RuntimeError("source dev CI did not complete full Linux validation")
+  names = {name for name, _ in CHANNEL_STEP_PAIRS} | set(CHANNEL_SOURCE_STEPS) | set(REQUIRED_STEPS)
+  if source_render:
+    names.update((RENDER_STEP, "Install headless raylib and screenshot dependencies"))
+  for name in sorted(names):
+    step = _unique_step(job, name)
+    if step.get("status") != "completed" or step.get("conclusion") != "success":
+      raise RuntimeError(f"source dev CI did not complete required step: {name}")
+
+  target = {
+    "event": "channel", "repository": {"full_name": repo}, "workflow_id": DEV_WORKFLOW_ID,
+    "workflow_path": WORKFLOW_PATH, "source_head_sha": head, "test_tree_sha": tree,
+    "target_base_ref": "dev-source", "trusted_base_ref": "dev-source", "trusted_source_base_sha": base,
+    "source_pr": pr, "workflow_blob": dev_policy[WORKFLOW_PATH], "policy_base_hashes": dev_policy,
+    "image_os": os.environ.get("ImageOS"), "image_version": os.environ.get("ImageVersion"),
+    "toolchain_digest": os.environ.get("NARUPILOT_TOOLCHAIN"), "dependency_digest": os.environ.get("NARUPILOT_DEPS"),
+    "render_required": source_render,
+  }
+  decision = evaluate_reuse(evidence=evidence, source_run=run, source_job=job, artifact=artifact, target=target)
+  if not decision.reuse:
+    raise RuntimeError("; ".join(decision.reasons))
+  print(f"Verified dev CI {event_name} run {int(run['id'])}, attempt {int(run['run_attempt'])}, tree {tree}")
+
+
+def _validate_channel(args: argparse.Namespace) -> bool:
+  repo = os.environ["GITHUB_REPOSITORY"]
+  callers = {f"{repo}/.github/workflows/narupilot-{name}.yml@refs/heads/main-source" for name in ("staging", "rebuild")}
+  if (repo != "narupilot/narupilot" or os.environ.get("NARUPILOT_CHANNEL") != "dev"
+      or os.environ.get("GITHUB_REF") != "refs/heads/main-source" or os.environ.get("GITHUB_WORKFLOW_REF") not in callers):
+    raise RuntimeError("channel reuse requires the trusted dev channel caller")
+  for key in ("ImageOS", "ImageVersion", "NARUPILOT_TOOLCHAIN", "NARUPILOT_DEPS"):
+    if not os.environ.get(key):
+      raise RuntimeError(f"current runner/toolchain identity is missing {key}")
+
+  main_sha = os.environ["GITHUB_SHA"]
+  candidate, snapshot = args.candidate_sha, args.dev_snapshot_sha
+  for sha in (main_sha, candidate, snapshot):
+    if re.fullmatch("[0-9a-f]{40}", sha) is None or _git(f"{sha}^{{commit}}") != sha:
+      raise RuntimeError("trusted main, candidate, and dev snapshot must be exact Git commits")
+  if _git("HEAD") != candidate:
+    raise RuntimeError("channel checkout does not match the candidate")
+  branch = _gh_api(f"repos/{repo}/branches/dev-source")
+  if branch.get("protected") is not True or branch.get("commit", {}).get("sha") != snapshot:
+    raise RuntimeError("dev snapshot is no longer the protected dev-source tip")
+  tree = _git(f"{candidate}^{{tree}}")
+  if _git(f"{snapshot}^{{tree}}") != tree:
+    raise RuntimeError("channel candidate differs from the protected snapshot's full tree")
+
+  shared = _blob_map(candidate, CHANNEL_SHARED_PATHS)
+  if not all(shared.values()) or shared != _blob_map(main_sha, CHANNEL_SHARED_PATHS):
+    raise RuntimeError("protected dev CI and trusted channel shared validation inputs differ")
+  _verify_channel_commands(snapshot, main_sha)
+  dev_policy = _blob_map(candidate)
+
+  # A newer failed/pending push, or an incomplete proof of a full push,
+  # must never be rescued by an older green PR. Only trace the PR when the
+  # exact protected push itself reused validation and issued no evidence.
+  push = _channel_source_run(repo, snapshot, "push")
+  if (push.get("head_branch") != "dev-source" or push.get("workflow_id") != DEV_WORKFLOW_ID
+      or push.get("path") != WORKFLOW_PATH or (push.get("head_repository") or {}).get("full_name") != repo):
+    raise RuntimeError("unexpected validation workflow for protected push")
+  jobs = _gh_api(f"repos/{repo}/actions/runs/{int(push['id'])}/attempts/{int(push['run_attempt'])}/jobs?per_page=100")["jobs"]
+  linux = [job for job in jobs if job.get("name") == FULL_JOB_NAME]
+  if len(linux) != 1 or linux[0].get("conclusion") != "success":
+    raise RuntimeError("protected push has no unique successful Linux job")
+  event_name = "push"
+  if _unique_step(linux[0], "Build Linux targets").get("conclusion") == "skipped":
+    for name, expected in (
+      ("Verify complete Linux checks for the identical merged tree", "success"),
+      ("Record full Linux verification inputs", "skipped"),
+      ("Run unit and integration tests", "skipped"),
+      ("Run safety and vehicle regression tests", "skipped"),
+      ("Static analysis", "success"),
+      ("Run narupilot documentation and automation regression checks", "success"),
+    ):
+      if _unique_step(linux[0], name).get("conclusion") != expected:
+        raise RuntimeError("protected push is not a verified reuse of full PR checks")
+    event_name = "pull_request"
+  _validate_channel_source(repo, main_sha, snapshot, tree, dev_policy, event_name)
+  return True
+
+
 def main() -> None:
   parser = argparse.ArgumentParser()
   commands = parser.add_subparsers(dest="command", required=True)
-  record = commands.add_parser("record", help="write non-executable evidence after full PR CI")
+  record = commands.add_parser("record", help="write non-executable evidence after full dev CI")
   record.add_argument("--output", type=Path, required=True)
   validate = commands.add_parser("validate", help="append a fail-closed reuse decision to GITHUB_OUTPUT")
   validate.add_argument("--output", type=Path, default=Path(os.environ.get("GITHUB_OUTPUT", "/dev/null")))
+  channel = commands.add_parser("validate-channel", help="verify full dev CI for an identical protected channel candidate")
+  channel.add_argument("--candidate-sha", required=True)
+  channel.add_argument("--dev-snapshot-sha", required=True)
+  channel.add_argument("--output", type=Path, default=Path(os.environ.get("GITHUB_OUTPUT", "/dev/null")))
   args = parser.parse_args()
   if args.command == "record":
     _record(args)
@@ -520,8 +757,8 @@ def main() -> None:
   value = False
   reason = ""
   try:
-    value = _validate(args)
-    reason = "verified exact successful PR run"
+    value = _validate_channel(args) if args.command == "validate-channel" else _validate(args)
+    reason = "verified exact successful full Linux CI run"
   except Exception as exc:  # missing/stale/malformed evidence always selects full validation
     reason = str(exc) or type(exc).__name__
   args.output.parent.mkdir(parents=True, exist_ok=True)
