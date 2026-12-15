@@ -109,9 +109,27 @@ jobs:
         continue-on-error: true
         run: python3 "scripts/narupilot/build_cache.py" inputs
 
+      - name: Select preparation for identical Linux trees
+        id: preparation
+        if: steps.change-scope.outputs.product_change == 'true'
+        env:
+          COMPARE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+        run: |
+          set -euo pipefail
+          # Only selects transport. The verifier below still decides whether to reuse any result.
+          ref=$COMPARE_SHA
+          if [[ -z "$ref" && "$GITHUB_EVENT_NAME" == push ]]; then
+            ref=$(git rev-parse --verify 'HEAD^2' 2>/dev/null || true)
+          fi
+          if [[ "$ref" =~ ^[a-f0-9]{40}$ ]] && [[ "$(git rev-parse HEAD^{tree})" == "$(git rev-parse --verify "$ref^{tree}")" ]] &&
+             [[ "$(git rev-parse HEAD:tools/op.sh)" == 1c2999adb7c12973a05352e393c632a483c8eab5 ]] &&
+             [[ "$(git rev-parse HEAD:tools/setup_dependencies.sh)" == 1b8a597dcdd943dc3d1913d8d39bd73b005deb65 ]]; then
+            echo "direct=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore independent Linux LFS and uv caches
         id: downloads
-        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success'
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && steps.preparation.outputs.direct != 'true'
         continue-on-error: true
         env:
           CACHE_SCOPE: dev-ci
@@ -140,13 +158,32 @@ jobs:
         if: steps.change-scope.outputs.product_change == 'true'
         env:
           GIT_LFS_SKIP_PUSH: '1'
+          DIRECT: ${{ steps.preparation.outputs.direct }}
         run: |
           # Hosted Ubuntu images also register unrelated vendor feeds. Use the
           # signed Ubuntu sources for this job's distribution packages only.
           if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
             printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee /etc/apt/apt.conf.d/99narupilot-sources >/dev/null
           fi
-          ./tools/op.sh setup
+          if [[ "$DIRECT" != true ]]; then
+            ./tools/op.sh setup
+            exit 0
+          fi
+          set -euo pipefail
+          # Lint checks the entire frozen venv. Avoid restoring two large ZIPs and
+          # editing a disposable runner's shell profile just to materialize it.
+          retry() {
+            "$@" || { sleep 5; "$@"; } || { sleep 5; "$@"; }
+          }
+          retry git submodule update --jobs 4 --init --recursive
+          retry ./tools/lfs.sh pull &
+          lfs=$!
+          deps=0
+          ./tools/setup_dependencies.sh || deps=$?
+          wait "$lfs"
+          if (( deps )); then exit "$deps"; fi
+          test -x .venv/bin/python3
+          ./tools/op.sh check
 
       - name: Verify pinned submodules and read-only LFS assets
         if: steps.change-scope.outputs.product_change == 'true'
@@ -164,7 +201,7 @@ jobs:
 
       - name: Pack lfs build cache
         id: pack-lfs
-        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.downloads.outputs.lfs != 'true'
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.downloads.outputs.lfs != 'true' && steps.preparation.outputs.direct != 'true'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-lfs-v2-${{ steps.cache-inputs.outputs.lfs }}
@@ -337,7 +374,7 @@ jobs:
 
       - name: Pack uv build cache
         id: pack-uv
-        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.downloads.outputs.uv != 'true'
+        if: steps.change-scope.outputs.product_change == 'true' && steps.cache-inputs.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev-source' && steps.downloads.outputs.uv != 'true' && steps.preparation.outputs.direct != 'true'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-uv-v2-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}
