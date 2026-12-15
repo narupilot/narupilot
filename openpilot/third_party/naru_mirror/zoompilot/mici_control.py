@@ -25,9 +25,9 @@ IO_TIMEOUT_SECONDS = 0.20
 POLL_INTERVAL_SECONDS = 1.0
 MICI_SCHEMA = 2
 _RESPONSE_KEYS = {
-    "schema", "ok", "enabled", "driver_enabled", "service_ready", "publisher_connected",
+    "schema", "ok", "enabled", "service_ready", "publisher_connected",
     "active_viewers", "interface", "bind_address", "feed_ingress", "last_error",
-    "pairing_active", "pairing_target", "devices",
+    "pairing_active", "devices",
     "pair_code", "pair_expires_seconds",
 }
 
@@ -93,11 +93,12 @@ def _read_response(connection: socket.socket, deadline: float) -> dict:
 
 
 def _validate_response(value: object) -> dict:
-    if not isinstance(value, dict) or set(value) != _RESPONSE_KEYS:
+    if (not isinstance(value, dict) or set(value) - {"driver_enabled"} != _RESPONSE_KEYS
+            or ("driver_enabled" in value and type(value["driver_enabled"]) is not bool)):
         raise ControlError("sender response schema is invalid")
     if type(value["schema"]) is not int or value["schema"] != MICI_SCHEMA or type(value["ok"]) is not bool:
         raise ControlError("sender response version is invalid")
-    for key in ("enabled", "driver_enabled", "service_ready", "publisher_connected"):
+    for key in ("enabled", "service_ready", "publisher_connected"):
         if value[key] is not None and type(value[key]) is not bool:
             raise ControlError("sender state field is invalid")
     if type(value["active_viewers"]) is not int or not 0 <= value["active_viewers"] <= 128:
@@ -109,16 +110,12 @@ def _validate_response(value: object) -> dict:
             raise ControlError("sender text field is invalid")
     if type(value["pairing_active"]) is not bool:
         raise ControlError("sender pairing state is invalid")
-    target = value["pairing_target"]
-    if (not isinstance(target, str) or target not in {"", "browser", "gen5w"}
-            or value["pairing_active"] != bool(target)):
-        raise ControlError("sender pairing target is invalid")
     devices = value["devices"]
     if not isinstance(devices, list) or len(devices) > 16:
         raise ControlError("sender device list is invalid")
     seen = set()
     for device in devices:
-        if (not isinstance(device, dict) or set(device) != {"id", "created_at", "label", "scope", "policy_revision", "client_type"}
+        if (not isinstance(device, dict) or set(device) != {"id", "created_at", "label", "scope", "policy_revision"}
                 or not isinstance(device["id"], str) or len(device["id"]) != 22
                 or not device["id"].isascii() or type(device["created_at"]) is not int
                 or type(device["policy_revision"]) is not int
@@ -128,21 +125,20 @@ def _validate_response(value: object) -> dict:
                 or not device["label"].isascii()
                 or any(not (char.isalnum() or char in " ._-") for char in device["label"])
                 or device["label"].strip() != device["label"]
-                or not isinstance(device["scope"], str) or device["scope"] not in {"ui", "road", "driver"}
-                or not isinstance(device["client_type"], str)
-                or device["client_type"] not in {"browser", "gen5w", "unclassified"}):
+                or not isinstance(device["scope"], str) or device["scope"] not in {"ui", "road", "driver"}):
             raise ControlError("sender device entry is invalid")
         seen.add(device["id"])
     code = value["pair_code"]
     ttl = value["pair_expires_seconds"]
-    if (not isinstance(code, str) or (code and (len(code) != 8 or not code.isascii() or not code.isdigit()))
+    if (not isinstance(code, str) or (code and (len(code) != 4 or not code.isascii() or not code.isdigit()))
             or type(ttl) is not int or not 0 <= ttl <= 120 or bool(code) != (ttl > 0)
-            or bool(code) and (not value["pairing_active"] or target not in {"browser", "gen5w"})):
+            or bool(code) and not value["pairing_active"]):
         raise ControlError("sender pairing code is invalid")
     feeds = value["feed_ingress"]
-    if not isinstance(feeds, list) or len(feeds) != 4:
+    names = ("ui", "wide", "narrow", "driver") if "driver_enabled" in value else ("ui", "wide", "narrow")
+    if not isinstance(feeds, list) or len(feeds) != len(names):
         raise ControlError("sender feed ingress is invalid")
-    for row, feed in zip(feeds, ("ui", "wide", "narrow", "driver")):
+    for row, feed in zip(feeds, names):
         if not isinstance(row, dict) or set(row) != {
             "feed", "primary_ingress_fps", "primary_frame_age_ms",
             "secondary_ingress_fps", "secondary_frame_age_ms",
@@ -163,24 +159,18 @@ def _validate_response(value: object) -> dict:
 
 def _exchange(action: str, enabled: bool | None = None, device_id: str | None = None,
               label: str | None = None, scope: str | None = None, expected_scope: str | None = None,
-              expected_revision: int | None = None, target: str | None = None,
+              expected_revision: int | None = None,
               *, path: str = SOCKET_PATH) -> dict:
     deadline = time.monotonic() + IO_TIMEOUT_SECONDS
-    if action not in {"status", "set_enabled", "set_driver_enabled", "issue_pairing", "revoke_pairing", "revoke_device",
+    if action not in {"status", "set_enabled", "issue_pairing", "revoke_pairing", "revoke_device",
                       "set_device_label", "set_device_scope"}:
         raise ControlError("sender action is not supported")
     _validate_endpoint(path)
     request = {"schema": MICI_SCHEMA, "action": action}
-    if action in {"set_enabled", "set_driver_enabled"}:
+    if action == "set_enabled":
         if type(enabled) is not bool:
             raise ControlError("media enable value must be boolean")
         request["enabled"] = enabled
-    elif action == "issue_pairing":
-        if target not in {"browser", "gen5w"}:
-            raise ControlError("pairing target is invalid")
-        request["target"] = target
-    elif target is not None:
-        raise ControlError("pairing target is only valid for PIN issuance")
     elif action == "revoke_device":
         if not isinstance(device_id, str) or len(device_id) != 22 or not device_id.isascii():
             raise ControlError("device identifier is invalid")
@@ -215,25 +205,6 @@ def _exchange(action: str, enabled: bool | None = None, device_id: str | None = 
         return _read_response(connection, deadline)
     finally:
         connection.close()
-
-
-def sender_status(state: dict) -> str:
-    """Local ingress only. A CMIP connection does not prove any pixels arrived."""
-    if state.get("service_ready") is not True:
-        return "Unavailable"
-    if state.get("enabled") is False:
-        return "Sharing off"
-    if not state.get("interface") or not state.get("bind_address"):
-        return "Wi-Fi needed"
-    if not state.get("active_viewers"):
-        return "Ready"
-    if state.get("enabled") is True and state.get("publisher_connected") is True:
-        for row in state.get("feed_ingress", []):
-            for profile in ("primary", "secondary"):
-                age = row.get(profile + "_frame_age_ms")
-                if type(age) is int and 0 <= age <= 2000:
-                    return "Frames in"
-    return "Waiting"
 
 
 class MiciControlClient:
@@ -308,25 +279,13 @@ class MiciControlClient:
                 return False
             return self._submit_locked("set_enabled", enabled=enabled)
 
-    def set_driver_enabled(self, enabled: bool) -> bool:
-        if type(enabled) is not bool:
-            return False
+    def issue_pairing(self) -> bool:
         with self._lock:
             self._collect_locked()
             if (self._closed or self._future is not None or self._state is None
                     or self._state["ok"] is not True or self._state["service_ready"] is not True):
                 return False
-            return self._submit_locked("set_driver_enabled", enabled=enabled)
-
-    def issue_pairing(self, target: str) -> bool:
-        if target not in {"browser", "gen5w"}:
-            return False
-        with self._lock:
-            self._collect_locked()
-            if (self._closed or self._future is not None or self._state is None
-                    or self._state["ok"] is not True or self._state["service_ready"] is not True):
-                return False
-            return self._submit_locked("issue_pairing", target=target)
+            return self._submit_locked("issue_pairing")
 
     def revoke_pairing(self) -> bool:
         with self._lock:
@@ -367,9 +326,9 @@ class MiciControlClient:
             return self._submit_locked("set_device_scope", device_id=device_id,
                                        expected_scope=expected_scope, expected_revision=expected_revision, scope=scope)
 
-    def _submit_locked(self, action: str, *, enabled=None, device_id=None, label=None, target=None,
+    def _submit_locked(self, action: str, *, enabled=None, device_id=None, label=None,
                        scope=None, expected_scope=None, expected_revision=None) -> bool:
-        request = {"enabled": enabled, "device_id": device_id, "target": target, "path": self._path}
+        request = {"enabled": enabled, "device_id": device_id, "path": self._path}
         if action == "set_device_label":
             request.update(label=label)
         elif action == "set_device_scope":
@@ -397,7 +356,7 @@ class MiciControlClient:
         if action == "issue_pairing" and state.get("pair_code"):
             self._pair_code = state["pair_code"]
             self._pair_expires = self._clock() + state["pair_expires_seconds"]
-        elif action == "revoke_pairing":
+        elif action == "revoke_pairing" or not state.get("pairing_active"):
             self._pair_code = None
         self._error = None if state["ok"] else "Sender rejected request"
 
