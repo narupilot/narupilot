@@ -7,19 +7,32 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BuildCacheContractTests(unittest.TestCase):
-  def test_arm64_workflow_key_uses_actual_sha256(self):
-    import hashlib
-    import os
+  def test_arm64_workflow_key_binds_compiler_prefix_only(self):
     from scripts.narupilot.artifact_cache import identity
 
-    path = ".github/workflows/narupilot-channel.yml"
-    line = next(line.strip() for line in (ROOT / path).read_text().splitlines() if line.strip().startswith("workflow=$("))
-    digest = subprocess.check_output(["bash", "-euo", "pipefail", "-c", line + '; echo "$workflow"'],
-                                     cwd=ROOT, env=dict(os.environ, GITHUB_SHA="HEAD"), text=True).strip()
-    expected = hashlib.sha256(subprocess.check_output(["git", "show", f"HEAD:{path}"], cwd=ROOT)).hexdigest()
-    self.assertEqual(digest, expected)
+    workflow = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
+    command = workflow.split('workflow=$(git show "$GITHUB_SHA:.github/workflows/narupilot-channel.yml" |', 1)[1]
+    ruby = command.split("ruby -ryaml -rjson -rdigest -e '", 1)[1].split("')", 1)[0]
+
+    def fingerprint(text):
+      return subprocess.check_output(["ruby", "-ryaml", "-rjson", "-rdigest", "-e", ruby], input=text, text=True).strip()
+
+    digest = fingerprint(workflow)
     key = "-".join(["nrp-scons-v2-ARM64", "a" * 64, digest, "b" * 64, "c" * 40])
     self.assertEqual(identity(key, "channel-dev-arm64")[0], "scons")
+    for old, new, compatible in (
+      ("ubuntu-24.04-arm", "ubuntu-26.04-arm", False),
+      ("tinymesa==25.2.7.2", "tinymesa==25.2.7.3", False),
+      ("SKIP_TINYGRAD_COMPILE=1", "SKIP_TINYGRAD_COMPILE=0", False),
+      ("cache_dir=/data/scons_cache --minimal", "cache_dir=/data/scons_cache --minimal debug=1", False),
+      ("Linux checks for", "Linux verification for", True),
+      ("pigz -n -1", "pigz -n -3", True),
+      ("Publish validated", "Publish verified", True),
+    ):
+      with self.subTest(old=old):
+        self.assertIn(old, workflow)
+        self.assertEqual(fingerprint(workflow.replace(old, new)) == digest, compatible)
+    self.assertNotEqual(fingerprint("env: {CC: clang}\n" + workflow), digest)
 
   def test_temporary_worktree_cleanup_does_not_fail_on_dirty_lfs_checkout(self):
     workflow = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
@@ -97,10 +110,28 @@ esac >> "$GITHUB_OUTPUT"
           output.write_text("")
           env = dict(os.environ, RUNNER_TEMP=temp, PATH=temp + os.pathsep + os.environ["PATH"], GH_TOKEN="fixture",
                      RESTORE=restore, MODULE_STATUS=str(status), GITHUB_OUTPUT=str(output),
-                     UV_KEY="uv", SCONS_KEY="scons", AGNOS_KEY="agnos")
+                     ARM_WORKFLOW="a" * 64, UV_KEY="uv", SCONS_KEY="scons", AGNOS_KEY="agnos")
           proc = subprocess.run(["bash", "-c", script], env=env, cwd=root, capture_output=True, text=True)
           self.assertEqual(proc.returncode, status, proc.stderr)
           self.assertEqual(sorted(output.read_text().splitlines()), ["agnos=true", "uv=true"] if restore == "true" else [])
+
+      env.update(ARM_WORKFLOW="", RESTORE="true", SCONS_KEY="invalid")
+      output.write_text("")
+      subprocess.run(["bash", "-c", script], env=env, cwd=root, check=True)
+      self.assertEqual(sorted(output.read_text().splitlines()), ["agnos=true", "uv=true"])
+
+  def test_missing_arm_fingerprint_is_only_a_cache_miss(self):
+    import os
+
+    channel = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
+    script = "workflow=$(git show" + channel.split("workflow=$(git show", 1)[1].split("      - name:", 1)[0]
+    with tempfile.NamedTemporaryFile() as output:
+      env = dict(os.environ, GITHUB_OUTPUT=output.name, GITHUB_SHA="HEAD")
+      proc = subprocess.run(["bash", "-euc", "ruby() { return 127; }\n" + script], cwd=ROOT, env=env,
+                            check=True, capture_output=True, text=True)
+      self.assertIn("::warning::", proc.stdout)
+      self.assertEqual(output.read(), b"")
+    self.assertIn("steps.cache-policy.outputs.workflow != ''", channel)
 
   def test_arm_direct_lfs_fallback_never_overrides_pull_or_fsck_failure(self):
     import os

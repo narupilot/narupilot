@@ -356,21 +356,25 @@ def _verify_jetlink_package(root: Path, row: dict[str, str]) -> None:
     raise RestoreError("archived Jetlink modeld.py differs from the verified consumer")
 
 
-def build_contract(archive: Path, restore_contract: dict[str, Any]) -> dict[str, Any]:
-  with tempfile.TemporaryDirectory(prefix="narupilot-model-payload-") as tmp:
-    payload_root = Path(tmp)
-    prebuilt_ref.extract_archive(archive, payload_root)
-    restore_contract = restore_contract.copy()
-    row = restore_contract.pop("jetlink_contract", None)
-    consumer = restore_contract.get("model_consumer_sha256", {}).get(JETLINK_MODEL_CONSUMER)
-    if row is not None:
-      if row not in _contracts() or consumer != row["integrated_sha256"]:
-        raise RestoreError("Jetlink archive contract does not match restoration")
-      _verify_jetlink_package(payload_root, row)
-    elif any(os.path.lexists(payload_root / path) for path in ("jetlink", "jetlink_repo", JETLINK_ADAPTER)) or any(
-        consumer == r["integrated_sha256"] for r in _contracts()):
-      raise RestoreError("Jetlink archive lacks a reviewed restoration contract")
-    payload_contract = prebuilt_ref.required_payload_contract(payload_root)
+def build_contract(archive: Path, restore_contract: dict[str, Any], package_dir: Path | None = None) -> dict[str, Any]:
+  """Use the same validated extraction for the contract and read-only AGNOS smoke tests."""
+  if package_dir is None:
+    with tempfile.TemporaryDirectory(prefix="narupilot-model-payload-") as tmp:
+      return build_contract(archive, restore_contract, Path(tmp) / "package")
+  package_dir.mkdir(mode=0o700, exist_ok=False)
+  prebuilt_ref.extract_archive(archive, package_dir)
+  payload_root = package_dir
+  restore_contract = restore_contract.copy()
+  row = restore_contract.pop("jetlink_contract", None)
+  consumer = restore_contract.get("model_consumer_sha256", {}).get(JETLINK_MODEL_CONSUMER)
+  if row is not None:
+    if row not in _contracts() or consumer != row["integrated_sha256"]:
+      raise RestoreError("Jetlink archive contract does not match restoration")
+    _verify_jetlink_package(payload_root, row)
+  elif any(os.path.lexists(payload_root / path) for path in ("jetlink", "jetlink_repo", JETLINK_ADAPTER)) or any(
+      consumer == r["integrated_sha256"] for r in _contracts()):
+    raise RestoreError("Jetlink archive lacks a reviewed restoration contract")
+  payload_contract = prebuilt_ref.required_payload_contract(payload_root)
   model_artifacts = payload_contract["model_artifact_sha256"]
   restored = restore_contract.get("restored_model_artifact_sha256")
   if not isinstance(restored, dict) or any(model_artifacts.get(path) != digest for path, digest in restored.items()):
@@ -399,6 +403,7 @@ def main() -> int:
   restore_parser.add_argument("--channel", choices=("dev", "stable"), required=True)
   restore_parser.add_argument("--output", type=Path, required=True)
   contract_parser = commands.add_parser("archive-contract")
+  contract_parser.add_argument("--package-dir", type=Path)
   contract_parser.add_argument("--archive", type=Path, required=True)
   contract_parser.add_argument("--restore-contract", type=Path, required=True)
   contract_parser.add_argument("--output", type=Path, required=True)
@@ -408,7 +413,7 @@ def main() -> int:
       result = restore(args.repo_root, args.build_root, args.candidate_sha, args.source_sha,
                        args.staging_sha, args.channel)
     else:
-      result = build_contract(args.archive, _read_contract(args.restore_contract))
+      result = build_contract(args.archive, _read_contract(args.restore_contract), args.package_dir)
     args.output.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
   except (OSError, RestoreError, ValueError, KeyError) as exc:
     parser.exit(1, f"model artifact provenance failed: {exc}\n")
