@@ -192,12 +192,17 @@ jobs:
           system=$!
           modules=0
           retry git submodule update --jobs 8 --filter=blob:none --init --recursive || modules=$?
-          wait "$system"
-          if (( modules )); then exit "$modules"; fi
+          if (( modules )); then
+            wait "$system"
+            exit "$modules"
+          fi
+          # LFS uses the runner's Python standard library, independent of apt
+          # and uv. Only the pinned gitlinks must be ready before index writes.
           retry ./tools/lfs.sh pull &
           lfs=$!
           deps=0
-          ./tools/setup_dependencies.sh || deps=$?
+          wait "$system" || deps=$?
+          if (( ! deps )); then ./tools/setup_dependencies.sh || deps=$?; fi
           wait "$lfs"
           if (( deps )); then exit "$deps"; fi
           test -x .venv/bin/python3
