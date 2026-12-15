@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import ANY, patch
 
@@ -47,6 +48,57 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
         release.assert_called_once_with("narupilot/narupilot", args, 96, "b" * 40)
         deploy.assert_called_once()
 
+  def test_deployment_preparation_overlaps_release_but_push_waits_for_verification(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      args = argparse.Namespace(channel="dev", artifact_dir=tmp)
+      (Path(tmp) / "provenance.json").write_text("{}")
+      release_started = Event()
+      deployment_prepared = Event()
+      release_verified = Event()
+
+      def publish_release(*_args):
+        release_started.set()
+        self.assertTrue(deployment_prepared.wait(timeout=5))
+        release_verified.set()
+
+      def deploy(*_args, before_push):
+        self.assertTrue(release_started.wait(timeout=5))
+        self.assertFalse(release_verified.is_set())
+        deployment_prepared.set()
+        before_push()
+        self.assertTrue(release_verified.is_set())
+        return {"branch": "dev", "commit_sha": "d" * 40, "status": "published"}
+
+      with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot"), patch.object(publish_source_pr, "_parser") as parser, \
+           patch.object(publish_source_pr, "publish", return_value=(96, "b" * 40, "c" * 40)), patch.object(publish_source_pr, "_run"), \
+           patch.object(publish_source_pr, "publish_release", side_effect=publish_release), \
+           patch.object(publish_source_pr, "_verify_deployment_upstream_state") as verify, \
+           patch.object(publish_source_pr.prebuilt_ref, "publish_distribution_ref", side_effect=deploy):
+        parser.return_value.parse_args.return_value = args
+        self.assertEqual(publish_source_pr.main(), 0)
+      self.assertEqual(verify.call_count, 2)
+
+  def test_failed_release_blocks_new_deployment_and_unchanged_retry(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      args = argparse.Namespace(channel="dev", artifact_dir=tmp)
+      (Path(tmp) / "provenance.json").write_text("{}")
+      for ref_needs_push in (True, False):
+        with self.subTest(ref_needs_push=ref_needs_push):
+          def deploy(*_args, before_push, needs_push=ref_needs_push):
+            if needs_push:
+              before_push()
+              self.fail("cannot continue to the deployment push on a Release failure")
+            return {"branch": "dev", "commit_sha": "d" * 40, "status": "unchanged"}
+
+          with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot"), patch.object(publish_source_pr, "_parser") as parser, \
+               patch.object(publish_source_pr, "publish", return_value=(96, "b" * 40, "c" * 40)), patch.object(publish_source_pr, "_run"), \
+               patch.object(publish_source_pr, "publish_release", side_effect=PublishError("release failed")), \
+               patch.object(publish_source_pr, "_verify_deployment_upstream_state") as verify, \
+               patch.object(publish_source_pr.prebuilt_ref, "publish_distribution_ref", side_effect=deploy):
+            parser.return_value.parse_args.return_value = args
+            self.assertEqual(publish_source_pr.main(), 1)
+          verify.assert_called_once()
+
   def test_required_checks_are_channel_specific(self) -> None:
     self.assertEqual(
       required_contexts("dev"),
@@ -70,7 +122,7 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
                  status="in_progress", conclusion=None),
     ], "dev")
     self.assertEqual(state, "pending")
-    self.assertIn("waiting", reason)
+    self.assertIn("(in_progress)", reason)
 
   def test_failed_required_check_blocks_publication(self) -> None:
     state, reason = classify_required_checks([
@@ -168,7 +220,7 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
            patch.object(publish_source_pr.time, "sleep", side_effect=sleep):
         with self.assertRaisesRegex(PublishError, "official staging changed"):
           publish_source_pr.publish(args)
-        self.assertEqual(delays, [5, 10, *([15] * 7)])
+        self.assertEqual(delays, [5, *([10] * 11), 5])
         verify.assert_called_once()
         command.assert_not_called()
 
@@ -219,13 +271,13 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
     self.assertEqual(release_metadata_mismatches(actual, expected), ["body"])
 
   def test_release_resume_uses_exact_created_id_and_retries_transient_get(self) -> None:
-    for jetlink in (True, False):
-      with self.subTest(jetlink=jetlink):
-        self._exercise_release(jetlink)
+    for jetlink, resume_partial in ((True, False), (False, True)):
+      with self.subTest(jetlink=jetlink, resume_partial=resume_partial):
+        self._exercise_release(jetlink, resume_partial)
 
-  def _exercise_release(self, jetlink: bool) -> None:
+  def _exercise_release(self, jetlink: bool, resume_partial: bool) -> None:
     with tempfile.TemporaryDirectory(prefix="narupilot-release-id-") as tmp:
-      directory = Path(tmp)
+      directory = Path(tmp).resolve()
       archive = directory / "prebuilt.tar.gz"
       archive.write_bytes(b"verified archive")
       archive_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -251,10 +303,13 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
                   "기본값은 Off입니다. comma four 실기기 설치, 실제 외부 추론과 지연·연결 장애 시 복귀, "
                   "Mirror 동시 부하, HIL 및 차량 주행은 미검증입니다. "
                   "실제 차량 시험은 일반 도로와 분리된 통제된 시험 환경에서만 진행하세요.")
+      uploaded_assets: list[dict[str, str]] = []
       release = {"id": 777, "tag_name": tag, "name": "narupilot v2026.003.000 (dev)",
                  "body": notes, "prerelease": True, "draft": True, "html_url": "https://example.invalid/release",
-                 "assets": []}
-      attempts = {"id_get": 0, "create": 0}
+                 "assets": uploaded_assets}
+      attempts = {"id_get": 0, "create": 0, "upload": 0}
+      if resume_partial:
+        uploaded_assets.append({"name": archive.name, "digest": expected_assets[archive.name], "state": "uploaded"})
 
       def fake_run(argv, *, cwd=None, env=None, check=True):
         command = " ".join(str(value) for value in argv)
@@ -262,7 +317,7 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
           self.assertEqual(argv[3], candidate_sha)
           return subprocess.CompletedProcess(argv, 0, "openpilot/jetlink_adapter.py" if jetlink else "", "")
         if "releases?per_page=100" in command:
-          return subprocess.CompletedProcess(argv, 0, "[[]]", "")
+          return subprocess.CompletedProcess(argv, 0, json.dumps([[release]] if resume_partial else [[]]), "")
         if "git/ref/tags/" in command:
           return subprocess.CompletedProcess(argv, 0, json.dumps({"object": {"type": "commit", "sha": merge_sha}}), "")
         if "-X POST" in command and "releases" in command:
@@ -274,8 +329,11 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 1, "", "HTTP 502 temporary")
           return subprocess.CompletedProcess(argv, 0, json.dumps(release), "")
         if "release upload" in command:
-          path = Path(str(argv[-1]))
-          release["assets"].append({"name": path.name, "digest": expected_assets[path.name], "state": "uploaded"})
+          attempts["upload"] += 1
+          paths = [Path(path) for path in argv[6:]]
+          self.assertEqual(paths, files[1:] if resume_partial else files)
+          for path in paths:
+            uploaded_assets.append({"name": path.name, "digest": expected_assets[path.name], "state": "uploaded"})
           return subprocess.CompletedProcess(argv, 0, "", "")
         if "release edit" in command:
           release["draft"] = False
@@ -289,7 +347,8 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
       )
       with patch.object(publish_source_pr, "_run", side_effect=fake_run), patch.object(publish_source_pr.time, "sleep"):
         publish_source_pr.publish_release("narupilot/narupilot", args, 17, merge_sha)
-      self.assertEqual(attempts["create"], 1)
+      self.assertEqual(attempts["create"], 0 if resume_partial else 1)
+      self.assertEqual(attempts["upload"], 1)
       self.assertGreaterEqual(attempts["id_get"], 3)
       self.assertFalse(release["draft"])
       self.assertEqual({asset["name"] for asset in release["assets"]}, set(expected_assets))
