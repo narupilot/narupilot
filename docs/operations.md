@@ -155,6 +155,10 @@ dev CI는 같은 저장소의 성공한 `pull_request` Linux 실행에서 최근
 
 ARM64에서는 고정 서브모듈과 uv·SCons·AGNOS 복원을 병렬로 시작합니다. ARM64 LFS는 원본에서 먼저 받고 실패할 때만 검증된 공유 캐시를 조회하며 최종 객체 검사는 항상 수행합니다. 필수 서브모듈 실패는 빌드를 중단합니다. 캐시는 임시 영역에서 압축 스트림과 내용을 확인한 뒤 반영하며 패키지가 없는 uv 캐시는 저장하지 않습니다. 로그에서 종류별 전송량·복원 시간과 정확한 키 적중을 구분합니다. 기존 후보의 출처가 현재 입력과 달라지면 해당 산출물을 다운로드하지 않습니다.
 
+ARM64 SCons 키에는 아키텍처, AGNOS 원본 이미지 해시, 신뢰된 workflow의 전역 설정과 ARM 작업의 컨테이너 빌드 단계까지의 지문, 빌드 입력 및 소스 트리가 들어갑니다. Linux·게시 작업이나 이후 압축 단계만 바뀌면 컴파일 캐시를 유지합니다. 기존 전체 YAML 해시와 새 키는 호환되지 않습니다. 새 키로 처음 실행할 때는 미적중이 정상입니다. 키 계산 실패 시 해당 SCons 복원·저장만 생략합니다. 복원 로그의 exact는 매니페스트 키 비교 결과이며 실제 컴파일 적중은 SCons의 대상별 복원 기록으로 확인합니다.
+
+패키징은 tar 스트림을 pigz로 병렬 압축하고 미설치 환경에서는 gzip을 사용합니다. 새 전용 디렉터리에 한 번만 풀어 모델 계약과 읽기 전용 AGNOS 시험에 사용합니다. 게시자는 전달받은 아카이브의 SHA-256, 출처, 채널 마커, 런타임 계약 및 최종 Git 트리를 별도로 확인합니다. 압축 방식이 달라도 기존 공개 자산을 다시 생성하지 않습니다.
+
 게시 PR은 필수 검사 상태가 바뀌면 5초 간격으로 다시 확인하며 변화가 없으면 최대 15초까지 늘립니다. 대기 중 기준선을 주기적으로 확인하고 병합 직전에 최신성과 정확한 head를 다시 검사합니다. 수용·게시 간 원장 경합을 막기 위해 기존 공유 잠금을 유지합니다.
 
 Cache restore/pack은 권한이 제한된 `artifact_cache.py`가 처리합니다. Cache miss, archive 실패, API 제한 또는 artifact upload 실패는 최적화 실패로만 처리하고 일반 setup/build로 계속합니다. PR은 cache read만 할 수 있고, dev cache 직접 쓰기는 보호된 `dev-source` push run으로 제한합니다. Trusted `main-source` workflow_run이 channel-dev cache를 갱신할 때는 run ID·commit·event·repository·branch·workflow 경로·성공 상태를 재조회하고 현재 `origin/dev-source` SHA가 입력 SHA와 같은지 확인합니다. Artifact manifest의 canonical identity, producer run, payload type, 추출 경로, 크기를 확인합니다. Git 작업 트리, venv, credentials, tests result, 최종 candidate와 release artifacts는 cache하지 않습니다. Git LFS push는 `GIT_LFS_SKIP_PUSH=1`로 차단합니다. Publisher와 stable 후보는 dev cache를 사용하지 않습니다.

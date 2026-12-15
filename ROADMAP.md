@@ -21,15 +21,24 @@
 
 - [x] [PR #90](https://github.com/narupilot/narupilot/pull/90) 검증 증거 회귀 테스트 병합. [후속 실행](https://github.com/narupilot/narupilot/actions/runs/49486901025)에서 동일 제품 재빌드·재게시 없음
 - [x] [PR #89 병합 후 CI](https://github.com/narupilot/narupilot/actions/runs/48968348701) 성공 확인
-- [x] 동일 트리에서 [검증 기록](https://github.com/narupilot/narupilot/actions/runs/48968442764)을 재사용하고 입력이 달라지면 전체 검증하는지 확인. [#109 병합 후 CI](https://github.com/narupilot/narupilot/actions/runs/49478991171)와 [게시 PR CI](https://github.com/narupilot/narupilot/actions/runs/49482550988)는 원본 검증을 재사용했습니다. 후보 Linux 경로의 신규 계약은 별도 검증 대상입니다.
+- [x] 동일 트리에서 [검증 기록](https://github.com/narupilot/narupilot/actions/runs/48968442764)을 재사용하고 입력이 달라지면 전체 검증하는지 확인. [#109 병합 후 CI](https://github.com/narupilot/narupilot/actions/runs/49478991171)와 [게시 PR CI](https://github.com/narupilot/narupilot/actions/runs/49482550988)는 원본 검증을 재사용했습니다. [격리된 후보 검사](https://github.com/narupilot/narupilot/actions/runs/49500080678)에서도 #119 원본 증거의 트리·환경·명령·정책이 일치했습니다. 실제 후보 게시 경로는 기준선 보류 중 실행하지 않았습니다.
 - [ ] [브랜치 이동으로 중단된 게시 복구](https://github.com/narupilot/narupilot/actions/runs/48968284207)가 중복 게시 없이 끝나는지 확인
-- [ ] [ARM64 캐시 키 수정](https://github.com/narupilot/narupilot/pull/87) 이후 실제 빌드에서 저장과 복원 검증
+- [x] [격리 AGNOS 빌드](https://github.com/narupilot/narupilot/actions/runs/49499320329)에서 캐시 저장 및 새 컨테이너 복원, 컴파일 객체 78개 전부 바이트 일치 검증
+- [ ] 보호된 dev 채널의 별도 실행에서 새 ARM64 키의 원격 캐시 저장·복원과 전송 비용 검증
 
 ### 성능 측정
 
 [개발 CI #116](https://github.com/narupilot/narupilot/pull/116)과 [채널 검증 #117](https://github.com/narupilot/narupilot/pull/117)은 일반 병합됐습니다. 증거의 재사용 한계와 캐시 실패 대응은 [운영 절차](docs/operations.md#ci-준비캐시-운영)를 따릅니다.
 
 [기준 실행](https://github.com/narupilot/narupilot/actions/runs/49480200562)에서 Linux 509초와 ARM64 367초가 병렬로 실행됐습니다. 마지막 게시 작업은 230초였습니다. [#109](https://github.com/narupilot/narupilot/pull/109) 병합부터 dev ref 검증까지 첫 빌드 실패와 운영 수정 대기를 포함해 28분 9초가 걸렸습니다.
+
+2026-12-15 추가 측정입니다. 독립 실행 결과를 합산해 배포 시간으로 환산하지 않습니다.
+
+| 범위 | 비교 | 결과 |
+| --- | --- | --- |
+| [#119 전체 PR 검사](https://github.com/narupilot/narupilot/actions/runs/49498167017) → [병합 후 검사](https://github.com/narupilot/narupilot/actions/runs/49499337500) | 실행 324 → 219초, 러너 321 → 215초 | 같은 트리의 원본 성공 증거 검증 3초. 복원 91초와 설치 73초가 병합 후 가장 오래 걸렸습니다. |
+| [ARM64 SCons](https://github.com/narupilot/narupilot/actions/runs/49499320329) | 63.00 → 2.32초 | 같은 러너에서 컨테이너를 교체하고 캐시만 전달했습니다. 저장 1.22초, 복원 0.61초이며 원격 전송은 제외했습니다. |
+| [압축·전송](https://github.com/narupilot/narupilot/actions/runs/49498618880) | 압축 8.88–8.91 → 1.68–2.52초, 검증 추출 5.91–6.17 → 2.94–3.05초 | 4,578개 항목 일치. 220.70 → 227.16 MB. 업로드 4 → 3초, 다운로드 6 → 10초로 각 1회 측정했습니다. |
 
 표는 2026-12-15 GitHub 호스팅 러너에서 같은 커밋으로 한 쌍씩 실행한 작업 시간입니다. 캐시 사용 열은 복원을 시도한 경우입니다. 각 작업의 대기 시간과 실제 게시 시간은 포함하지 않습니다.
 
@@ -53,6 +62,8 @@ ARM64에서 캐시 사용 시 서브모듈·캐시·LFS 준비는 51초에서 40
 - [ ] 보호된 제품 PR 병합부터 설치 ref 검증까지 러너 사용량 및 5분 목표 측정
 
 2026-12-15 [기준선 검사](https://github.com/narupilot/narupilot/actions/runs/49494166313)에서 승인 원본 `3c60e59e`보다 3커밋 이전인 `6d7afaec`를 가리키는 공식 staging `3815c6f8`이 관측됐습니다. [게시 복구](https://github.com/narupilot/narupilot/actions/runs/49494424469)도 양 채널의 보류를 확인했습니다. 이 실행으로는 새 제품의 설치 시간을 측정할 수 없습니다. 현재 적용 상태는 [기준선 원장](docs/operations.md#기준선-ledger와-안전-hold)에서 확인합니다.
+
+[이전 빌드](https://github.com/sunnypilot/sunnypilot/actions/runs/49373993190/job/151959877668)와 [후속 빌드](https://github.com/sunnypilot/sunnypilot/actions/runs/49381755980/job/151992569280)가 720분 대기 후 staging을 차례로 강제 갱신했습니다. 먼저 게시된 [승인 원본 빌드](https://api.github.com/repos/sunnypilot/sunnypilot/actions/runs/49407946989/approvals)는 대기를 건너뛰었습니다. [병합 후 기준선 검사](https://github.com/narupilot/narupilot/actions/runs/49499954252) 당시 후속 staging `a860f16c`의 원본 `0c960ebc`도 승인 원본보다 두 커밋 이전입니다. 두 이전 배포본의 opendbc 안전 훅과 panda 트리는 승인본과 같지만 [Kia K4 비 HDA II 식별·튜닝](https://github.com/sunnypilot/opendbc/pull/597)이 빠졌습니다. 게시 순서만으로 안전 롤백 의도를 판정할 수 없어 보류를 유지합니다.
 
 ## 패치 관리
 
