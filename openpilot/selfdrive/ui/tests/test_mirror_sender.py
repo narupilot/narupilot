@@ -5,7 +5,9 @@ import sys
 import json
 import stat
 import tempfile
+import time
 import unittest
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,10 +19,11 @@ from openpilot.narupilot.mirror_sender.process import MirrorProcess
 from openpilot.system.manager.process import PythonProcess
 from openpilot.third_party.naru_mirror.zoompilot.mici_control import ControlError, _validate_response
 from openpilot.third_party.naru_mirror.zoompilot import native_v4l2_backend as native
-from openpilot.third_party.naru_mirror.comma.media_contract import PRIMARY, SECONDARY
+from openpilot.third_party.naru_mirror.comma.media_contract import ClockDomain, PRIMARY, SECONDARY
 from openpilot.third_party.naru_mirror.comma.media_ipc_v3 import EncodedEnvelope
 from openpilot.third_party.naru_mirror.zoompilot.driver_source import DriverConsent
 from openpilot.third_party.naru_mirror.zoompilot.feed_dispatcher import FeedDispatcher
+from openpilot.third_party.naru_mirror.zoompilot.feed_coordinator import MediaInput, RawLayout, SourceFormat
 from openpilot.third_party.naru_mirror.zoompilot.tls_identity import certified_ipv4_addresses
 
 
@@ -154,6 +157,7 @@ class TestMirrorSender(unittest.TestCase):
   def test_dispatch_requires_current_consent_and_admits_four_distinct_feeds(self):
     coordinator = Mock()
     publisher = Mock()
+    coordinator.acquire.side_effect = lambda feed, profile: feed
     dispatcher = FeedDispatcher(coordinator, publisher, encoder="native-v4l2", encoder_binary=Path("/unused"), managed=True)
     rows = [
       demand_row("ui", PRIMARY), demand_row("ui", SECONDARY),
@@ -168,7 +172,41 @@ class TestMirrorSender(unittest.TestCase):
       {feed: set(value.profiles) for feed, value in dispatcher.active.items()},
       {"ui": {PRIMARY}, "wide": {SECONDARY}, "narrow": {SECONDARY}, "driver": {SECONDARY}},
     )
+    # Exercise the actual dispatcher clock, profile selection and CMIP envelope.
+    def sample(feed):
+      ui = feed == "ui"
+      layout = RawLayout(SourceFormat.RGBA, 16, 0) if ui else RawLayout(SourceFormat.NV12, 4, 8, orientation="upstream_native")
+      return MediaInput(feed, tick + 1, time.monotonic_ns(), ClockDomain.MONOTONIC_NS,
+                        4, 2, bytes(32 if ui else 12), layout, source_epoch=feed)
+
+    def encoder(**kwargs):
+      session = Mock(reaped=False, output_size=kwargs["output_size"] or (4, 2))
+      pending = []
+      session.read_latest.side_effect = lambda: pending.pop() if pending else None
+      def submit(frame, *, epoch):
+        pending.append(native.NativeEncodedOutput(frame.sequence, frame.captured_at_ns, epoch, "idr",
+                       b"\x00\x00\x00\x01\x67\x42\xe0\x1f\x00\x00\x00\x01\x68\xce", b"\x00\x00\x00\x01\x65\x88"))
+        return True
+      session.submit_frame.side_effect = submit
+      return session
+
+    coordinator.read.side_effect = sample
+    with patch("openpilot.third_party.naru_mirror.zoompilot.feed_dispatcher.NativeV4L2Session", side_effect=encoder) as sessions, \
+         patch("time.monotonic") as clock, patch("time.monotonic_ns") as clock_ns:
+      # 10 ms polling plus 0.5 ms dispatch overhead over one simulated second.
+      for tick in range(96):
+        clock_ns.return_value = 100_000_000_000 + tick * 10_500_000
+        clock.return_value = clock_ns.return_value / 1e9
+        dispatcher.dispatch_once()
+      self.assertEqual(sessions.call_count, 4)
+      frames = [EncodedEnvelope.decode(call.args[0]) for call in publisher.publish.call_args_list]
+      self.assertEqual(Counter((f.feed_id, f.profile, f.driver_grant_epoch) for f in frames), {
+        ("ui", PRIMARY, 0): 20, ("wide", SECONDARY, 0): 5, ("narrow", SECONDARY, 0): 5, ("driver", SECONDARY, 42): 5,
+      })
+    cabin = dispatcher.active["driver"].encoders[SECONDARY]
     dispatcher.reconcile({"feeds": rows, "driver_grant": {"id": "current", "epoch": True}})
+    cabin.close.assert_called_once()
+    self.assertEqual(set(dispatcher.active), {"ui", "wide", "narrow"})
     self.assertNotIn("driver", dispatcher.active)
     coordinator.revoke_driver.assert_called_once_with(DriverConsent("current"))
     publisher.reset_stream.assert_any_call("driver", SECONDARY)
