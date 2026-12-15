@@ -68,3 +68,28 @@ manager 프로세스, Mici 설정, UI 화면 캡처, 카메라 읽기, Go 전송
 - [`1.0.1.patch`](../../narupilot/patches/versions/mirror/1.0.1.patch)
 - SHA-256: `81c4604010652bf46bb0f4650385acde77e8c21ef75234dd417c494f675ad4af`
 - 원본 커밋: `17aa843f42d22663a0cf64b6e22327348873571d`
+
+<a id="version-1-0-2"></a>
+## 버전 1.0.2
+
+### 변경 사항
+
+실내 카메라 공유 확인 문구를 두 줄로 줄이고 길게 누르면 허용 대상을 안내합니다. 권한과 기기별 동의 조건은 그대로입니다. [Mirror 인터페이스](https://github.com/narupilot/mirror/commit/f7494baaec51545e38187ccac63a64d18bc34d85)를 기준으로 검증했습니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.6`, `jetlink@1.1.1`
+
+### 안전 영향
+
+외부 뷰어에 차량 제어 권한을 주지 않습니다. 화면과 영상의 개인정보에 유의하고 주행 전 정차 상태에서 기기 권한을 확인하세요.
+
+### 검증 결과
+
+브라우저의 4피드 수명 주기와 Go 로컬 전송, Android 호스트 시험을 수행했습니다. 실제 인코더, 녹화·JetLink 동시 부하, 처리율과 지연은 미측정입니다. 실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.2.patch`](../../narupilot/patches/versions/mirror/1.0.2.patch)
+- SHA-256: `dd6d4c41748a8629d3305d0ff3cc99ac7d8f250575038c3846e1438a55140494`
+- 원본 커밋: `4be3df4955ba4ca70b432f1e3450e5ab1a82046d`

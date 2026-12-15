@@ -27,7 +27,7 @@ class MirrorLayout(NavScroller):
     self._selected_device: str | None = None
     self._media_button = BigButton("mirroring", "Unavailable")
     self._media_button.set_click_callback(self._request_toggle)
-    self._driver = BigButton("cabin cam", "Off")
+    self._driver = BigButton("cabin cam", "Off", description="Share live cabin video with viewers who have cabin access.")
     self._driver.set_click_callback(self._request_driver_toggle)
     self._connection = BigButton("sender", "--")
     self._network = MirrorStatusButton("network")
@@ -80,7 +80,7 @@ class MirrorLayout(NavScroller):
 
       icon = gui_app.texture("icons_mici/setup/green_info.png", 64, 64)
       gui_app.push_widget(BigConfirmationDialog(
-        "Cabin video\nfor\napproved\nviewers?",
+        "Share cabin\nvideo?",
         icon,
         confirm_callback=confirm,
       ))
