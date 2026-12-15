@@ -144,6 +144,19 @@ LFS, uv, SCons, Linux tinygrad 모델 빌드, AGNOS image cache는 입력 호환
 
 dev CI는 같은 저장소의 성공한 `pull_request` Linux 실행에서 최근 24시간 안에 생성된 `linux-evidence-<run>-<attempt>` JSON을 검증 증거로 재사용할 수 있습니다. PR head/base, 테스트 tree, workflow와 정책 파일, runner image, toolchain·dependency identity, UI render 조건이 현재 대상과 모두 맞고 GitHub API에서 해당 실행·필수 단계의 성공을 확인할 때만 전체 Linux build, 필요한 UI capture, unit/integration 및 safety/vehicle regression 실행을 생략합니다. PR 코드나 evidence JSON은 실행하지 않으며, evidence가 없거나 오래됐거나 일치하지 않으면 전체 검증 경로를 수행합니다. Patch replay/tree 검증, static analysis, 문서·자동화 회귀와 나머지 필수 gate는 계속 실행합니다. 이 증거는 동일 tree의 CI 결과만 설명하며 stable 승인, 게시 적격성 또는 실기기 검증을 대신하지 않습니다.
 
+보호된 dev-source push에서 전체 검사를 실행한 경우에도 검증 증거를 남깁니다. dev 후보는 main-source에서 보존한 검사 도구로 현재 보호 브랜치의 정확한 스냅샷과 후보의 전체 Git tree를 대조합니다. 동일한 검사 명령과 환경을 확인하고, 전체 검사를 수행한 push 또는 그 원본 PR까지 추적합니다. 생략된 검사에서 새 증거를 만들지 않습니다. 이 검증이 성공한 경우에만 Linux 컴파일과 해당 시험 결과를 재사용합니다. Stable은 독립적으로 전체 검사를 수행합니다.
+
+| 입력 | 실행 범위 |
+| --- | --- |
+| 동일 제품 재실행 | 원장·계보·패치·게시 상태와 보관 산출물을 검증하고 일치하면 종료합니다. 미완료 게시는 검증된 산출물로 복구합니다. |
+| 허용된 문서만 변경 | 패치·문서·운영 검사만 수행합니다. 핵심 운영 코드 변경에는 이 예외를 적용하지 않습니다. |
+| UI·Python·네이티브 | 변경된 트리는 Linux 전체 검사와 차량 회귀 대상입니다. UI 영향 또는 불명확한 범위는 렌더링을 포함합니다. SCons가 의존성과 명령 단위로 재컴파일합니다. |
+| 모델·소비 코드, AGNOS, 새 기준선 | 해당 모델 계약·이미지 해시·기준선을 다시 검증합니다. 기존 검증 증거와 입력이 다르면 전체 검사를 실행합니다. |
+
+ARM64에서는 고정 서브모듈과 uv·SCons·AGNOS 복원을 병렬로 시작합니다. ARM64 LFS는 원본에서 먼저 받고 실패할 때만 검증된 공유 캐시를 조회하며 최종 객체 검사는 항상 수행합니다. 필수 서브모듈 실패는 빌드를 중단합니다. 캐시는 임시 영역에서 압축 스트림과 내용을 확인한 뒤 반영하며 패키지가 없는 uv 캐시는 저장하지 않습니다. 로그에서 종류별 전송량·복원 시간과 정확한 키 적중을 구분합니다. 기존 후보의 출처가 현재 입력과 달라지면 해당 산출물을 다운로드하지 않습니다.
+
+게시 PR은 필수 검사 상태가 바뀌면 5초 간격으로 다시 확인하며 변화가 없으면 최대 15초까지 늘립니다. 대기 중 기준선을 주기적으로 확인하고 병합 직전에 최신성과 정확한 head를 다시 검사합니다. 수용·게시 간 원장 경합을 막기 위해 기존 공유 잠금을 유지합니다.
+
 Cache restore/pack은 권한이 제한된 `artifact_cache.py`가 처리합니다. Cache miss, archive 실패, API 제한 또는 artifact upload 실패는 최적화 실패로만 처리하고 일반 setup/build로 계속합니다. PR은 cache read만 할 수 있고, dev cache 직접 쓰기는 보호된 `dev-source` push run으로 제한합니다. Trusted `main-source` workflow_run이 channel-dev cache를 갱신할 때는 run ID·commit·event·repository·branch·workflow 경로·성공 상태를 재조회하고 현재 `origin/dev-source` SHA가 입력 SHA와 같은지 확인합니다. Artifact manifest의 canonical identity, producer run, payload type, 추출 경로, 크기를 확인합니다. Git 작업 트리, venv, credentials, tests result, 최종 candidate와 release artifacts는 cache하지 않습니다. Git LFS push는 `GIT_LFS_SKIP_PUSH=1`로 차단합니다. Publisher와 stable 후보는 dev cache를 사용하지 않습니다.
 
 캐시 payload는 Actions artifact로만 전달하며 압축 artifact 최대 크기는 항목당 2 GiB, 보존 기간은 3일입니다. AGNOS image cache는 매 실행에 고정 compressed/raw SHA-256으로 검증하고 실패하면 공식 URL에서 다시 받습니다. Cache key version 변경은 이전 artifact를 자동 재사용하지 않는 호환성 경계입니다. Cache exact/compatible hit, source run, artifact 크기 및 setup/build 단계 시간은 Actions 로그에서 확인합니다. 동시성 그룹은 최대 100개의 run을 대기시킬 수 있으며, 그 이상은 취소될 수 있으므로 run 목록에서 `cancelled` 결론을 확인합니다. 현재 로컬 YAML·unit 검사는 workflow 실행과 같은 환경의 cache hit, queue 동작, API quota 변화, wall-time 개선을 입증하지 않습니다. 비교 가능한 보호된 runs가 쌓이기 전에는 예상 절감량을 측정 결과로 보고하지 않습니다.

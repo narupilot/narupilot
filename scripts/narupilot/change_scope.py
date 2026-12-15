@@ -48,6 +48,7 @@ SUBMODULES = {
 }
 
 UI_ROOTS = (
+  "openpilot/sunnypilot/ui/",
   "openpilot/selfdrive/ui/",
   "openpilot/system/ui/",
   "tests/narupilot/render_screensaver.py",
@@ -63,6 +64,7 @@ PYTHON_ROOTS = (
   "opendbc/",
 )
 SAFETY_ROOTS = (
+  "openpilot/sunnypilot/selfdrive/controls/",
   "openpilot/selfdrive/car/",
   "openpilot/selfdrive/controls/",
   "openpilot/selfdrive/locationd/",
@@ -70,6 +72,7 @@ SAFETY_ROOTS = (
   "openpilot/panda/",
 )
 MODEL_ROOTS = (
+  "openpilot/sunnypilot/selfdrive/modeld/",
   "openpilot/selfdrive/modeld/",
   "openpilot/sunnypilot/neural_network_data/",
   "tinygrad_repo/",
@@ -184,7 +187,7 @@ def classify_path(path: str) -> tuple[set[str], set[str], bool]:
       targets.add("ui-render")
     render = True
 
-  if _starts_with(normalized, MODEL_ROOTS):
+  if _starts_with(normalized, MODEL_ROOTS) or normalized.endswith((".onnx", ".onnx.gz", ".tflite")):
     categories.add("model")
     targets.add("model-inference")
 
@@ -200,8 +203,14 @@ def classify_path(path: str) -> tuple[set[str], set[str], bool]:
     categories.add("native")
     targets.add("native-code")
 
+  if normalized == "openpilot/common/hardware/comma/agnos.json":
+    categories.add("build-automation")
+    targets.add("agnos-system")
+    render = True
   if (normalized.startswith(".github/workflows/") or normalized.startswith("scripts/narupilot/")
-      or normalized.startswith("tests/narupilot/") or normalized in BUILD_FILES):
+      or normalized.startswith("tests/narupilot/") or normalized in BUILD_FILES or path.name == "SConscript"):
+    if path.name == "SConscript":
+      render = True
     categories.add("build-automation")
     targets.add("ci-and-build")
     if normalized in {"scripts/narupilot/capture_branding_ui.py", "tests/narupilot/render_screensaver.py"}:

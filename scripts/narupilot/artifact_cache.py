@@ -6,6 +6,7 @@ protected-source runs; never restore into a privileged publisher.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -17,7 +18,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from urllib.parse import quote
+import zlib
 
 REPO = "narupilot/narupilot"
 MAX_ARCHIVE_BYTES = 2 * 1024**3
@@ -60,13 +63,13 @@ def _identity_parts(key: str, scope: str) -> tuple[str, str]:
     if match:
       if scope == "channel-dev-arm64":
         raise ValueError("Linux SCons key used in ARM64 scope")
-      arch, toolchain, build, tree = match.groups()
+      arch, toolchain, build, _tree = match.groups()
       return kind, f"scons-v2-linux-{arch}-{toolchain}-{build}-"
     match = re.fullmatch(r"nrp-scons-v2-([A-Za-z0-9_.-]{1,40})-([a-f0-9]{64})-([a-f0-9]{64})-([a-f0-9]{64})-([a-f0-9]{40})", key)
     if match:
       if scope != "channel-dev-arm64":
         raise ValueError("ARM64 SCons key used in Linux scope")
-      arch, image, workflow, build, tree = match.groups()
+      arch, image, workflow, build, _tree = match.groups()
       return kind, f"scons-v2-arm64-{arch}-{image}-{workflow}-{build}-"
     raise ValueError("invalid SCons cache key")
 
@@ -166,6 +169,63 @@ def api(endpoint: str) -> dict:
   return json.loads(subprocess.check_output(["gh", "api", endpoint], timeout=60))
 
 
+def _cache_data_file(path: PurePosixPath) -> bool:
+  # An initialized uv cache can contain just these bookkeeping files.
+  return path.name not in {".gitignore", ".lock", "CACHEDIR.TAG"}
+
+
+def _read_manifest(tar: tarfile.TarFile, kind: str, compatibility: str, name: str) -> tuple[str, str]:
+  entry = tar.next()
+  if entry is None or entry.name != "manifest.json" or not entry.isfile() or entry.size > 64 * 1024:
+    raise ValueError("cache manifest missing or invalid")
+  stream = tar.extractfile(entry)
+  if stream is None:
+    raise ValueError("cache manifest missing or invalid")
+  with stream:
+    meta = json.load(stream)
+  if not isinstance(meta, dict):
+    raise ValueError("cache manifest mismatch")
+  stored_key, producer_scope = meta.get("key"), meta.get("scope")
+  if not isinstance(stored_key, str) or not isinstance(producer_scope, str) or producer_scope not in SCOPES:
+    raise ValueError("cache manifest mismatch")
+  if identity(stored_key, producer_scope) != (kind, compatibility, name):
+    raise ValueError("cache manifest mismatch")
+  return stored_key, producer_scope
+
+
+def _extract_payload(tar: tarfile.TarFile, destination: Path, kind: str) -> Path:
+  names: set[str] = set()
+  unpacked_bytes = 0
+  has_data = False
+  for entry in iter(tar.next, None):
+    path = PurePosixPath(entry.name)
+    if (entry.name in names or path.as_posix() != entry.name or path.is_absolute() or ".." in path.parts or "\\" in entry.name
+        or (entry.name != "payload" and (kind == "agnos" or not entry.name.startswith("payload/")))):
+      raise ValueError("unexpected cache member")
+    if entry.name == "payload" and not (entry.isfile() if kind == "agnos" else entry.isdir()):
+      raise ValueError("wrong cache payload type")
+    names.add(entry.name)
+    if entry.isfile():
+      unpacked_bytes += entry.size
+      has_data |= kind != "uv" or _cache_data_file(path)
+    elif not entry.isdir() and not (kind == "uv" and entry.issym() and not Path(entry.linkname).is_absolute()):
+      raise ValueError("cache contains a link or special file")
+    if unpacked_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
+      raise ValueError("cache archive expands beyond the size limit")
+    tar.extract(entry, destination, filter="data")
+  if "payload" not in names or not has_data:
+    raise ValueError("cache payload missing or empty")
+
+  payload = destination / "payload"
+  if kind != "agnos":
+    for entry in payload.rglob("*"):
+      if kind == "uv" and entry.is_symlink() and entry.resolve().is_relative_to(payload):
+        continue
+      if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+        raise ValueError("cache payload contains a link or special file")
+  return payload
+
+
 def restore(key: str, scope: str, kind: str, compatibility: str, name: str, target: Path) -> None:
   output(**{"cache-hit": "false", "cache-exact": "false"})
   if os.environ.get("GITHUB_REPOSITORY") != REPO:
@@ -186,56 +246,33 @@ def restore(key: str, scope: str, kind: str, compatibility: str, name: str, targ
       continue
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as td:
       downloaded = Path(td)
+      download_start = time.monotonic()
       subprocess.run(["gh", "run", "download", str(run_id), "--repo", REPO, "--name", name,
                       "--dir", str(downloaded)], check=True, timeout=600)
       archive = downloaded / "cache.tar.gz"
       if not archive.is_file() or archive.stat().st_size > MAX_ARCHIVE_BYTES:
         raise ValueError("cache archive missing or oversized")
+      download_elapsed = time.monotonic() - download_start
+      archive_bytes = archive.stat().st_size
+      unpack_start = time.monotonic()
       target.parent.mkdir(parents=True, exist_ok=True)
       with tempfile.TemporaryDirectory(prefix=".narupilot-cache-", dir=target.parent) as stage:
         temp = Path(stage)
-        with tarfile.open(archive, "r:gz") as tar:
-          entries = tar.getmembers()
-          names: set[str] = set()
-          unpacked_bytes = 0
-          for entry in entries:
-            path = PurePosixPath(entry.name)
-            if (entry.name in names or path.is_absolute() or ".." in path.parts or "\\" in entry.name
-                or (entry.name != "manifest.json" and entry.name != "payload" and not entry.name.startswith("payload/"))):
-              raise ValueError("unexpected cache member")
-            names.add(entry.name)
-            if entry.isfile():
-              unpacked_bytes += entry.size
-            elif not entry.isdir() and not (kind == "uv" and entry.issym() and not Path(entry.linkname).is_absolute()):
-              raise ValueError("cache contains a link or special file")
-            if unpacked_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
-              raise ValueError("cache archive expands beyond the size limit")
-          manifest_entries = [entry for entry in entries if entry.name == "manifest.json"]
-          if len(manifest_entries) != 1 or not manifest_entries[0].isfile():
-            raise ValueError("cache manifest missing or invalid")
-          if "payload" not in names or "payload" not in {entry.name for entry in entries if entry.isdir()}:
-            if kind != "agnos" or "payload" not in {entry.name for entry in entries if entry.isfile()}:
-              raise ValueError("cache payload missing or invalid")
-          meta = json.load(tar.extractfile("manifest.json"))
-          stored_key = meta.get("key")
-          producer_scope = meta.get("scope")
-          if not isinstance(stored_key, str) or producer_scope not in SCOPES:
-            raise ValueError("cache manifest mismatch")
-          stored_kind, stored_compatibility, stored_name = identity(stored_key, producer_scope)
-          if stored_kind != kind or stored_compatibility != compatibility or stored_name != name:
-            raise ValueError("cache manifest mismatch")
-          tar.extractall(temp, filter="data")
-        payload = temp / "payload"
-        if payload.is_symlink() or (kind == "agnos" and not payload.is_file()) or (kind != "agnos" and not payload.is_dir()):
-          raise ValueError("wrong cache payload type")
-        if kind != "agnos":
-          for entry in payload.rglob("*"):
-            if kind == "uv" and entry.is_symlink() and entry.resolve().is_relative_to(payload):
+        # Read the manifest and extract in archive order. Seeking back through
+        # a large gzip stream repeats decompression even when network is fast.
+        try:
+          with gzip.open(archive, "rb") as compressed, tarfile.open(fileobj=compressed, mode="r|") as tar:
+            stored_key, producer_scope = _read_manifest(tar, kind, compatibility, name)
+            if (producer_scope == "dev-ci") != (producer == "dev-ci") or not trusted_run(run, producer_scope):
               continue
-            if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
-              raise ValueError("cache payload contains a link or special file")
-        if (producer_scope == "dev-ci") != (producer == "dev-ci") or not trusted_run(run, producer_scope):
-          continue
+            payload = _extract_payload(tar, temp, kind)
+            # Finish the gzip stream so its checksum is verified. The archive
+            # writer adds at most one tar record of padding.
+            padding = tar.fileobj.read(tarfile.RECORDSIZE + 1)
+            if len(padding) > tarfile.RECORDSIZE or any(padding):
+              raise ValueError("unexpected data after cache payload")
+        except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+          raise tarfile.ReadError("invalid cache gzip stream") from exc
         previous = temp / "previous"
         if target.exists():
           target.rename(previous)
@@ -254,7 +291,9 @@ def restore(key: str, scope: str, kind: str, compatibility: str, name: str, targ
           "target": str(target.resolve()), "snapshot": _scons_cache_snapshot(target),
         }), encoding="utf-8")
       output(**{"cache-hit": "true", "cache-exact": str(exact).lower()})
-      print(f"Restored {kind} cache from verified run {run_id}; exact={exact}")
+      unpack_elapsed = time.monotonic() - unpack_start
+      print(f"Restored {kind} cache from verified run {run_id}; exact={exact}; {archive_bytes} bytes; "
+            + f"download={download_elapsed:.1f}s, verify/extract={unpack_elapsed:.1f}s")
       return
   print(f"No trusted artifact cache hit for {kind}")
 
@@ -262,17 +301,6 @@ def restore(key: str, scope: str, kind: str, compatibility: str, name: str, targ
 def pack(key: str, scope: str, name: str, kind: str, target: Path) -> None:
   if not target.exists():
     return
-  if kind == "agnos":
-    if target.is_symlink() or not target.is_file():
-      raise ValueError("AGNOS cache must be a regular file")
-  else:
-    if target.is_symlink() or not target.is_dir():
-      raise ValueError("directory cache must be a regular directory")
-    for entry in target.rglob("*"):
-      if kind == "uv" and entry.is_symlink() and not entry.readlink().is_absolute() and entry.resolve().is_relative_to(target.resolve()):
-        continue
-      if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
-        raise ValueError("cache payload contains a link or special file")
   # Only verified protected sources may refresh shared caches.
   event, ref = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")
   if scope == "dev-ci":
@@ -283,6 +311,23 @@ def pack(key: str, scope: str, name: str, kind: str, target: Path) -> None:
       allowed = verified_dev_push_origin()
   if os.environ.get("GITHUB_REPOSITORY") != REPO or not allowed:
     raise ValueError("cache pack is restricted to trusted protected-source events")
+  if kind == "agnos":
+    if target.is_symlink() or not target.is_file():
+      raise ValueError("AGNOS cache must be a regular file")
+  else:
+    if target.is_symlink() or not target.is_dir():
+      raise ValueError("directory cache must be a regular directory")
+    has_data = False
+    for entry in target.rglob("*"):
+      if kind == "uv" and entry.is_symlink() and not entry.readlink().is_absolute() and entry.resolve().is_relative_to(target.resolve()):
+        continue
+      if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+        raise ValueError("cache payload contains a link or special file")
+      if entry.is_file() and (kind != "uv" or _cache_data_file(PurePosixPath(entry.name))):
+        has_data = True
+    if not has_data:
+      print(f"Skipping {kind} cache: no reusable files")
+      return
   if kind == "model" and not key.startswith(f"nrp-model-v1-{scope}-"):
     raise ValueError("model cache producer scope differs from key")
   if kind == "scons":

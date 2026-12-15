@@ -1,6 +1,7 @@
 """Focused fail-closed tests for validation reuse decisions."""
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import importlib.util
 import json
@@ -184,6 +185,175 @@ class EvaluateReuseTests(unittest.TestCase):
     self.assertEqual(api.call_args_list[1].args[0], "repos/narupilot/narupilot/commits/merge-commit/pulls?per_page=100")
 
 
+class ChannelReuseTests(unittest.TestCase):
+  def setUp(self) -> None:
+    self.main_sha, self.candidate, self.snapshot = "1" * 40, "2" * 40, "3" * 40
+    self.repo = "narupilot/narupilot"
+    self.policy = {path: f"blob:{path}" for path in validation_reuse.POLICY_PATHS}
+    self.env = {
+      "GITHUB_REPOSITORY": self.repo, "GITHUB_REF": "refs/heads/main-source", "GITHUB_SHA": self.main_sha,
+      "GITHUB_WORKFLOW_REF": f"{self.repo}/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source",
+      "NARUPILOT_CHANNEL": "dev", "ImageOS": "ubuntu24", "ImageVersion": "20261201.1",
+      "NARUPILOT_TOOLCHAIN": "toolchain-hash", "NARUPILOT_DEPS": "deps-hash", "NARUPILOT_RENDER": "false",
+    }
+
+  def test_newer_pending_or_failed_attempt_cannot_resurrect_older_success(self):
+    previous = dict(id=1, created_at="2026-01-01", status="completed", conclusion="success",
+                    event="pull_request", head_sha=self.snapshot)
+    for status, conclusion in (("in_progress", None), ("completed", "failure")):
+      latest = dict(previous, id=2, status=status, conclusion=conclusion)
+      with mock.patch.object(validation_reuse, "_gh_api", return_value={"workflow_runs": [previous, latest]}):
+        with self.assertRaisesRegex(RuntimeError, "latest dev CI"):
+          validation_reuse._channel_source_run(self.repo, self.snapshot, "pull_request")
+
+  def test_exact_channel_candidate_accepts_full_push_or_original_pr_proof(self):
+    for event_name in ("push", "pull_request"):
+      with self.subTest(event=event_name):
+        self.consume_source(event_name)
+
+  def test_channel_rejects_missing_render_and_skipped_safety_gate(self):
+    with self.assertRaisesRegex(RuntimeError, "render scope"):
+      self.consume_source("pull_request", required_render=True, recorded_render=False)
+    with self.assertRaisesRegex(RuntimeError, "complete full Linux validation"):
+      self.consume_source("push", skipped="Run safety and vehicle regression tests")
+    with self.assertRaisesRegex(RuntimeError, "did not complete required step"):
+      self.consume_source("push", skipped="Store Linux verification inputs")
+
+  def consume_source(self, event_name, required_render=True, recorded_render=True, skipped=None):
+    fixture = EvaluateReuseTests()
+    fixture.setUp()
+    base = "base-commit"
+    head = self.snapshot if event_name == "push" else "source-head"
+    pr = fixture.target["source_pr"]
+    fixture.source_run.update(event=event_name, head_sha=head, head_branch="dev-source",
+                              created_at=dt.datetime.now(dt.timezone.utc).isoformat())
+    fixture.evidence.update(event=event_name, head_sha=head, test_sha=head, head_tree_sha="product-tree",
+                            base_tree_sha="base-tree", target_base_sha=base, render_required=recorded_render,
+                            workflow_blob=self.policy[validation_reuse.WORKFLOW_PATH],
+                            policy_base_hashes=self.policy, policy_test_hashes=self.policy)
+    if event_name == "push":
+      fixture.evidence["pr_number"] = None
+    names = ({step["name"] for step in fixture.source_job["steps"]}
+             | {dev for dev, _ in validation_reuse.CHANNEL_STEP_PAIRS} | set(validation_reuse.CHANNEL_SOURCE_STEPS)
+             | {"Install headless raylib and screenshot dependencies"})
+    fixture.source_job["steps"] = [
+      {"name": name, "status": "completed", "conclusion": "skipped" if name == skipped else "success"} for name in names
+    ]
+    refs = {f"{head}^{{tree}}": "product-tree", f"{base}^{{tree}}": "base-tree", f"{self.snapshot}^1": base}
+    with (mock.patch.dict(os.environ, self.env, clear=True),
+          mock.patch.object(validation_reuse, "_git", side_effect=refs.__getitem__),
+          mock.patch.object(validation_reuse, "_blob_map", return_value=self.policy),
+          mock.patch.object(validation_reuse, "_channel_source_pr", return_value=(pr, base)),
+          mock.patch.object(validation_reuse, "_channel_source_run", return_value=fixture.source_run),
+          mock.patch.object(validation_reuse, "_artifact_record", return_value=(fixture.evidence, fixture.artifact)),
+          mock.patch.object(validation_reuse, "_channel_render_required", return_value=required_render),
+          mock.patch.object(validation_reuse, "_gh_api", return_value={"jobs": [fixture.source_job]}) as api):
+      validation_reuse._validate_channel_source(self.repo, self.main_sha, self.snapshot, "product-tree", self.policy, event_name)
+    api.assert_called_once_with(f"repos/{self.repo}/actions/runs/101/attempts/1/jobs?per_page=100")
+
+  def test_channel_rejects_moved_dev_ref_and_different_full_git_tree(self):
+    args = argparse.Namespace(candidate_sha=self.candidate, dev_snapshot_sha=self.snapshot)
+    refs = {f"{sha}^{{commit}}": sha for sha in (self.main_sha, self.candidate, self.snapshot)}
+    refs.update({"HEAD": self.candidate, f"{self.candidate}^{{tree}}": "a", f"{self.snapshot}^{{tree}}": "b"})
+    branch = {"protected": True, "commit": {"sha": "new-tip"}}
+    with (mock.patch.dict(os.environ, self.env, clear=True),
+          mock.patch.object(validation_reuse, "_git", side_effect=refs.__getitem__),
+          mock.patch.object(validation_reuse, "_gh_api", return_value=branch)):
+      with self.assertRaisesRegex(RuntimeError, "no longer the protected"):
+        validation_reuse._validate_channel(args)
+      branch["commit"]["sha"] = self.snapshot
+      with self.assertRaisesRegex(RuntimeError, "full tree"):
+        validation_reuse._validate_channel(args)
+      refs[f"{self.snapshot}^{{tree}}"] = "a"
+      with mock.patch.object(validation_reuse, "_blob_map", side_effect=[{"tool": "dev"}, {"tool": "changed"}]):
+        with self.assertRaisesRegex(RuntimeError, "shared validation inputs differ"):
+          validation_reuse._validate_channel(args)
+
+  def test_push_failure_or_missing_full_evidence_never_falls_back_to_older_pr(self):
+    args = argparse.Namespace(candidate_sha=self.candidate, dev_snapshot_sha=self.snapshot)
+    refs = {f"{sha}^{{commit}}": sha for sha in (self.main_sha, self.candidate, self.snapshot)}
+    refs.update({"HEAD": self.candidate, f"{self.candidate}^{{tree}}": "a", f"{self.snapshot}^{{tree}}": "a"})
+    push = dict(id=42, run_attempt=1, head_branch="dev-source", workflow_id=validation_reuse.DEV_WORKFLOW_ID,
+                path=validation_reuse.WORKFLOW_PATH, head_repository={"full_name": self.repo})
+    steps = [{"name": "Build Linux targets", "conclusion": "success"}]
+    api = {"protected": True, "commit": {"sha": self.snapshot},
+           "jobs": [{"name": validation_reuse.FULL_JOB_NAME, "conclusion": "success", "steps": steps}]}
+    with (mock.patch.dict(os.environ, self.env, clear=True),
+          mock.patch.object(validation_reuse, "_git", side_effect=refs.__getitem__),
+          mock.patch.object(validation_reuse, "_gh_api", return_value=api),
+          mock.patch.object(validation_reuse, "_blob_map", return_value=self.policy),
+          mock.patch.object(validation_reuse, "_verify_channel_commands"),
+          mock.patch.object(validation_reuse, "_channel_source_run", side_effect=RuntimeError("failed push")) as lookup,
+          mock.patch.object(validation_reuse, "_validate_channel_source", side_effect=RuntimeError("missing proof")) as verify):
+      with self.assertRaisesRegex(RuntimeError, "failed push"):
+        validation_reuse._validate_channel(args)
+      verify.assert_not_called()
+      lookup.side_effect = None
+      lookup.return_value = push
+      with self.assertRaisesRegex(RuntimeError, "missing proof"):
+        validation_reuse._validate_channel(args)
+      verify.assert_called_once_with(self.repo, self.main_sha, self.snapshot, "a", self.policy, "push")
+      steps[0]["conclusion"] = "skipped"
+      with self.assertRaisesRegex(RuntimeError, "expected exactly one"):
+        validation_reuse._validate_channel(args)
+      for name in ("Verify complete Linux checks for the identical merged tree", "Static analysis",
+                   "Run narupilot documentation and automation regression checks"):
+        steps.append({"name": name, "conclusion": "success"})
+      for name in ("Record full Linux verification inputs", "Run unit and integration tests", "Run safety and vehicle regression tests"):
+        steps.append({"name": name, "conclusion": "skipped"})
+      verify.side_effect = None
+      self.assertTrue(validation_reuse._validate_channel(args))
+      self.assertEqual(verify.call_args.args[-1], "pull_request")
+
+  def test_channel_rejects_different_linux_test_command(self):
+    dev = {"runs-on": "ubuntu-24.04", "steps": [{"name": name, "run": "command"} for name, _ in validation_reuse.CHANNEL_STEP_PAIRS]}
+    main = {"runs-on": "ubuntu-24.04", "steps": [{"name": name, "run": "command"} for _, name in validation_reuse.CHANNEL_STEP_PAIRS]}
+    with mock.patch.object(validation_reuse, "_channel_workflow_job", side_effect=[({}, dev), ({}, main)]):
+      validation_reuse._verify_channel_commands(self.snapshot, self.main_sha)
+    main["steps"][-1]["run"] = "changed command"
+    with mock.patch.object(validation_reuse, "_channel_workflow_job", side_effect=[({}, dev), ({}, main)]):
+      with self.assertRaisesRegex(RuntimeError, "validation commands differ"):
+        validation_reuse._verify_channel_commands(self.snapshot, self.main_sha)
+
+  def test_channel_resolves_only_one_identical_publisher_merge(self):
+    publisher = {"head": {"sha": "candidate", "ref": "narupilot-publish-dev-candidate"}, "base": {"ref": "dev-source"}}
+    original = {"head": {"sha": "source", "ref": "codex/source"}, "base": {"ref": "dev-source"}}
+    with (mock.patch.object(validation_reuse, "_run", side_effect=["original-merge candidate", "base source"]),
+          mock.patch.object(validation_reuse, "_pull_request_for_commit", side_effect=[publisher, original]),
+          mock.patch.object(validation_reuse, "_git", return_value="tree")):
+      self.assertEqual(validation_reuse._channel_source_pr(self.repo, self.snapshot, "tree"), (original, "base"))
+    with (mock.patch.object(validation_reuse, "_run", return_value="original-merge candidate"),
+          mock.patch.object(validation_reuse, "_pull_request_for_commit", return_value=publisher),
+          mock.patch.object(validation_reuse, "_git", return_value="changed-tree")):
+      with self.assertRaisesRegex(RuntimeError, "publisher PR changed"):
+        validation_reuse._channel_source_pr(self.repo, self.snapshot, "tree")
+
+  def test_record_accepts_only_exact_protected_push(self):
+    branch = "refs/heads/dev-source"
+    event = {"ref": branch, "before": "base", "after": self.snapshot}
+    run = {
+      "event": "push", "head_branch": "dev-source", "head_sha": self.snapshot, "run_attempt": 1,
+      "repository": {"full_name": self.repo}, "head_repository": {"full_name": self.repo},
+      "workflow_id": validation_reuse.DEV_WORKFLOW_ID, "path": validation_reuse.WORKFLOW_PATH,
+    }
+    refs = {"HEAD": self.snapshot, "HEAD^1": "base", f"{self.snapshot}^{{tree}}": "tree", "base^{tree}": "base-tree"}
+    env = {**self.env, "GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": "event.json", "GITHUB_RUN_ID": "101",
+           "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REF": branch, "GITHUB_SHA": self.snapshot}
+    with (tempfile.TemporaryDirectory() as tmp,
+          mock.patch.dict(os.environ, env, clear=True),
+          mock.patch.object(validation_reuse, "_event", return_value=event),
+          mock.patch.object(validation_reuse, "_gh_api", return_value=run),
+          mock.patch.object(validation_reuse, "_git", side_effect=refs.__getitem__),
+          mock.patch.object(validation_reuse, "_blob_map", return_value=self.policy)):
+      output = Path(tmp) / "evidence.json"
+      validation_reuse._record(argparse.Namespace(output=output))
+      evidence = json.loads(output.read_text())
+      self.assertEqual((evidence["event"], evidence["pr_number"], evidence["head_sha"]), ("push", None, self.snapshot))
+      event["before"] = "not-first-parent"
+      with self.assertRaisesRegex(RuntimeError, "first parent"):
+        validation_reuse._record(argparse.Namespace(output=output))
+
+
 class TargetCommitTests(unittest.TestCase):
   def git(self, repo: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, check=True, text=True, capture_output=True).stdout.strip()
@@ -314,7 +484,7 @@ class TargetCommitTests(unittest.TestCase):
         "repos/narupilot/narupilot/actions/runs/202": {"id": 202, "workflow_id": 445609327,
           "path": workflow_path, "repository": {"full_name": "narupilot/narupilot"}},
         "repos/narupilot/narupilot/commits/" + merge_sha + "/pulls?per_page=100": [pr],
-        "repos/narupilot/narupilot/actions/workflows/445609327/runs?event=pull_request&per_page=100":
+        f"repos/narupilot/narupilot/actions/workflows/445609327/runs?event=pull_request&head_sha={head_sha}&per_page=100":
           {"workflow_runs": [source_run]},
         "repos/narupilot/narupilot/actions/runs/101/artifacts?per_page=100": {"artifacts": [artifact]},
         "repos/narupilot/narupilot/pulls/80": pr,

@@ -17,15 +17,19 @@
 - [ ] 차량 제어 연구로 차종별 레버 우선권, 순정 램프 상태, 요청 종료 시 제어권 반환, SPAS 지원과 안전 허용 범위 확인. #77은 독립 검증 전까지 초안 유지
 - [ ] [조향각 소스 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-source.md)의 차종별 신호 검증과 실기기 시험 범위 결정
 
-## CI 및 배포 최적화 · 보류
+## CI 및 배포 최적화 · 진행 중
 
 - [x] [PR #90](https://github.com/narupilot/narupilot/pull/90) 검증 증거 회귀 테스트 병합. [후속 실행](https://github.com/narupilot/narupilot/actions/runs/49486901025)에서 동일 제품 재빌드·재게시 없음
 - [x] [PR #89 병합 후 CI](https://github.com/narupilot/narupilot/actions/runs/48968348701) 성공 확인
-- [ ] 동일 트리에서 [검증 기록](https://github.com/narupilot/narupilot/actions/runs/48968442764)을 재사용하고 입력이 달라지면 전체 검증하는지 확인
+- [x] 동일 트리에서 [검증 기록](https://github.com/narupilot/narupilot/actions/runs/48968442764)을 재사용하고 입력이 달라지면 전체 검증하는지 확인. [#109 병합 후 CI](https://github.com/narupilot/narupilot/actions/runs/49478991171)와 [게시 PR CI](https://github.com/narupilot/narupilot/actions/runs/49482550988)는 원본 검증을 재사용했습니다. 후보 Linux 경로의 신규 계약은 별도 검증 대상입니다.
 - [ ] [브랜치 이동으로 중단된 게시 복구](https://github.com/narupilot/narupilot/actions/runs/48968284207)가 중복 게시 없이 끝나는지 확인
 - [ ] [ARM64 캐시 키 수정](https://github.com/narupilot/narupilot/pull/87) 이후 실제 빌드에서 저장과 복원 검증
 
 ### 성능 측정
+
+[기준 실행](https://github.com/narupilot/narupilot/actions/runs/49480200562)에서 Linux 509초와 ARM64 367초가 병렬 실행됐고 게시 PR 검사·병합을 포함한 최종 게시 작업은 230초였습니다. [#109](https://github.com/narupilot/narupilot/pull/109) 병합부터 dev ref 검증까지는 첫 빌드 실패와 운영 수정 대기를 포함해 28분 9초가 걸렸습니다. [동일 커밋 캐시 대조 실행](https://github.com/narupilot/narupilot/actions/runs/49491232872)은 설치용 게시를 수행하지 않습니다. 같은 `b5218014`의 전체 Linux 검사에서 캐시 미사용 402초, 캐시 사용 316초가 걸렸습니다. 모델 대상은 15초와 1초, 일반 빌드는 159초와 4초였습니다. [ARM64 대조 실행](https://github.com/narupilot/narupilot/actions/runs/49492097962)은 기존 dev 후보를 사용했습니다. ARM64 캐시 미사용은 159초, LFS·AGNOS 적중은 206초였습니다. LFS 직접 확보와 복구 분리, uv 임시 디렉터리 권한 정정 후 [같은 후보를 다시 측정](https://github.com/narupilot/narupilot/actions/runs/49493160058)한 결과는 190초와 198초입니다. 캐시 사용 시 서브모듈·캐시·LFS 준비가 51초에서 40초로 줄었습니다. AGNOS만 적중했고 SCons는 새 워크플로 키에 맞는 항목이 없었으며 uv는 빈 캐시를 거부했습니다. 이 측정에는 최종 게시 PR과 배포가 포함되지 않습니다. [이전 제품 입력별 비교](https://github.com/narupilot/narupilot/actions/runs/49493551325)는 당시 승인 기준선과 당시 문서 참조를 사용합니다.
+
+- [x] [개발 CI](https://github.com/narupilot/narupilot/pull/116)와 [운영 절차](docs/operations.md)에서 검증 증거와 캐시의 적용 범위 구분
 
 - [ ] 동일 입력, 문서, UI·Python, 네이티브 코드, 모델 변경별 빌드 범위 비교
 - [ ] 신규 기준선, 연속 병합, 빌드 중 브랜치 이동 시 최신 후보만 게시되는지 검증
