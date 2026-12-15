@@ -5,10 +5,11 @@ Licensed under the MIT License; see LICENSE.md.
 """
 import json
 
-from opendbc.car.structs import car
 from opendbc.sunnypilot.car.interfaces import has_bsm
 from openpilot.common.basedir import BASEDIR
-from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
+from openpilot.selfdrive.ui.mici.layouts.settings import vehicle_policy as policy
+from openpilot.selfdrive.ui.mici.layouts.settings.driving import LaneWarningButton, PersonalityButton, initial_speed_button
+from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedPicker
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigToggle, GreyBigButton
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -24,27 +25,8 @@ def steering_angle_preference(value: str | None) -> str:
   return value if value in STEERING_ANGLE_SOURCES else "SAS"
 
 
-def offroad():
-  return ui_state.is_offroad() and not ui_state.ignition and not ui_state.engaged
-
-
-def torque_allowed():
-  cp = ui_state.CP
-  return cp is not None and cp.steerControlType == car.CarParams.SteerControlType.torque
-
-
-def has_cruise_control():
-  return ui_state.CP is not None and ui_state.CP_SP is not None and (ui_state.has_longitudinal_control or ui_state.has_icbm)
-
-
-def custom_acc_allowed():
-  cp = ui_state.CP
-  return cp is not None and has_cruise_control() and ((ui_state.has_longitudinal_control and not cp.pcmCruise) or ui_state.has_icbm)
-
-
-def assist_allowed():
-  cp = ui_state.CP
-  return cp is not None and has_cruise_control() and cp.brand != "rivian" and not (cp.brand == "tesla" and ui_state.is_sp_release)
+def available():
+  return True
 
 
 def param_on(key):
@@ -86,7 +68,7 @@ def source_status():
 
 
 class SettingToggle(BigToggle):
-  def __init__(self, title, key, allowed=offroad, description="", integer=False):
+  def __init__(self, title, key, allowed=available, description="", integer=False):
     self._key = key
     self._allowed = allowed
     self._integer = integer
@@ -107,7 +89,7 @@ class SettingToggle(BigToggle):
 
 
 class SettingChoice(BigButton):
-  def __init__(self, title, key, options, allowed=offroad, option_allowed=lambda _: True, description=""):
+  def __init__(self, title, key, options, allowed=available, option_allowed=lambda _: True, description=""):
     super().__init__(title, "", description=description)
     self._key = key
     self._choices = options
@@ -132,7 +114,8 @@ class SettingChoice(BigButton):
       return
     page = NavScroller()
     for label, value in self._choices:
-      button = BigButton(label, "")
+      selected = ui_state.params.get(self._key, return_default=True) == value
+      button = BigButton(label, "", gui_app.texture("icons_mici/settings/device/up_to_date.png", 64, 64) if selected else None)
       button.set_enabled(lambda v=value: self._allowed() and self._option_allowed(v))
       button.set_click_callback(lambda v=value: self._select(page, v))
       page._scroller.add_widgets([button])
@@ -149,7 +132,7 @@ class SettingChoice(BigButton):
 
 
 class SettingMultiChoice(BigMultiToggle):
-  def __init__(self, title, key, choices, allowed=offroad, description=""):
+  def __init__(self, title, key, choices, allowed=available, description=""):
     self._key = key
     self._choices = choices
     self._allowed = allowed
@@ -186,7 +169,7 @@ class SettingMultiChoice(BigMultiToggle):
 
 
 class SettingRange(BigButton):
-  def __init__(self, title, key, low, high, step=1, scale=1, allowed=offroad, suffix=lambda: "", description=""):
+  def __init__(self, title, key, low, high, step=1, scale=1, allowed=available, suffix=lambda: "", description=""):
     super().__init__(title, "", description=description)
     self._key = key
     self._low, self._high, self._step, self._scale = low, high, step, scale
@@ -211,30 +194,24 @@ class SettingRange(BigButton):
   def _open(self):
     if not self._allowed():
       return
-    page = NavScroller()
-    lower = BigButton("decrease", self.get_value())
-    upper = BigButton("increase", self.get_value())
-    lower.set_enabled(lambda: self._allowed() and self._number() > self._low)
-    upper.set_enabled(lambda: self._allowed() and self._number() < self._high)
+    def read():
+      values = list(range(self._low, self._high + 1, self._step))
+      return values, min(range(len(values)), key=lambda i: abs(values[i] - self._number()))
 
-    def change(direction):
-      if self._allowed():
-        number = max(self._low, min(self._high, self._number() + direction * self._step))
-        value = number if self._scale == 1 else number / self._scale
-        ui_state.params.put(self._key, value, block=True)
-        self._refresh()
-        lower.set_value(self.get_value())
-        upper.set_value(self.get_value())
+    unit = self._suffix()
+    def save(number):
+      if self._allowed() and self._suffix() == unit and self._low <= number <= self._high:
+        ui_state.params.put(self._key, number if self._scale == 1 else number / self._scale, block=True)
 
-    lower.set_click_callback(lambda: change(-1))
-    upper.set_click_callback(lambda: change(1))
-    page._scroller.add_widgets([lower, upper])
-    gui_app.push_widget(page)
+    picker = InitialCruiseSpeedPicker(self._refresh, options=read, save=save,
+                                      allowed=lambda: self._allowed() and self._suffix() == unit,
+                                      display=lambda n: f"{n / self._scale:g}", unit=lambda: unit.strip() or self.text)
+    gui_app.push_widget(picker)
 
 
-def submenu(title, page, allowed=lambda: True, icon=None):
-  button = BigButton(title, "", icon)
-  button.set_enabled(allowed)
+def submenu(title, page, description, icon=None, visible=available):
+  button = BigButton(title, "", icon, description=description)
+  button.set_visible(visible)
   button.set_click_callback(lambda: gui_app.push_widget(page))
   return button
 
@@ -244,101 +221,157 @@ class VehicleSettingsPage(NavScroller):
     super().show_event()
     ui_state.update_params()
 
+  def children(self, visible, *widgets):
+    for widget in widgets:
+      widget.set_visible(visible)
+    self._scroller.add_widgets(list(widgets))
+
 
 class MadsPage(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
+    def enabled():
+      return param_on("Mads")
 
     def allowed():
-      return offroad() and ui_state.CP is not None and param_on("Mads") and not MadsSettingsLayout._mads_limited_settings()
+      return enabled() and policy.offroad(ui_state) and not MadsSettingsLayout._mads_limited_settings()
 
-    steering_mode = SettingChoice("steering mode on brake", "MadsSteeringMode",
-                                  [("remain active", 0), ("pause", 1), ("disengage", 2)], allowed)
-    self._scroller.add_widgets([
-      SettingToggle("toggle with main cruise", "MadsMainCruiseAllowed", allowed),
-      SettingToggle("unified engagement mode", "MadsUnifiedEngagementMode", allowed),
-      steering_mode,
-    ])
+    self._scroller.add_widget(SettingToggle("modular assistive driving system", "Mads", lambda: policy.offroad(ui_state),
+                                           "Separate lateral assistance from cruise engagement. Disable for stock sunnypilot engagement."))
+    notice = GreyBigButton("", "Limited MADS: unified engagement, disengage on brake")
+    notice.set_visible(lambda: enabled() and MadsSettingsLayout._mads_limited_settings())
+    self._scroller.add_widget(notice)
+    self.children(enabled,
+                  SettingToggle("toggle with main cruise", "MadsMainCruiseAllowed", allowed,
+                                "Use the main cruise switch to toggle automatic lane centering."),
+                  SettingToggle("unified engagement mode", "MadsUnifiedEngagementMode", allowed,
+                                "Engage lateral and longitudinal control together."),
+                  SettingChoice("steering mode on brake", "MadsSteeringMode",
+                                [("remain active", 0), ("pause", 1), ("disengage", 2)], allowed,
+                                description="Choose how automatic lane centering behaves when you press the brake pedal."))
+
+  def show_event(self):
+    super().show_event()
+    if policy.offroad(ui_state) and param_on("Mads") and MadsSettingsLayout._mads_limited_settings():
+      ui_state.params.remove("MadsMainCruiseAllowed")
+      ui_state.params.put_bool("MadsUnifiedEngagementMode", True, block=True)
+      ui_state.params.put("MadsSteeringMode", 2, block=True)
 
 
 class LaneChangePage(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
-
-    def bsm_allowed():
-      cp = ui_state.CP
-      return offroad() and cp is not None and has_bsm(cp, ui_state.CP_SP) and ui_state.params.get("AutoLaneChangeTimer", return_default=True) > 0
-
-    auto_lane_change = SettingChoice("auto lane change by blinker", "AutoLaneChangeTimer",
-                                     [("off", -1), ("nudge", 0), ("nudgeless", 1), ("0.5 s", 2), ("1 s", 3),
-                                      ("2 s", 4), ("3 s", 5)],
-                                     description="Only use the blinker when traffic and road conditions permit.")
     self._scroller.add_widgets([
-      auto_lane_change,
-      SettingToggle("delay with blind spot", "AutoLaneChangeBsmDelay", bsm_allowed),
-      SettingToggle("block road edge", "RoadEdgeLaneChangeEnabled"),
+      SettingChoice("auto lane change by blinker", "AutoLaneChangeTimer",
+                    [("off", -1), ("nudge", 0), ("nudgeless", 1), ("0.5 s", 2), ("1 s", 3), ("2 s", 4), ("3 s", 5)],
+                    description="Set a delay for automatic lane changes. A timer needs no steering nudge. Default is Nudge. "+
+                                "Only use the blinker when traffic and road conditions permit."),
+      SettingToggle("delay with blind spot", "AutoLaneChangeBsmDelay",
+                    lambda: policy.bsm_delay_allowed(ui_state, ui_state.params.get("AutoLaneChangeTimer", return_default=True)),
+                    "Delay lane changes when blind spot monitoring detects an obstructing vehicle."),
+      SettingToggle("block road edge", "RoadEdgeLaneChangeEnabled",
+                    description="Block the lane change if the model sees a road edge on your signaled side."),
     ])
+
+  def show_event(self):
+    super().show_event()
+    if ui_state.CP is not None and not has_bsm(ui_state.CP, ui_state.CP_SP) and param_on("AutoLaneChangeBsmDelay"):
+      ui_state.params.remove("AutoLaneChangeBsmDelay")
+
+
+class BlinkerPage(VehicleSettingsPage):
+  def __init__(self):
+    super().__init__()
+    def enabled():
+      return param_on("BlinkerPauseLateralControl")
+
+    self._scroller.add_widget(SettingToggle("pause lateral control with blinker", "BlinkerPauseLateralControl", integer=True,
+                                           description="Pause lateral control with the blinker below the selected speed."))
+    self.children(enabled,
+                  SettingRange("minimum pause speed", "BlinkerMinLateralControlSpeed", 0, 255, 5, allowed=enabled,
+                               suffix=lambda: " km/h" if ui_state.is_metric else " mph", description="Speed threshold for blinker pause."),
+                  SettingRange("post-blinker delay", "BlinkerLateralReengageDelay", 0, 10, allowed=enabled,
+                               suffix=lambda: " s", description="Delay before lateral control resumes after the turn signal ends."))
+
+
+def torque_selected():
+  return policy.torque_allowed(ui_state) and param_on("EnforceTorqueControl") and not param_on("NeuralNetworkLateralControl")
 
 
 class TorquePage(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
-
     def allowed():
-      return offroad() and torque_allowed() and param_on("EnforceTorqueControl")
+      return torque_selected() and policy.offroad(ui_state)
 
     def custom():
-      return allowed() and param_on("CustomTorqueParams")
+      return torque_selected() and param_on("CustomTorqueParams")
+
+    def live():
+      return policy.torque_values_allowed(ui_state, custom(), param_on("TorqueParamsOverrideEnabled"))
 
     with open(BASEDIR + "/openpilot/sunnypilot/selfdrive/controls/lib/latcontrol_torque_versions.json") as f:
       versions = json.load(f)
     choices = [("default (v1.0)", None)] + [(label, float(info["version"])) for label, info in versions.items()]
-    tune_version = SettingMultiChoice("torque tune version", "TorqueControlTune", choices, allowed)
     self._scroller.add_widgets([
-      SettingToggle("lateral jerk torque controller", "LateralJerkTorqueController",
-                    lambda: allowed() and not param_on("NeuralNetworkLateralControl")),
-      tune_version,
-      SettingToggle("self-tune", "LiveTorqueParamsToggle", allowed),
-      SettingToggle("less restrictive self-tune", "LiveTorqueParamsRelaxedToggle",
-                    lambda: allowed() and param_on("LiveTorqueParamsToggle")),
-      SettingToggle("enable custom tuning", "CustomTorqueParams", allowed),
-      SettingToggle("manual real-time tuning", "TorqueParamsOverrideEnabled", custom),
-      SettingRange("lateral acceleration factor", "TorqueParamsOverrideLatAccelFactor", 1, 500, scale=100, allowed=custom),
-      SettingRange("friction", "TorqueParamsOverrideFriction", 1, 100, scale=100, allowed=custom),
+      SettingMultiChoice("torque tune version", "TorqueControlTune", choices, torque_selected, "Choose the torque control tune version."),
+      SettingToggle("lateral jerk torque controller", "LateralJerkTorqueController", allowed, "Look ahead to reduce abrupt steering corrections."),
+      SettingToggle("self-tune", "LiveTorqueParamsToggle", allowed, "Learn torque parameters for cars without default torque control."),
+    ])
+    self.children(lambda: param_on("LiveTorqueParamsToggle"),
+                  SettingToggle("less restrictive self-tune", "LiveTorqueParamsRelaxedToggle",
+                                lambda: allowed() and param_on("LiveTorqueParamsToggle"), "Allow more forgiving self-tune learning."))
+    self._scroller.add_widget(SettingToggle("enable custom tuning", "CustomTorqueParams", allowed,
+                                           "Override offline acceleration factor and friction. Manual real-time tuning applies the values live."))
+    self.children(custom,
+                  SettingToggle("manual real-time tuning", "TorqueParamsOverrideEnabled", lambda: custom() and allowed(),
+                                "Use fixed values instead of values learned by Self-Tune."),
+                  SettingRange("lateral acceleration factor", "TorqueParamsOverrideLatAccelFactor", 1, 500, scale=100, allowed=live,
+                               suffix=lambda: " m/s²", description="Custom lateral acceleration factor. Manual override applies changes live."),
+                  SettingRange("friction", "TorqueParamsOverrideFriction", 1, 100, scale=100, allowed=live,
+                               description="Custom steering friction. Manual override applies changes live."))
+
+  def _update_state(self):
+    super()._update_state()
+    if not param_on("LiveTorqueParamsToggle") and param_on("LiveTorqueParamsRelaxedToggle"):
+      ui_state.params.remove("LiveTorqueParamsRelaxedToggle")
+
+
+class LateralPage(VehicleSettingsPage):
+  def __init__(self):
+    super().__init__()
+    def editable():
+      return policy.offroad(ui_state) and policy.torque_allowed(ui_state)
+
+    self._scroller.add_widgets([
+      SettingToggle("enforce torque lateral control", "EnforceTorqueControl",
+                    lambda: editable() and (param_on("EnforceTorqueControl") or not param_on("NeuralNetworkLateralControl")),
+                    "Enforce torque lateral control. Turn off neural network lateral control first."),
+      SettingToggle("neural network lateral control", "NeuralNetworkLateralControl",
+                    lambda: editable() and (param_on("NeuralNetworkLateralControl") or
+                                            not (param_on("EnforceTorqueControl") or param_on("LateralJerkTorqueController"))),
+                    "Use neural network lateral control. Incompatible with torque override and lateral jerk control."),
+      submenu("torque tuning", TorquePage(), "Advanced torque controller settings.", visible=torque_selected),
     ])
 
 
 class SteeringLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
-    source = SettingChoice("steering angle source", STEERING_ANGLE_SOURCE_PARAM,
+    source = SettingMultiChoice("steering angle source", STEERING_ANGLE_SOURCE_PARAM,
                            [(value, value) for value in STEERING_ANGLE_SOURCES],
                            source_change_allowed,
                            description="Experimental. Disengage lateral control to change. MDPS requires prior stationary MDPS validation.")
     source.set_visible(source_menu_visible)
     self._source_notice = GreyBigButton("", source_status())
     self._source_notice.set_visible(source_menu_visible)
-    min_speed = SettingRange("minimum blinker pause speed", "BlinkerMinLateralControlSpeed", 0, 255, 5,
-                             suffix=lambda: " km/h" if ui_state.is_metric else " mph")
-    delay = SettingRange("post-blinker delay", "BlinkerLateralReengageDelay", 0, 10, suffix=lambda: " s")
-    min_speed.set_visible(lambda: param_on("BlinkerPauseLateralControl"))
-    delay.set_visible(lambda: param_on("BlinkerPauseLateralControl"))
     self._scroller.add_widgets([
-      source,
-      self._source_notice,
-      SettingToggle("modular assistive driving system", "Mads", lambda: offroad() and ui_state.CP is not None),
-      submenu("customize MADS", MadsPage(), lambda: offroad() and param_on("Mads")),
-      submenu("customize lane change", LaneChangePage()),
-      SettingToggle("pause lateral control with blinker", "BlinkerPauseLateralControl", integer=True),
-      min_speed,
-      delay,
-      SettingToggle("enforce torque lateral control", "EnforceTorqueControl",
-                    lambda: offroad() and torque_allowed() and not param_on("NeuralNetworkLateralControl")),
-      submenu("customize torque params", TorquePage(), lambda: torque_allowed() and param_on("EnforceTorqueControl")),
-      SettingToggle("neural network lateral control", "NeuralNetworkLateralControl",
-                    lambda: offroad() and torque_allowed() and not param_on("EnforceTorqueControl")
-                    and not param_on("LateralJerkTorqueController")),
-      SettingToggle("lane departure warnings", "IsLdwEnabled"),
+      source, self._source_notice,
+      submenu("MADS", MadsPage(), "Modular Assistive Driving System and brake behavior."),
+      submenu("lane change", LaneChangePage(), "Automatic lane changes, blind spots and road edges."),
+      submenu("blinker control", BlinkerPage(), "Pause lateral control when signaling."),
+      submenu("lateral control", LateralPage(), "Select and configure the steering controller."),
+      LaneWarningButton(),
     ])
 
   def _update_state(self):
@@ -348,56 +381,99 @@ class SteeringLayoutMici(VehicleSettingsPage):
       self._source_notice.set_value(status)
 
 
+class SmartCruisePage(VehicleSettingsPage):
+  def __init__(self):
+    super().__init__()
+    def allowed():
+      return policy.has_cruise_control(ui_state)
+
+    self._scroller.add_widgets([
+      SettingToggle("smart cruise control - vision", "SmartCruiseControlVision", allowed,
+                    "Use vision path predictions to estimate the appropriate speed through turns ahead."),
+      SettingToggle("smart cruise control - map", "SmartCruiseControlMap", allowed,
+                    "Use map data to estimate the appropriate speed through turns ahead."),
+    ])
+
+
+class IncrementPage(VehicleSettingsPage):
+  def __init__(self):
+    super().__init__()
+    def allowed():
+      return policy.offroad(ui_state) and policy.custom_acc_allowed(ui_state)
+
+    def enabled():
+      return param_on("CustomAccIncrementsEnabled")
+
+    self._scroller.add_widget(SettingToggle("custom ACC speed increments", "CustomAccIncrementsEnabled", allowed,
+                                           "Customize cruise button increments with supported longitudinal or cruise button control."))
+    self.children(enabled,
+                  SettingRange("short press increment", "CustomAccShortPressIncrement", 1, 10, allowed=lambda: enabled() and allowed(),
+                               description="Speed adjustment for one short cruise button press."),
+                  SettingMultiChoice("long press increment", "CustomAccLongPressIncrement", [("1", 1), ("5", 5), ("10", 10)],
+                                     lambda: enabled() and allowed(), "Speed adjustment for a long cruise button press."))
+
+
+class SpeedLimitPage(VehicleSettingsPage):
+  def __init__(self):
+    super().__init__()
+    def offset():
+      return ui_state.params.get("SpeedLimitOffsetType") in (1, 2)
+
+    def unit():
+      return "%" if ui_state.params.get("SpeedLimitOffsetType") == 2 else (" km/h" if ui_state.is_metric else " mph")
+
+    self._scroller.add_widgets([
+      SettingChoice("speed limit mode", "SpeedLimitMode", [("off", 0), ("info", 1), ("warning", 2), ("assist", 3)],
+                    option_allowed=lambda value: value != 3 or policy.assist_allowed(ui_state),
+                    description="Show the speed limit, warn when exceeding it, or assist with speed control on supported vehicles."),
+      SettingChoice("speed limit source", "SpeedLimitPolicy", [("car only", 0), ("map only", 1), ("car priority", 2),
+                                                              ("map priority", 3), ("combined", 4)],
+                    description="Choose vehicle or map data, a preferred source with fallback, or combined limits."),
+      SettingMultiChoice("speed limit offset", "SpeedLimitOffsetType", [("off", 0), ("fixed", 1), ("percent", 2)],
+                         description="Adjust the limit by a fixed speed or a percentage."),
+    ])
+    self.children(offset, SettingRange("speed limit offset value", "SpeedLimitValueOffset", -30, 30, allowed=offset, suffix=unit,
+                                       description="Amount added to the speed limit. Negative values reduce the target."))
+
+  def _update_state(self):
+    super()._update_state()
+    if ui_state.CP is not None and ui_state.CP_SP is not None and not policy.assist_allowed(ui_state):
+      if ui_state.params.get("SpeedLimitMode") == 3:
+        ui_state.params.put("SpeedLimitMode", 2, block=True)
+
+
 class CruiseLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
-    initial = InitialCruiseSpeedButton()
-    initial.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
-    initial.set_enabled(offroad)
-    self._initial_speed = initial
-    personality = SettingMultiChoice("driving personality", "LongitudinalPersonality",
-                                     [("aggressive", 0), ("standard", 1), ("relaxed", 2)],
-                                     lambda: offroad() and ui_state.has_longitudinal_control)
-    long_press = SettingMultiChoice("long press increment", "CustomAccLongPressIncrement", [("1", 1), ("5", 5), ("10", 10)],
-                                    lambda: offroad() and custom_acc_allowed() and param_on("CustomAccIncrementsEnabled"))
-    speed_limit_mode = SettingChoice("speed limit assist mode", "SpeedLimitMode",
-                                     [("off", 0), ("info", 1), ("warning", 2), ("assist", 3)],
-                                     option_allowed=lambda value: value != 3 or assist_allowed())
-    speed_limit_source = SettingChoice("speed limit source", "SpeedLimitPolicy",
-                                       [("car only", 0), ("map only", 1), ("car priority", 2),
-                                        ("map priority", 3), ("combined", 4)])
-    speed_limit_offset = SettingMultiChoice("speed limit offset", "SpeedLimitOffsetType",
-                                            [("off", 0), ("fixed", 1), ("percent", 2)])
+    self._initial_speed = initial_speed_button()
     self._scroller.add_widgets([
-      personality,
-      initial,
-      SettingToggle("disengage cruise on accelerator", "DisengageOnAccelerator"),
+      PersonalityButton(), self._initial_speed,
+      SettingToggle("disengage on accelerator", "DisengageOnAccelerator",
+                    description="Disengage cruise assistance when you press the accelerator pedal."),
       SettingToggle("intelligent cruise button management", "IntelligentCruiseButtonManagement",
-                    lambda: offroad() and ui_state.CP_SP is not None and ui_state.CP_SP.intelligentCruiseButtonManagementAvailable
-                    and not ui_state.has_longitudinal_control),
-      SettingToggle("smart cruise control - vision", "SmartCruiseControlVision", lambda: offroad() and has_cruise_control()),
-      SettingToggle("smart cruise control - map", "SmartCruiseControlMap", lambda: offroad() and has_cruise_control()),
-      SettingToggle("custom ACC speed increments", "CustomAccIncrementsEnabled", lambda: offroad() and custom_acc_allowed()),
-      SettingRange("short press increment", "CustomAccShortPressIncrement", 1, 10,
-                   allowed=lambda: offroad() and custom_acc_allowed() and param_on("CustomAccIncrementsEnabled")),
-      long_press,
-      speed_limit_mode,
-      speed_limit_source,
-      speed_limit_offset,
-      SettingRange("speed limit offset value", "SpeedLimitValueOffset", -30, 30,
-                   allowed=lambda: offroad() and param_on("SpeedLimitOffsetType"),
-                   suffix=lambda: "%" if ui_state.params.get("SpeedLimitOffsetType") == 2 else (" km/h" if ui_state.is_metric else " mph")),
+                    lambda: policy.offroad(ui_state) and policy.icbm_allowed(ui_state),
+                    "Manage cruise buttons on compatible vehicles without openpilot longitudinal control."),
+      submenu("smart cruise control", SmartCruisePage(), "Estimate curve speeds using vision or maps."),
+      submenu("cruise speed increments", IncrementPage(), "Change short and long button increments."),
+      submenu("speed limit", SpeedLimitPage(), "Choose mode, source and offset."),
     ])
 
   def show_event(self):
     super().show_event()
     self._initial_speed.refresh()
+    if ui_state.CP is not None and ui_state.CP_SP is not None:
+      if not policy.icbm_allowed(ui_state):
+        ui_state.params.remove("IntelligentCruiseButtonManagement")
+      if not policy.has_cruise_control(ui_state):
+        for key in ("CustomAccIncrementsEnabled", "SmartCruiseControlVision", "SmartCruiseControlMap"):
+          ui_state.params.remove(key)
 
 
 class VehicleLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
     self._scroller.add_widgets([
-      submenu("steering", SteeringLayoutMici(), icon=gui_app.texture("icons_mici/wheel.png", 64, 64)),
-      submenu("cruise", CruiseLayoutMici(), icon=gui_app.texture("icons_mici/longitudinal/speed_dial.png", 75, 64)),
+      submenu("steering", SteeringLayoutMici(), "Lateral control and steering settings.", gui_app.texture("icons_mici/wheel.png", 64, 64)),
+      submenu("cruise", CruiseLayoutMici(), "Longitudinal control and cruise settings.",
+              gui_app.texture("icons_mici/longitudinal/speed_dial.png", 75, 64)),
     ])

@@ -195,3 +195,128 @@ SAS를 선택하면 sunnypilot 차량 인터페이스의 원본 CarState를 그�
 - [`1.3.1.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.1.patch)
 - SHA-256: `433f3f8180c5dea2b86c867a2dd207f07bd3d7f501403d7f7587130b5a9073cd`
 - 원본 커밋: `53c1b0e116cd0bef5d9fa180bdea71ab624e062b`
+
+<a id="version-1-3-2"></a>
+## 버전 1.3.2
+
+### 변경 사항
+
+SunnyLink의 Toyota BSM 항목과 로그 업로드 시험이 추가된 원본에서도 재생되도록 Hyundai capability 선언과 시험 함수의 위치를 옮겼습니다.
+
+### 의존성
+
+`vehicle-ui@1.2.0`.
+
+### 안전 영향
+
+조향 신호, 오류 판정, 전환 조건 및 원격 쓰기 제한을 변경하지 않았습니다. 두 파일 모두 행의 내용과 개수가 동일합니다.
+
+### 검증 결과
+
+승인 원본 `b12d757`과 후속 staging 대응 원본 `8058a22`에 대한 격리 재생을 확인했습니다. 후속 기준선의 운영 수용과 실기기 시험은 별도입니다.
+
+### 실제 패치 파일
+
+- [`1.3.2.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.2.patch)
+- SHA-256: `27fa747fe4d792dc52d354bc07505dc17f07100f5cc9975675a635e5a0bcf565`
+- 원본 커밋: `6a026ac844260968d309ff777385620feaca45c6`
+
+<a id="version-1-3-3"></a>
+## 버전 1.3.3
+
+### 변경 사항
+
+선행 Vehicle 화면의 버전 고정만 갱신했습니다. 1.3.2와 같은 조향각 소스를 재생합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.1`.
+
+### 안전 영향
+
+센서 선택, 오류 처리, 안전 제한과 차량 제어는 변경하지 않습니다.
+
+### 검증 결과
+
+이전 버전과 제품 파일 변경이 없음을 확인했습니다. 실차 안전 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.3.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.3.patch)
+- SHA-256: `fc515d2f2ad8a78774bfbe0192be7fa502af6f14b5e8dc76cae264125a4d9008`
+- 원본 커밋: `df14fe9866dcb67861818815e8a5c6cfccdc545a`
+
+<a id="version-1-3-4"></a>
+## 버전 1.3.4
+
+### 변경 사항
+
+선행 패치의 정확한 버전 고정만 갱신했습니다. 직전 버전과 제품 코드는 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.2.2`.
+
+### 안전 영향
+
+센서 선택, 오류 처리, 안전 제한과 차량 제어는 변경하지 않습니다.
+
+### 검증 결과
+
+이전 버전과 제품 파일 변경이 없음을 확인했습니다. 실차 안전 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.4.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.4.patch)
+- SHA-256: `08c687e021ef59556ffd1fef15ab92aa054cceda95dca405813bbcb1c6faf216`
+- 원본 커밋: `43a6856968105bb76e90c2986060d07311c7dad4`
+
+<a id="version-1-3-5"></a>
+## 버전 1.3.5
+
+### 변경 사항
+
+기능별 Steering 메뉴의 첫 항목에 순정 BigMultiToggle로 SAS와 MDPS를 표시합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.0`
+
+### 안전 영향
+
+센서 유효성, 오류 처리, 횡제어 상태 확인과 전환 보호를 유지합니다. 센서 선택 시 저장 직전에 허용 조건을 재확인합니다.
+
+### 검증 결과
+
+UI 회귀 시험과 기존 센서 처리 코드의 변경 여부를 확인했습니다. 실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.5.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.5.patch)
+- SHA-256: `41c6f5dabc10fda11b086be92298beced8ff812a1aee583dee4e204794c96fc1`
+- 원본 커밋: `c89e5f1627b933c700a41517edb7874e91df462e`
+
+<a id="version-1-3-6"></a>
+## 버전 1.3.6
+
+### 변경 사항
+
+Vehicle 테스트 호환 버전으로 의존성을 고정했습니다. 센서 코드는 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`
+
+### 안전 영향
+
+센서 유효성, 오류 처리, 횡제어 상태 확인과 전환 보호를 유지합니다. 센서 선택 시 저장 직전에 허용 조건을 재확인합니다.
+
+### 검증 결과
+
+UI 회귀 시험과 기존 센서 처리 코드의 변경 여부를 확인했습니다. 실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.6.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.6.patch)
+- SHA-256: `755173fc1e1aab21ee587cd365a652a2d979df90f02294f6058363ff85fd8c3f`
+- 원본 커밋: `9d39bc6250e59b03c4450b97c690a743701eee00`
