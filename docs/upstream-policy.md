@@ -52,7 +52,7 @@
 
 ### CI 준비, 캐시와 동시 실행
 
-Linux 전체 빌드의 기본 준비 경로는 자동 submodule/LFS checkout을 끄고 LFS·uv 캐시를 병렬 복원한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 실행합니다. 동일 트리의 dev 병합·게시 PR·후보에 한해 검토한 초기화 스크립트 버전이 일치하면 대용량 준비 캐시를 전송하지 않습니다. 서브모듈의 커밋 계보를 유지하고 필요한 파일만 받는 동안 시스템 패키지를 준비합니다. 두 작업이 끝나면 업스트림 의존성 설치와 LFS pull을 병렬 실행하고 `./tools/op.sh check`를 수행합니다. 양쪽 모두 실제 서브모듈 SHA, LFS 객체 fsck, 가상환경의 전체 의존성, 정적 분석과 회귀 검사를 유지합니다. 증거가 없거나 다르면 전체 컴파일과 모든 해당 시험을 수행합니다. Stable과 ARM64에는 동일 트리 준비 경로를 사용하지 않습니다.
+Linux 전체 빌드의 기본 준비 경로는 자동 submodule/LFS checkout을 끄고 LFS·uv 캐시를 병렬 복원한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 실행합니다. 동일 트리의 dev 병합·게시 PR·후보에 한해 검토한 초기화 스크립트 버전이 일치하면 대용량 준비 캐시를 전송하지 않습니다. 서브모듈의 커밋 계보를 유지하고 필요한 파일만 받는 동안 시스템 패키지를 준비합니다. 서브모듈 준비가 끝나면 즉시 LFS pull을 시작합니다. 시스템 패키지와 서브모듈이 모두 준비되면 고정 Python 의존성을 설치하고 LFS 완료를 확인한 뒤 `./tools/op.sh check`를 수행합니다. 양쪽 모두 실제 서브모듈 SHA, LFS 객체 fsck, 가상환경의 전체 의존성, 정적 분석과 회귀 검사를 유지합니다. 증거가 없거나 다르면 전체 컴파일과 모든 해당 시험을 수행합니다. Stable과 ARM64에는 동일 트리 준비 경로를 사용하지 않습니다.
 
 캐시는 검증 대상 트리나 release 산출물이 아니라 재생성 가능한 입력·중간물입니다. LFS 객체, uv 다운로드, SCons 중간 결과, Linux tinygrad pickle 빌드 전용 SCons 노드와 ARM64 고정 AGNOS 시스템 이미지를 타입별로 구분합니다. 캐시 호환 키는 객체 해시, Python 의존성/아키텍처, 빌드 도구·모델 입력, AGNOS raw SHA 및 필요한 workflow identity에 연결합니다. PR에서 캐시를 복원할 수는 있지만 캐시를 쓸 수 없으며, stable 채널도 dev 캐시를 소비하지 않습니다. cache restore/pack 오류는 최적화 miss로 처리하고 정상 setup/build로 계속하지만, 실제 빌드·안전 회귀·archive/provenance 검증 실패는 계속 차단합니다. 캐시 적중은 검증 성공을 의미하지 않고 기본 Linux 검증을 대체하지 않습니다.
 
