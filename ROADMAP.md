@@ -36,6 +36,8 @@
 
 ## 완료
 
+- [x] [Dev 자동 빌드](https://github.com/narupilot/narupilot/actions/runs/49480200562)와 [보호된 후보 병합 #112](https://github.com/narupilot/narupilot/pull/112) 후 [사전 릴리스 482792389](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-dev-8e3a945f65135071d4fa8719030c396dd9182c1d) 게시. 첨부 파일 세 개의 SHA-256과 [설치용 dev 트리](https://github.com/narupilot/narupilot/tree/002abd4b455f4f10d78ffb7e3b5b82039c496682)를 공개 아카이브와 대조했습니다. 기기 검증 상태는 `not_performed`입니다.
+
 - [x] [기능별 패치 통합 #80](https://github.com/narupilot/narupilot/pull/80)
 - [x] [차량 메뉴 정리 #82](https://github.com/narupilot/narupilot/pull/82)
 - [x] [조향각 소스 분리 #86](https://github.com/narupilot/narupilot/pull/86)와 [dev 사전 릴리스 게시 #88](https://github.com/narupilot/narupilot/pull/88)
