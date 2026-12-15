@@ -16,6 +16,24 @@ def git(repo, *args):
   return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
 
 
+class LedgerSummaryTests(unittest.TestCase):
+  def test_shell_prints_literal_ledger_identity(self):
+    root = Path(__file__).resolve().parents[2] / ".github/workflows"
+    for name in ("staging", "rebuild"):
+      text = (root / f"narupilot-{name}.yml").read_text()
+      summaries = [line for line in text.splitlines() if "- State SHA-256:" in line]
+      self.assertTrue(summaries)
+      for line in summaries:
+        with tempfile.NamedTemporaryFile() as summary:
+          result = subprocess.run(["bash", "-eu", "-c", line], check=True, text=True, capture_output=True,
+                                  env={"tag": "narupilot/staging-ledger/123-1-regression", "after": "a" * 64,
+                                       "GITHUB_STEP_SUMMARY": summary.name})
+          self.assertEqual(result.stderr, "")
+          output = summary.read().decode()
+          self.assertIn("`narupilot/staging-ledger/123-1-regression`", output)
+          self.assertIn("`" + "a" * 64 + "`", output)
+
+
 class LedgerTests(unittest.TestCase):
   def setUp(self):
     td = tempfile.TemporaryDirectory()
