@@ -177,11 +177,14 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
     "--candidate-sha", args.candidate_sha, "--parent-sha", args.candidate_base_sha,
     "--patched-sha", patched_sha, "--source-sha", args.source_sha,
   ], cwd=workspace)
-  patch_env = dict(os.environ)
-  if args.patch_snapshot:
+  if args.channel == "dev":
+    if not args.patch_snapshot or args.dev_patch_sha != args.parent_sha:
+      raise PublishError("dev publication requires the exact captured parent and its patch snapshot")
     snapshot = Path(args.patch_snapshot)
     if not snapshot.is_dir():
       raise PublishError("validated dev patch snapshot is missing")
+    # This command verifies the snapshot, fingerprint and canonical tree, with
+    # fresh origin/dev-source checks on both sides of the replay.
     _run([
       sys.executable, "scripts/narupilot/staging_pipeline.py", "validate-dev-publish",
       "--repo", str(workspace), "--candidate-sha", args.candidate_sha,
@@ -189,20 +192,15 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
       "--source-sha", args.source_sha, "--patchset-sha", args.patchset_sha,
       "--snapshot", str(snapshot),
     ], cwd=workspace)
-    patch_env["NARUPILOT_PATCH_ROOT"] = str(snapshot / "narupilot/patches")
-    operational_files = snapshot / "narupilot/patches/operational-files.txt"
-    actual_patchset = patchset_fingerprint(
-      workspace, args.channel, patch_root_override=snapshot / "narupilot/patches",
-      operational_files_override=operational_files,
-    )
   else:
-    actual_patchset = patchset_fingerprint(workspace, args.channel)
-  if actual_patchset != args.patchset_sha:
-    raise PublishError("candidate patch-set fingerprint differs from the authoritative operational manifest and patch snapshot")
-  _run([
-    sys.executable, "scripts/narupilot/patch_stack.py", "verify",
-    "--channel", args.channel, "--base", args.source_sha, "--expected", args.candidate_sha,
-  ], cwd=workspace, env=patch_env)
+    if args.patch_snapshot or args.dev_patch_sha:
+      raise PublishError("stable publication cannot use dev patch inputs")
+    if patchset_fingerprint(workspace, args.channel) != args.patchset_sha:
+      raise PublishError("candidate patch-set fingerprint differs from the authoritative operational manifest")
+    _run([
+      sys.executable, "scripts/narupilot/patch_stack.py", "verify",
+      "--channel", args.channel, "--base", args.source_sha, "--expected", args.candidate_sha,
+    ], cwd=workspace)
 
   artifact_dir = Path(args.artifact_dir)
   if not artifact_dir.is_dir():

@@ -22,6 +22,48 @@ from scripts.narupilot.publish_source_pr import (
 
 
 class ProtectedSourcePublicationTests(unittest.TestCase):
+  def test_verified_candidate_uses_one_authoritative_replay(self):
+    candidate, parent, patched, source = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+    digest = "e" * 64
+    with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"GH_TOKEN": "fixture", "GITHUB_REF": "refs/heads/main-source"}):
+      root = Path(tmp)
+      for channel, target in (("dev", "dev-source"), ("stable", "main-source")):
+        args = argparse.Namespace(channel=channel, target=target, candidate_sha=candidate, parent_sha=parent,
+                                  candidate_base_sha=parent, source_sha=source, staging_sha=source, patchset_sha=digest,
+                                  observed_staging_sha=source, observed_source_sha=source, artifact_dir=tmp,
+                                  patch_snapshot=tmp if channel == "dev" else "", dev_patch_sha=parent if channel == "dev" else "")
+        (root / "provenance.json").write_text(json.dumps({
+          **vars(args), "artifact_sha256": digest, "device_validation_status": "not_performed",
+        }))
+
+        def verify():
+          with (patch.object(publish_source_pr, "_git", side_effect=[
+                  candidate, f"{parent} {patched}", patched, f"Narupilot-Patchset-SHA: {digest}"]),
+                patch.object(publish_source_pr, "_run", return_value=subprocess.CompletedProcess([], 0)) as run,
+                patch.object(publish_source_pr, "patchset_fingerprint", return_value=digest)):
+            publish_source_pr._verified_candidate(root, args)
+            return [call.args[0] for call in run.call_args_list]
+
+        commands = verify()
+        checks = [cmd for cmd in commands if "validate-dev-publish" in cmd or "scripts/narupilot/patch_stack.py" in cmd]
+        self.assertEqual(len(checks), 1)
+        if channel == "dev":
+          self.assertIn("validate-dev-publish", checks[0])
+          for flag, value in (("--snapshot", tmp), ("--parent-sha", parent), ("--dev-patch-sha", parent),
+                              ("--patchset-sha", digest), ("--candidate-sha", candidate), ("--source-sha", source)):
+            self.assertEqual(checks[0][checks[0].index(flag) + 1], value)
+          args.dev_patch_sha = patched
+          with self.assertRaisesRegex(PublishError, "captured parent"):
+            verify()
+          args.dev_patch_sha, args.patch_snapshot = parent, ""
+          with self.assertRaisesRegex(PublishError, "patch snapshot"):
+            verify()
+        else:
+          self.assertIn("stable", checks[0])
+          args.patch_snapshot = tmp
+          with self.assertRaisesRegex(PublishError, "cannot use dev"):
+            verify()
+
   def check(self, name: str, *, conclusion: str | None = "success",
             status: str = "completed", app_id: int = GITHUB_ACTIONS_APP_ID) -> dict:
     return {
