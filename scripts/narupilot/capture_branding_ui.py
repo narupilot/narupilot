@@ -232,3 +232,5 @@ def main() -> None:
 
 if __name__ == "__main__":
   main()
+  # Temporary draft-PR-only synthetic MICI render evidence.
+  run([sys.executable, "scripts/narupilot/capture_mirror_fixture.py"], os.environ.copy())
