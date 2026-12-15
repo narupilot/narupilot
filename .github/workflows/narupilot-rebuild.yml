@@ -225,9 +225,9 @@ jobs:
           {
             echo "## Accepted baseline loaded"
             echo
-            echo "- Staging SHA: `$accepted_staging`"
-            echo "- Source SHA: `$source_sha`"
-            echo "- Version: `$staging_version`"
+            echo "- Staging SHA: \`$accepted_staging\`"
+            echo "- Source SHA: \`$source_sha\`"
+            echo "- Version: \`$staging_version\`"
             echo "- Current official staging mapping matches the accepted baseline."
             echo "- Device installation and distribution remain blocked."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -298,7 +298,7 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
             -c core.hooksPath="$hooks" push origin "refs/tags/$tag:refs/tags/$tag" || fail "Could not persist the staging regression ledger tag."
-          { echo "## Staging rollback observation persisted"; echo; echo "- Tag: `$tag`"; echo "- State SHA-256: `$after`"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Staging rollback observation persisted"; echo; echo "- Tag: \`$tag\`"; echo "- State SHA-256: \`$after\`"; } >> "$GITHUB_STEP_SUMMARY"
 
   dev-channel:
     name: Rebuild and validate dev from accepted baseline

@@ -273,7 +273,7 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" -c core.hooksPath="$hooks" push origin "refs/tags/$tag:refs/tags/$tag" || fail "Could not persist the immutable ledger snapshot."
           git ls-remote origin "refs/tags/$tag^{}" | grep -q . || fail "Ledger snapshot tag is not visible after push."
-          { echo "## Staging ledger snapshot"; echo; echo "- Tag: `$tag`"; echo "- State SHA-256: `$after`"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Staging ledger snapshot"; echo; echo "- Tag: \`$tag\`"; echo "- State SHA-256: \`$after\`"; } >> "$GITHUB_STEP_SUMMARY"
 
   record-staging-regression:
     name: Record staging rollback observation
@@ -334,7 +334,7 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" -c core.hooksPath="$hooks" push origin "refs/tags/$tag:refs/tags/$tag" || fail "Could not persist the immutable ledger snapshot."
           git ls-remote origin "refs/tags/$tag^{}" | grep -q . || fail "Ledger snapshot tag is not visible after push."
-          { echo "## Staging ledger snapshot"; echo; echo "- Tag: `$tag`"; echo "- State SHA-256: `$after`"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Staging ledger snapshot"; echo; echo "- Tag: \`$tag\`"; echo "- State SHA-256: \`$after\`"; } >> "$GITHUB_STEP_SUMMARY"
 
   dev-channel:
     name: Independently validate and publish dev channel
