@@ -91,7 +91,7 @@ staging intake를 수동 실행할 때는 공식 staging의 전체 SHA를 확인
 
 ## 채널별 결과 및 artifact 확인
 
-공통 기준선 검증이 성공한 뒤 `dev-channel`과 `stable-channel`은 독립 후보를 만듭니다. 각 채널은 순서대로 패치 재생/트리 일치, Linux 정적·빌드·단위·통합·안전 회귀, Linux ARM64/AGNOS 사전 빌드, 후보 계보·산출물 provenance/checksum 검사를 통과해야 합니다. 한 채널의 실패는 다른 채널 결과를 대신하거나 숨기지 않습니다.
+공통 기준선 검증이 성공한 뒤 `dev-channel`과 `stable-channel`은 독립 후보를 만듭니다. 각 채널은 패치 재생과 트리 일치 확인 후 Linux 정적·빌드·단위·통합·안전 회귀와 ARM64/AGNOS 사전 빌드를 병렬 실행합니다. 두 작업 성공 후에만 후보 계보·산출물 provenance/checksum 검사를 거쳐 게시할 수 있습니다. 한 채널의 실패는 다른 채널 결과를 대신하거나 숨기지 않습니다.
 
 각 Actions run에서 다음을 기록합니다.
 
@@ -138,7 +138,7 @@ fixture 또는 dry-run의 성공은 staging 수용, 실제 원격 채널 게시 
 
 ## CI 준비·캐시 운영
 
-dev Linux CI와 channel Linux 후보는 checkout 단계에서 submodule/LFS 자동 checkout을 하지 않습니다. 독립된 Git LFS와 uv 캐시를 병렬로 복원하고 두 작업의 종료를 확인한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 실행하며, 이는 pinned recursive submodule, Linux 의존성 및 LFS asset을 준비하는 유일한 Linux setup 단계입니다. 다음 verify step에서 recursive submodule SHA와 `git lfs fsck --objects`를 확인하고 나서만 LFS cache를 저장합니다. cache restore가 실패해도 이 setup은 정상 pull을 수행합니다. Setup step을 생략한 상태로 빌드하지 않습니다. ARM64/AGNOS job은 `op.sh setup` 경로를 쓰지 않으므로 별도 submodule/LFS 준비와 같은 검증을 유지합니다.
+Linux 로그에서 `Select preparation for identical Linux trees`와 검증 증거 판정을 구분합니다. 동일 트리의 dev 준비에서는 LFS·uv ZIP 복원과 재저장, 셸 프로필 수정을 생략합니다. 설치한 가상환경 전체를 정적 분석하므로 고정 의존성은 필요합니다. 초기화 스크립트가 달라지면 기본 준비로 복귀합니다. 준비 경로에 관계없이 원본 실행의 정확한 attempt와 검사 결과를 대조합니다. [검증 정책](upstream-policy.md)을 따릅니다.
 
 LFS, uv, SCons, Linux tinygrad 모델 빌드, AGNOS image cache는 입력 호환성에 따라 선택적으로 복원합니다. Linux dev CI와 channel-dev Linux가 같은 호환 입력을 사용하면 검증된 cache artifact를 교환할 수 있습니다. ARM64는 CPU architecture와 AGNOS image를 키에 묶고 별도 분리합니다. SCons, LFS, uv 및 모델 cache가 없어도 정상 설치·전체 Linux build·테스트 경로는 실행됩니다. Linux model cache는 `dmonitoring_model_tinygrad.pkl`, `driving_tinygrad.pkl` 및 해상도별 4개 tinygrad warp pickle target의 SCons 중간 노드만 담습니다. 모델 cache hit는 해당 SCons target의 빌드 재사용이며 전체 SCons build, model archive 검사 또는 provenance 검증을 건너뛰지 않습니다. `model_build_cache.py`가 Linux/CPU/LLVM, tinygrad commit, 고정 입력 파일, compiler와 실행 환경을 fingerprint할 수 없으면 전용 model cache를 건너뜁니다.
 
@@ -153,13 +153,15 @@ dev CI는 같은 저장소의 성공한 `pull_request` Linux 실행에서 최근
 | UI·Python·네이티브 | 변경된 트리는 Linux 전체 검사와 차량 회귀 대상입니다. UI 영향 또는 불명확한 범위는 렌더링을 포함합니다. SCons가 의존성과 명령 단위로 재컴파일합니다. |
 | 모델·소비 코드, AGNOS, 새 기준선 | 해당 모델 계약·이미지 해시·기준선을 다시 검증합니다. 기존 검증 증거와 입력이 다르면 전체 검사를 실행합니다. |
 
-ARM64에서는 고정 서브모듈과 uv·SCons·AGNOS 복원을 병렬로 시작합니다. ARM64 LFS는 원본에서 먼저 받고 실패할 때만 검증된 공유 캐시를 조회하며 최종 객체 검사는 항상 수행합니다. 필수 서브모듈 실패는 빌드를 중단합니다. 캐시는 임시 영역에서 압축 스트림과 내용을 확인한 뒤 반영하며 패키지가 없는 uv 캐시는 저장하지 않습니다. 로그에서 종류별 전송량·복원 시간과 정확한 키 적중을 구분합니다. 기존 후보의 출처가 현재 입력과 달라지면 해당 산출물을 다운로드하지 않습니다.
+ARM64에서는 고정 서브모듈과 uv·SCons·AGNOS 복원을 병렬로 시작합니다. 서브모듈 고정 SHA를 확인한 뒤 토큰 없이 LFS 원본 다운로드와 AGNOS 이미지 준비를 병렬 실행합니다. LFS 다운로드가 실패할 때만 검증된 공유 캐시를 조회하며 최종 객체 검사는 항상 수행합니다. 필수 서브모듈 실패는 빌드를 중단합니다. 캐시는 임시 영역에서 압축 스트림과 내용을 확인한 뒤 반영하며 패키지가 없는 uv 캐시는 저장하지 않습니다. 로그에서 종류별 전송량·복원 시간과 정확한 키 적중을 구분합니다. 기존 후보의 출처가 현재 입력과 달라지면 해당 산출물을 다운로드하지 않습니다.
 
 ARM64 SCons 키에는 아키텍처, AGNOS 원본 이미지 해시, 신뢰된 workflow의 전역 설정과 ARM 작업의 컨테이너 빌드 단계까지의 지문, 빌드 입력 및 소스 트리가 들어갑니다. Linux·게시 작업이나 이후 압축 단계만 바뀌면 컴파일 캐시를 유지합니다. 기존 전체 YAML 해시와 새 키는 호환되지 않습니다. 새 키로 처음 실행할 때는 미적중이 정상입니다. 키 계산 실패 시 해당 SCons 복원·저장만 생략합니다. 복원 로그의 exact는 매니페스트 키 비교 결과이며 실제 컴파일 적중은 SCons의 대상별 복원 기록으로 확인합니다.
 
 패키징은 tar 스트림을 pigz로 병렬 압축하고 미설치 환경에서는 gzip을 사용합니다. 새 전용 디렉터리에 한 번만 풀어 모델 계약과 읽기 전용 AGNOS 시험에 사용합니다. 게시자는 전달받은 아카이브의 SHA-256, 출처, 채널 마커, 런타임 계약 및 최종 Git 트리를 별도로 확인합니다. 압축 방식이 달라도 기존 공개 자산을 다시 생성하지 않습니다.
 
-게시 PR은 필수 검사 상태가 바뀌면 5초 간격으로 다시 확인하며 변화가 없으면 최대 15초까지 늘립니다. 대기 중 기준선을 주기적으로 확인하고 병합 직전에 최신성과 정확한 head를 다시 검사합니다. 수용·게시 간 원장 경합을 막기 위해 기존 공유 잠금을 유지합니다.
+재빌드 분류·기준선 조회는 커밋 계보 전체와 운영 스크립트·원장 파일만 우선 가져옵니다. 채널 후보와 게시는 별도로 전체 작업 트리를 검증합니다. 두 게시 경로 모두 신뢰된 `publish_source_pr.py`가 Dev PR 생성 전에 `validate-dev-publish`를 한 번 호출합니다. 이 명령은 고정 스냅샷·후보 계보·지문·패치 재생을 검사하고 재생 전후에 원격 dev-source를 확인합니다.
+
+게시 PR은 필수 검사 상태가 바뀌면 5초 간격으로 다시 확인하며 변화가 없으면 최대 10초까지 늘립니다. 대기 중 기준선을 주기적으로 확인하고 병합 직전에 최신성과 정확한 head를 다시 검사합니다. 수용·게시 간 원장 경합을 막기 위해 기존 공유 잠금을 유지합니다. 병합 후에는 누락된 Release 자산 업로드와 배포 Git 트리 준비를 병렬 실행합니다. Release 자산과 출처 확인 및 최신성 재검증이 성공해야 설치 ref를 갱신합니다.
 
 Cache restore/pack은 권한이 제한된 `artifact_cache.py`가 처리합니다. Cache miss, archive 실패, API 제한 또는 artifact upload 실패는 최적화 실패로만 처리하고 일반 setup/build로 계속합니다. PR은 cache read만 할 수 있고, dev cache 직접 쓰기는 보호된 `dev-source` push run으로 제한합니다. Trusted `main-source` workflow_run이 channel-dev cache를 갱신할 때는 run ID·commit·event·repository·branch·workflow 경로·성공 상태를 재조회하고 현재 `origin/dev-source` SHA가 입력 SHA와 같은지 확인합니다. Artifact manifest의 canonical identity, producer run, payload type, 추출 경로, 크기를 확인합니다. Git 작업 트리, venv, credentials, tests result, 최종 candidate와 release artifacts는 cache하지 않습니다. Git LFS push는 `GIT_LFS_SKIP_PUSH=1`로 차단합니다. Publisher와 stable 후보는 dev cache를 사용하지 않습니다.
 

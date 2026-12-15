@@ -26,6 +26,22 @@
 - [x] [격리 AGNOS 빌드](https://github.com/narupilot/narupilot/actions/runs/49499320329)에서 캐시 저장 및 새 컨테이너 복원, 컴파일 객체 78개 전부 바이트 일치 검증
 - [ ] 보호된 dev 채널의 별도 실행에서 새 ARM64 키의 원격 캐시 저장·복원과 전송 비용 검증
 
+### 300초 목표와 임계 경로
+
+시작은 제품 PR의 보호된 병합 시각, 종료는 해당 산출물과 설치 ref의 검증 완료 시각입니다. 2026-12-15 기준 역행 보류로 최적화 후 실제 배포 시간은 미측정입니다. 아래 값은 격리 작업별 실측이며 합산한 배포 시간으로 해석하지 않습니다.
+
+| 범위 | 이전 | 변경 후 |
+| --- | --- | --- |
+| 동일 트리 Linux 검사, 작업 시간 | [Cold 99·128초, Warm 115·131초](https://github.com/narupilot/narupilot/actions/runs/49502541906) | [81·77초](https://github.com/narupilot/narupilot/actions/runs/49505053088). 두 실행 모두 전체 정적 분석·패치 재생·운영 검사와 원본 증거 대조 성공 |
+| ARM64 SCons, 별도 러너 간 캐시 전달 | [Cold 57.39·66.69초](https://github.com/narupilot/narupilot/actions/runs/49503007671) | Warm 2.26·2.39초, 각각 78개 적중. 최초 파일 조회 한 건 실패 후 [네 파일 모두 별도 다운로드 검증](https://github.com/narupilot/narupilot/actions/runs/49504836133) |
+| 로컬 최초 게시, GitHub API 모의 실행 | 27.17·27.02초 | 20.81·22.37초. 반복 게시 10.87·11.54초에 설치 ref 변경 없음 |
+
+Linux에서는 [캐시 전송만 제거한 경우](https://github.com/narupilot/narupilot/actions/runs/49503143294) 중앙값 119초, [서브모듈 과거 파일 다운로드도 제거한 경우](https://github.com/narupilot/narupilot/actions/runs/49503992023) 84초였습니다. [시스템 패키지 설치가 끝날 때까지 LFS를 기다리게 한 경우](https://github.com/narupilot/narupilot/actions/runs/49504245372) 104초로 늘었습니다. 최종 경로는 고정 서브모듈 준비 직후 LFS를 시작해 79초였습니다. 두 번 모두 Python 의존성 설치가 끝났을 때 LFS 대기는 없었습니다. 정적 분석에서 전체 가상환경을 검사하므로 가상환경 구성은 유지합니다.
+
+[ARM64 서브모듈 필터 시험](https://github.com/narupilot/narupilot/actions/runs/49504647527)은 전체 이력을 유지하면서 서브모듈을 6초와 5초에 준비했습니다. 작업 시간은 Cold 191초, Warm 140초였습니다. [최종 AGNOS 병렬화 시험](https://github.com/narupilot/narupilot/actions/runs/49505672925)은 과거 승인 모델을 고정한 격리 실행입니다. 운영 기준선 수용이나 실제 배포를 의미하지 않습니다.
+
+기존 실배포에서 [보호 PR 검사](https://github.com/narupilot/narupilot/actions/runs/49482550988)는 135초였습니다. 현재 게시자는 PR 생성 전 동일 스냅샷의 반복 재생을 없애고, 보호된 병합 후 Release 업로드와 로컬 설치 트리 준비를 병행합니다. 실제 변경 후 PR 대기와 원격 게시 시간은 다음 적격 제품 배포에서 확인해야 합니다.
+
 ### 성능 측정
 
 [개발 CI #116](https://github.com/narupilot/narupilot/pull/116)과 [채널 검증 #117](https://github.com/narupilot/narupilot/pull/117)은 일반 병합됐습니다. 증거의 재사용 한계와 캐시 실패 대응은 [운영 절차](docs/operations.md#ci-준비캐시-운영)를 따릅니다.

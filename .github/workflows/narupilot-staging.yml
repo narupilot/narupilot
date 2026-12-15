@@ -501,11 +501,7 @@ jobs:
             --staging-ref refs/remotes/sunnypilot/staging --master-ref refs/remotes/sunnypilot/master || fail "Official staging changed after validation; no source ref will be published."
           current=$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")
           [[ "$current" == "$PARENT_SHA" ]] || fail "$TARGET_BRANCH raced after validation (expected $PARENT_SHA, found $current); no push attempted."
-          python3 scripts/narupilot/staging_pipeline.py validate-dev-publish \
-            --repo "$GITHUB_WORKSPACE" --candidate-sha "$CANDIDATE_SHA" \
-            --parent-sha "$PARENT_SHA" --dev-patch-sha "$DEV_PATCH_SHA" \
-            --source-sha "$SOURCE_SHA" --patchset-sha "$PATCHSET_SHA" \
-            --snapshot "$PATCH_SNAPSHOT" || fail "Exact dev patch snapshot, current dev ref, candidate graph, or canonical replay verification failed."
+          # The trusted publisher runs validate-dev-publish before any PR or ref write.
           python3 scripts/narupilot/publish_source_pr.py \
             --channel "$CHANNEL" --target "$TARGET_BRANCH" \
             --candidate-sha "$CANDIDATE_SHA" --parent-sha "$PARENT_SHA" \

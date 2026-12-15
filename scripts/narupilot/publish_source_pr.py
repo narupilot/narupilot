@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -39,7 +40,7 @@ REQUIRED_CHECKS = {
   ),
 }
 GITHUB_ACTIONS_APP_ID = 15368
-MAX_POLL_SECONDS = 15
+MAX_POLL_SECONDS = 10
 WAITING_SOURCE_CHECK_SECONDS = 120
 READ_TIMEOUT_SECONDS = 45
 
@@ -98,7 +99,7 @@ def classify_required_checks(check_runs: list[dict[str, object]], channel: str) 
       and (run.get("app") or {}).get("id") == GITHUB_ACTIONS_APP_ID
     ]
     if not matching:
-      pending.append(context)
+      pending.append(f"{context} (not reported)")
       continue
     if len(matching) > 1:
       if any(type(run.get("id")) is not int for run in matching):
@@ -106,8 +107,10 @@ def classify_required_checks(check_runs: list[dict[str, object]], channel: str) 
       latest = max(matching, key=lambda run: int(run["id"]))
     else:
       latest = matching[0]
-    if latest.get("status") != "completed":
-      pending.append(context)
+    status = latest.get("status")
+    if status != "completed":
+      phase = status if status in ("queued", "in_progress", "waiting", "requested", "pending") else "pending"
+      pending.append(f"{context} ({phase})")
       continue
     conclusion = latest.get("conclusion")
     if conclusion != "success":
@@ -174,11 +177,14 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
     "--candidate-sha", args.candidate_sha, "--parent-sha", args.candidate_base_sha,
     "--patched-sha", patched_sha, "--source-sha", args.source_sha,
   ], cwd=workspace)
-  patch_env = dict(os.environ)
-  if args.patch_snapshot:
+  if args.channel == "dev":
+    if not args.patch_snapshot or args.dev_patch_sha != args.parent_sha:
+      raise PublishError("dev publication requires the exact captured parent and its patch snapshot")
     snapshot = Path(args.patch_snapshot)
     if not snapshot.is_dir():
       raise PublishError("validated dev patch snapshot is missing")
+    # This command verifies the snapshot, fingerprint and canonical tree, with
+    # fresh origin/dev-source checks on both sides of the replay.
     _run([
       sys.executable, "scripts/narupilot/staging_pipeline.py", "validate-dev-publish",
       "--repo", str(workspace), "--candidate-sha", args.candidate_sha,
@@ -186,20 +192,15 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
       "--source-sha", args.source_sha, "--patchset-sha", args.patchset_sha,
       "--snapshot", str(snapshot),
     ], cwd=workspace)
-    patch_env["NARUPILOT_PATCH_ROOT"] = str(snapshot / "narupilot/patches")
-    operational_files = snapshot / "narupilot/patches/operational-files.txt"
-    actual_patchset = patchset_fingerprint(
-      workspace, args.channel, patch_root_override=snapshot / "narupilot/patches",
-      operational_files_override=operational_files,
-    )
   else:
-    actual_patchset = patchset_fingerprint(workspace, args.channel)
-  if actual_patchset != args.patchset_sha:
-    raise PublishError("candidate patch-set fingerprint differs from the authoritative operational manifest and patch snapshot")
-  _run([
-    sys.executable, "scripts/narupilot/patch_stack.py", "verify",
-    "--channel", args.channel, "--base", args.source_sha, "--expected", args.candidate_sha,
-  ], cwd=workspace, env=patch_env)
+    if args.patch_snapshot or args.dev_patch_sha:
+      raise PublishError("stable publication cannot use dev patch inputs")
+    if patchset_fingerprint(workspace, args.channel) != args.patchset_sha:
+      raise PublishError("candidate patch-set fingerprint differs from the authoritative operational manifest")
+    _run([
+      sys.executable, "scripts/narupilot/patch_stack.py", "verify",
+      "--channel", args.channel, "--base", args.source_sha, "--expected", args.candidate_sha,
+    ], cwd=workspace)
 
   artifact_dir = Path(args.artifact_dir)
   if not artifact_dir.is_dir():
@@ -547,6 +548,7 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
     if now >= deadline:
       raise PublishError(f"timed out waiting for protected PR checks: {detail}")
     if state == "success":
+      print(f"Required PR checks succeeded after {now - started_waiting:.1f}s", file=sys.stderr)
       break
     if now >= next_source_check:
       _verify_waiting_source(workspace, repo, args)
@@ -555,10 +557,11 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
       print(detail, file=sys.stderr)
       previous_detail = detail
       delay = args.poll_seconds
-    remaining = deadline - time.monotonic()
+    now = time.monotonic()
+    remaining = deadline - now
     if remaining <= 0:
       raise PublishError(f"timed out waiting for protected PR checks: {detail}")
-    time.sleep(min(delay, remaining))
+    time.sleep(min(delay, remaining, max(0, next_source_check - now)))
     delay = max(args.poll_seconds, min(delay * 2, MAX_POLL_SECONDS))
     if time.monotonic() >= deadline:
       raise PublishError(f"timed out waiting for protected PR checks: {detail}")
@@ -762,9 +765,9 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
 
   assets = verified_assets(release)
   if release["draft"]:
-    for path in files:
-      if path.name not in assets:
-        _run(["gh", "release", "upload", tag, "--repo", repo, str(path)])
+    missing = [str(path) for path in files if path.name not in assets]
+    if missing:
+      _run(["gh", "release", "upload", tag, "--repo", repo, *missing])
     if set(verified_assets(lookup_by_id(int(release["id"])))) != set(expected):
       raise PublishError("release draft is missing verified attachments")
     _run(["gh", "release", "edit", tag, "--repo", repo, "--draft=false", "--latest=false"])
@@ -775,7 +778,7 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
       "release publication could not be verified"
       + (f"; metadata fields: {', '.join(mismatches)}" if mismatches else "")
     )
-  print(f"Verified GitHub Release: {release['html_url']}")
+  print(f"Verified GitHub Release: {release['html_url']}", flush=True)
 
 
 def main() -> int:
@@ -785,14 +788,25 @@ def main() -> int:
     number, merge_sha, _ = publish(args)
     workspace = Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve()
     _verify_deployment_upstream_state(workspace, args, merge_sha)
-    publish_release(repo, args, number, merge_sha)
     _run(["gh", "auth", "setup-git"])
-    provenance = json.loads((Path(args.artifact_dir) / "provenance.json").read_text(encoding="utf-8"))
-    deployment = prebuilt_ref.publish_distribution_ref(
-      workspace,
-      Path(args.artifact_dir) / "prebuilt.tar.gz", provenance, args.channel, merge_sha,
-      before_push=lambda: _verify_deployment_upstream_state(workspace, args, merge_sha),
-    )
+    artifact_dir = Path(args.artifact_dir)
+    provenance = json.loads((artifact_dir / "provenance.json").read_text(encoding="utf-8"))
+
+    with ThreadPoolExecutor(max_workers=1) as publisher:
+      release = publisher.submit(publish_release, repo, args, number, merge_sha)
+
+      def before_push() -> None:
+        # Tree preparation can overlap the upload. The ref may advance only
+        # after Release verification and a fresh source/staging check.
+        release.result()
+        _verify_deployment_upstream_state(workspace, args, merge_sha)
+
+      deployment = prebuilt_ref.publish_distribution_ref(
+        workspace, artifact_dir / "prebuilt.tar.gz", provenance, args.channel, merge_sha,
+        before_push=before_push,
+      )
+      # An already-current deployment may return without invoking before_push.
+      release.result()
     print(f"Published {args.channel} candidate through PR #{number} as merge commit {merge_sha}")
     print(f"Verified distribution ref {deployment['branch']} at {deployment['commit_sha']} ({deployment['status']})")
     return 0
