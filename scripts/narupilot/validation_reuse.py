@@ -592,7 +592,9 @@ def _channel_source_run(repo: str, head_sha: str, event_name: str) -> dict[str, 
   if latest.get("status") != "completed" or latest.get("conclusion") != "success":
     raise RuntimeError("latest dev CI run did not complete successfully")
   run = _gh_api(f"repos/{repo}/actions/runs/{int(latest['id'])}")
-  if run.get("id") != latest["id"] or run.get("run_attempt") != latest.get("run_attempt"):
+  if (run.get("id") != latest["id"] or run.get("run_attempt") != latest.get("run_attempt")
+      or run.get("status") != "completed" or run.get("conclusion") != "success"
+      or run.get("event") != event_name or run.get("head_sha") != head_sha):
     raise RuntimeError("source dev CI run attempt changed")
   return run
 
@@ -709,14 +711,32 @@ def _validate_channel(args: argparse.Namespace) -> bool:
   _verify_channel_commands(snapshot, main_sha)
   dev_policy = _blob_map(candidate)
 
-  reasons = []
-  for event_name in ("push", "pull_request"):
-    try:
-      _validate_channel_source(repo, main_sha, snapshot, tree, dev_policy, event_name)
-      return True
-    except Exception as exc:
-      reasons.append(f"{event_name}: {exc}")
-  raise RuntimeError("; ".join(reasons))
+  # A newer failed/pending push, or an incomplete proof of a full push,
+  # must never be rescued by an older green PR. Only trace the PR when the
+  # exact protected push itself reused validation and issued no evidence.
+  push = _channel_source_run(repo, snapshot, "push")
+  if (push.get("head_branch") != "dev-source" or push.get("workflow_id") != DEV_WORKFLOW_ID
+      or push.get("path") != WORKFLOW_PATH or (push.get("head_repository") or {}).get("full_name") != repo):
+    raise RuntimeError("unexpected validation workflow for protected push")
+  jobs = _gh_api(f"repos/{repo}/actions/runs/{int(push['id'])}/attempts/{int(push['run_attempt'])}/jobs?per_page=100")["jobs"]
+  linux = [job for job in jobs if job.get("name") == FULL_JOB_NAME]
+  if len(linux) != 1 or linux[0].get("conclusion") != "success":
+    raise RuntimeError("protected push has no unique successful Linux job")
+  event_name = "push"
+  if _unique_step(linux[0], "Build Linux targets").get("conclusion") == "skipped":
+    for name, expected in (
+      ("Verify complete Linux checks for the identical merged tree", "success"),
+      ("Record full Linux verification inputs", "skipped"),
+      ("Run unit and integration tests", "skipped"),
+      ("Run safety and vehicle regression tests", "skipped"),
+      ("Static analysis", "success"),
+      ("Run narupilot documentation and automation regression checks", "success"),
+    ):
+      if _unique_step(linux[0], name).get("conclusion") != expected:
+        raise RuntimeError("protected push is not a verified reuse of full PR checks")
+    event_name = "pull_request"
+  _validate_channel_source(repo, main_sha, snapshot, tree, dev_policy, event_name)
+  return True
 
 
 def main() -> None:
