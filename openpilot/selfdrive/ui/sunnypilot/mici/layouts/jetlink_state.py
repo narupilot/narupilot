@@ -1,7 +1,11 @@
-"""Pure Jetlink panel state formatting helpers."""
+"""Pure Jetlink settings and onroad HUD state helpers."""
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+  from jetlink.openpilot.status import Status
 
 LINK_MODES = ("off", "USB", "iOS")
-ONROAD_PHASES = ("active", "waiting", "reconnecting", "failed", "preparing", "connecting", "prepared", "unavailable")
 
 
 def link_mode(value: int | None) -> str:
@@ -25,7 +29,20 @@ def status_lines(status) -> tuple[str, str]:
   return phase, str(detail)
 
 
-def onroad_phase(status) -> str | None:
-  """Only expose a known phase onroad while the SDK says Jetlink is enabled."""
-  phase = getattr(status, "phase", None) if getattr(status, "enabled", False) else None
-  return phase if phase in ONROAD_PHASES else None
+def onroad_icon(status: "Status | None", model_seen: bool, running_big: bool) -> str:
+  """Use the SDK's icon state and confirm active inference with modelV2."""
+  if status is None:
+    return "disconnected"
+  if status.reason:
+    return "failed"
+  if not status.enabled:
+    return "disconnected"
+
+  # The SDK sets active from its freshness-checked modeld runtime record.
+  active = status.active and model_seen and running_big
+  icon = status.icon(started=True, model_seen=model_seen, running_big=active, state=status.running or "none")
+  if icon == "active" and not active:
+    return "loading"
+  if icon == "waiting":
+    return "ready"
+  return icon if icon in ("active", "loading", "ready", "uncompiled", "failed") else "disconnected"

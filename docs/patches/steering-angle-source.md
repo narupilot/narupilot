@@ -270,3 +270,28 @@ SunnyLink의 Toyota BSM 항목과 로그 업로드 시험이 추가된 원본에
 - [`1.3.4.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.4.patch)
 - SHA-256: `08c687e021ef59556ffd1fef15ab92aa054cceda95dca405813bbcb1c6faf216`
 - 원본 커밋: `43a6856968105bb76e90c2986060d07311c7dad4`
+
+<a id="version-1-3-5"></a>
+## 버전 1.3.5
+
+### 변경 사항
+
+기능별 Steering 메뉴의 첫 항목에 순정 BigMultiToggle로 SAS와 MDPS를 표시합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.0`
+
+### 안전 영향
+
+센서 유효성, 오류 처리, 횡제어 상태 확인과 전환 보호를 유지합니다. 센서 선택 시 저장 직전에 허용 조건을 재확인합니다.
+
+### 검증 결과
+
+UI 회귀 시험과 기존 센서 처리 코드의 변경 여부를 확인했습니다. 실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.5.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.5.patch)
+- SHA-256: `41c6f5dabc10fda11b086be92298beced8ff812a1aee583dee4e204794c96fc1`
+- 원본 커밋: `c89e5f1627b933c700a41517edb7874e91df462e`

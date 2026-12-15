@@ -2,18 +2,22 @@ import math
 import numpy as np
 import raylib_nb as rl
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA, glow_highlight_texture
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import SHADOW_OFFSET, SHADOW_SIGMA
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade, lerp_color
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
-from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink_state import onroad_phase
+from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink_state import link_mode, onroad_icon
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, ChestnutState
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
+
+if TYPE_CHECKING:
+  from jetlink.openpilot.status import Status
 
 
 # Constants
@@ -100,7 +104,7 @@ class HudRenderer(Widget):
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
     self._jetlink_status_poll_t = -JETLINK_STATUS_POLL_INTERVAL
-    self._jetlink_phase: str | None = None
+    self._jetlink_status: Status | None = None
     self._engaged: bool = False
     self._chestnut_fade_time: float = 0
 
@@ -190,56 +194,57 @@ class HudRenderer(Widget):
       self._draw_set_speed(rect)
 
     self._draw_model_source(rect)
-    self._draw_jetlink_status(rect)
 
   def _update_jetlink_status(self) -> None:
-    if not ui_state.is_onroad():
-      self._jetlink_phase = None
+    if not ui_state.is_onroad() or ui_state.chestnut_state != ChestnutState.DISCONNECTED or ui_state.sm["deviceState"].chestnutPresent:
+      self._jetlink_status = None
+      self._jetlink_status_poll_t = -JETLINK_STATUS_POLL_INTERVAL
       return
 
+    now = rl.get_time()
+    if now - self._jetlink_status_poll_t < JETLINK_STATUS_POLL_INTERVAL:
+      return
+    self._jetlink_status_poll_t = now
+
     try:
-      now = rl.get_time()
-      if now - self._jetlink_status_poll_t < JETLINK_STATUS_POLL_INTERVAL:
-        return
-      self._jetlink_status_poll_t = now
-      if ui_state.params.get("JetlinkLink") not in (1, 2):
-        self._jetlink_phase = None
+      if link_mode(ui_state.params.get("JetlinkLink")) == "off":
+        self._jetlink_status = None
         return
 
       from openpilot.jetlink_adapter import hooks
-      status = hooks().status()
+      self._jetlink_status = hooks().status()
     except Exception:
-      status = None
+      self._jetlink_status = None
 
-    self._jetlink_phase = onroad_phase(status)
+  def _model_source_state(self) -> ChestnutState:
+    state = ui_state.chestnut_state
+    if state != ChestnutState.DISCONNECTED or self._jetlink_status is None:
+      return state
 
-  def _draw_jetlink_status(self, rect: rl.Rectangle) -> None:
-    if self._jetlink_phase is None:
-      return
-
-    label = f"JETLINK  {tr(self._jetlink_phase)}"
-    x = int(rect.x + 14 + 76)
-    y = int(rect.y + rect.height - 10 - 40)
-    badge = rl.Rectangle(x, y, 220, 36)
-    rl.draw_rectangle_rounded(badge, 0.35, 6, rl.Color(0, 0, 0, 150))
-    rl.draw_text_ex(self._font_medium, label, rl.Vector2(x + 12, y + 7), 20, 0, rl.WHITE)
+    sm = ui_state.sm
+    model_seen = ui_state.received_since_started("modelV2")
+    running_big = sm.alive["modelV2"] and sm.valid["modelV2"] and sm["modelV2"].big
+    return ChestnutState(onroad_icon(self._jetlink_status, model_seen, running_big))
 
   def render_steering_wheel(self, rect: rl.Rectangle) -> None:
     """Draw the steering wheel centered at the bottom of rect, after render() has updated state."""
     self._draw_steering_wheel(rect)
 
   def _draw_model_source(self, rect: rl.Rectangle) -> None:
-    loading = ui_state.chestnut_state == ChestnutState.LOADING
+    state = self._model_source_state()
+    loading = state == ChestnutState.LOADING
     if loading:
       icon = self._txt_chestnut
       opacity = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6.0))
-    elif ui_state.chestnut_state in (ChestnutState.UNCOMPILED, ChestnutState.FAILED):
+    elif state in (ChestnutState.UNCOMPILED, ChestnutState.FAILED):
       icon = self._txt_chestnut_orange
       opacity = 1.0
-    elif ui_state.chestnut_state == ChestnutState.ACTIVE:
+    elif state == ChestnutState.ACTIVE:
       icon = self._txt_chestnut_green
       opacity = 1.0
     else:
+      self._chestnut_icon = None
+      self._chestnut_alpha_filter.update(False)
       return
 
     if icon is not self._chestnut_icon:

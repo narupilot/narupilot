@@ -172,3 +172,28 @@ ADB 양쪽 초기값, 소유자 잠금, 실패·종료 복구, NCM 및 기존 �
 - [`1.0.5.patch`](../../narupilot/patches/versions/jetlink/1.0.5.patch)
 - SHA-256: `69000b8a30f2f38d8c07c3e556483bcc0b411e64d6efb99619bd2dc9801ee115`
 - 원본 커밋: `6f39fd57b42db0e54384e1de0f73d976087fa4c7`
+
+<a id="version-1-1-0"></a>
+## 버전 1.1.0
+
+### 변경 사항
+
+하단 JetLink 문자 대신 Chestnut의 GPU 아이콘을 재사용합니다. 실제 Chestnut을 우선하고 SDK 상태와 현재 세션의 유효한 외부 모델 스트림을 함께 확인합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.0`, `steering-angle-source@1.3.5`
+
+### 안전 영향
+
+기본값 Off, USB 소유권, 추론 전환·복구, 로컬 모델 폴백과 운전자 모니터링은 그대로입니다.
+
+### 검증 결과
+
+연결·준비·추론·스트림 중단 상태를 모의 시험했습니다. 실제 외부 추론 지연과 Chestnut 동시 구동은 측정하지 않았습니다. 실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.1.0.patch`](../../narupilot/patches/versions/jetlink/1.1.0.patch)
+- SHA-256: `3f1f619f88697a6705f4c04ada77a4d671cfa783b9339d06e66d54a4ac6219e7`
+- 원본 커밋: `121b3bd906af3999bd7c5346ed086c3e954d34c0`
