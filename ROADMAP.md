@@ -6,8 +6,10 @@
 
 ## 제품 개발
 
-- [x] Gen5W ARMv7 수신기 0.2.0-preview.2의 [보호된 정차 시험 서명](https://github.com/narupilot/mirror/actions/runs/49485371285) 및 APK·Manager·USB 패키지 대조
-- [ ] Gen5W와 comma four의 [정차 인수 증빙](https://github.com/narupilot/mirror/blob/f7494baaec51545e38187ccac63a64d18bc34d85/docs/webrtc-product-parked-acceptance.md) 확보 후 Mirror 공개 사전 릴리스 검토
+- [x] [Gen5W 82357fb](https://github.com/narupilot/mirror/commit/82357fb2a6ee5198c0346a8efe0b0f9384a76987) ARMv7 preview.2의 [보호 서명](https://github.com/narupilot/mirror/actions/runs/49514588705), APK·Manager·USB 동일성 및 [API 19 x86 합성 영상 전환·복구](https://github.com/narupilot/mirror/actions/runs/49510291750/attempts/2) 확인
+- [ ] [Mirror 1.0.3](https://github.com/narupilot/narupilot/pull/124) Dev 배포 후 comma four 재부팅·네트워크 단절·송출기 장애 복구, 권한 철회 및 이전 인코더 종료 확인
+- [ ] [HMG-API 0.1.2 타일](https://github.com/narupilot/mirror/tree/82357fb2a6ee5198c0346a8efe0b0f9384a76987/launcher)의 작성자 서명과 대상 매핑을 검증한 뒤 Gen5W 순정 앱 목록·복귀·제거·후방 카메라 우선순위 확인
+- [ ] Gen5W와 comma four의 [정차 인수 증빙](https://github.com/narupilot/mirror/blob/82357fb2a6ee5198c0346a8efe0b0f9384a76987/docs/webrtc-product-parked-acceptance.md) 확보 후 Mirror 공개 사전 릴리스 검토
 
 - [x] [Vehicle·JetLink·Mirror 개발 통합 #109](https://github.com/narupilot/narupilot/pull/109) 및 [Linux·차량 회귀](https://github.com/narupilot/narupilot/actions/runs/49477661987). [설정 35개 대조](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/vehicle-ui.md#vehicle-설정의-상태-조건-대조)와 [536×240 화면 10종](https://github.com/narupilot/narupilot/actions/runs/49476206071) 확인
 - [x] [Mirror 송출 계약과 뷰어 통합](https://github.com/narupilot/mirror/pull/1), [API 19 에뮬레이터 표시·재연결](https://github.com/narupilot/mirror/actions/runs/49476165371) 및 [ARM64 송출기](https://github.com/narupilot/mirror/actions/runs/49476038781) 확인
