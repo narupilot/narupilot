@@ -23,6 +23,54 @@ sys.modules[SPEC.name] = validation_reuse
 SPEC.loader.exec_module(validation_reuse)
 
 
+class LinuxPreparationTests(unittest.TestCase):
+  def test_policy_snapshot_matches_individual_git_objects(self):
+    paths = (validation_reuse.WORKFLOW_PATH, "scripts/narupilot/build_cache.py", "missing-policy")
+    result = validation_reuse._blob_map("HEAD", paths)
+    for path in paths[:2]:
+      self.assertEqual(result[path], validation_reuse._git("HEAD:" + path))
+    self.assertIsNone(result[paths[-1]])
+
+  def test_identical_tree_transport_never_approves_evidence(self):
+    import textwrap
+
+    workflow = (ROOT / validation_reuse.WORKFLOW_PATH).read_text()
+    steps = {block.splitlines()[0]: block for block in workflow.split("      - name: ")[1:]}
+    for label in ("Restore independent Linux LFS and uv caches", "Pack lfs build cache", "Pack uv build cache"):
+      self.assertIn("steps.preparation.outputs.direct != 'true'", steps[label])
+    for label in ("Static analysis", "Verify pinned submodules and read-only LFS assets",
+                  "Verify complete Linux checks for the identical merged tree", "Build Linux targets"):
+      self.assertNotIn("steps.preparation", steps[label])
+    install = steps["Install Linux build dependencies"]
+    script = textwrap.dedent(install[install.index('          if [[ "$DIRECT"'):])
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      (root / "tools").mkdir()
+      (root / ".venv/bin").mkdir(parents=True)
+      for name, body in {
+        "sleep": "exit 0", "git": "exit $MODULE",
+        "tools/setup_dependencies.sh": "echo deps >> trace; exit $DEPS",
+        "tools/lfs.sh": "echo lfs >> trace; exit $LFS",
+        "tools/op.sh": 'echo "$1" >> trace; exit $CHECK',
+        ".venv/bin/python3": "exit 0",
+      }.items():
+        (root / name).write_text("#!/bin/bash\n" + body + "\n")
+        (root / name).chmod(0o755)
+      for fail in ("", "MODULE", "LFS", "DEPS", "CHECK", "ordinary"):
+        (root / "trace").write_text("")
+        env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                   DIRECT="false" if fail == "ordinary" else "true", MODULE="0", LFS="0", DEPS="0", CHECK="0")
+        if fail in {"MODULE", "LFS", "DEPS", "CHECK"}:
+          env[fail] = "17"
+        result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, capture_output=True)
+        self.assertEqual(result.returncode, 0 if fail in ("", "ordinary") else 17, (fail, result.stderr))
+        trace = (root / "trace").read_text().splitlines()
+        if not fail:
+          self.assertEqual(sorted(trace), ["check", "deps", "lfs"])
+        if fail == "ordinary":
+          self.assertEqual(trace, ["setup"])
+
+
 class EvaluateReuseTests(unittest.TestCase):
   def setUp(self) -> None:
     now = dt.datetime(2026, 12, 12, 12, 0, tzinfo=dt.timezone.utc)
@@ -488,7 +536,7 @@ class TargetCommitTests(unittest.TestCase):
           {"workflow_runs": [source_run]},
         "repos/narupilot/narupilot/actions/runs/101/artifacts?per_page=100": {"artifacts": [artifact]},
         "repos/narupilot/narupilot/pulls/80": pr,
-        "repos/narupilot/narupilot/actions/runs/101/jobs?per_page=100": {"jobs": [full_job]},
+        "repos/narupilot/narupilot/actions/runs/101/attempts/1/jobs?per_page=100": {"jobs": [full_job]},
       }
       fixture_path = root / "api.json"
       fixture_path.write_text(json.dumps(api), encoding="utf-8")

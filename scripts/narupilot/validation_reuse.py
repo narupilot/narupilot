@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -247,10 +248,15 @@ def _git(ref: str) -> str:
 
 
 def _blob_map(ref: str, paths: tuple[str, ...] = POLICY_PATHS) -> dict[str, str | None]:
-  values: dict[str, str | None] = {}
-  for path in paths:
-    result = _run(["git", "rev-parse", "--verify", f"{ref}:{path}"], check=False)
-    values[path] = result if result else None
+  # Query the immutable tree once. Missing optional inputs remain explicit.
+  values: dict[str, str | None] = dict.fromkeys(paths)
+  rows = _run(["git", "ls-tree", "-z", ref, "--", *paths])
+  for row in str(rows).split("\0"):
+    if row:
+      metadata, path = row.split("\t", 1)
+      if path not in values or values[path] is not None:
+        raise RuntimeError("unexpected validation input in Git tree")
+      values[path] = metadata.split()[2]
   return values
 
 
@@ -533,11 +539,15 @@ def _validate(args: argparse.Namespace) -> bool:
   source_run = _find_source_run(repo, int(current["workflow_id"]), target["source_head_sha"], current_run_id)
   if source_run is None:
     raise RuntimeError("no successful source pull_request run for the protected merge head")
-  evidence, artifact = _artifact_record(repo, source_run)
-  evidence_pr = _source_pr_from_evidence(repo, evidence)
+  # Read the exact attempt in parallel with downloading its inert evidence.
+  endpoint = f"repos/{repo}/actions/runs/{int(source_run['id'])}/attempts/{int(source_run['run_attempt'])}/jobs?per_page=100"
+  with ThreadPoolExecutor(max_workers=1) as worker:
+    job_query = worker.submit(_gh_api, endpoint)
+    evidence, artifact = _artifact_record(repo, source_run)
+    evidence_pr = _source_pr_from_evidence(repo, evidence)
+    jobs = job_query.result()["jobs"]
   if evidence_pr is None or evidence_pr.get("number") != (target.get("source_pr") or {}).get("number"):
     target["source_pr"] = None
-  jobs = _gh_api(f"repos/{repo}/actions/runs/{source_run['id']}/jobs?per_page=100").get("jobs", [])
   source_job = _required_source_job(jobs, bool(evidence.get("render_required")))
   decision = evaluate_reuse(
     evidence=evidence, source_run=source_run, source_job=source_job, artifact=artifact,
