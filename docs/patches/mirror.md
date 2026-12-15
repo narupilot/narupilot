@@ -218,3 +218,28 @@ Driver 영상은 순정 `RecordFront`와 각 기기의 cabin cam 동의가 모�
 - [`1.0.7.patch`](../../narupilot/patches/versions/mirror/1.0.7.patch)
 - SHA-256: `2f6661cbee35761372fbce67a026fffcff7b05058af30eef4c42ced6b602b022`
 - 원본 커밋: `dab826016fa6a92dd6895d80c088e585b53d6be5`
+
+<a id="version-1-0-8"></a>
+## 버전 1.0.8
+
+### 변경 사항
+
+순정 CameraBuf가 채우지 않는 VisionIPC extra.valid를 Driver 수신 조건에서 제외합니다. 실제 버퍼와 프레임 ID, 캡처 시각 및 NV12 배치를 사용합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.6`, `jetlink@1.1.1`
+
+### 안전 영향
+
+Driver 영상은 순정 `RecordFront`와 각 기기의 cabin cam 동의가 모두 필요합니다. 순정 옵션은 실내 영상 녹화 및 업로드에도 영향을 줍니다. Mirror는 이를 읽기만 하며 꺼지면 실내 송출을 중지합니다. 순정 녹화, 추론, 주행 제어는 변경하지 않습니다.
+
+### 검증 결과
+
+실측 배치를 재현한 1344×760 합성 프레임 10개(stride 1408, UV offset 1081344, 수신 시점 기준 42ms, valid=False)를 검사했습니다. 수정 전 첫 프레임이 거부되었고 수정 후 10개 모두 수신했습니다. 오래된 프레임, 빈 버퍼 및 잘린 버퍼는 계속 거부합니다. 실내 영상 자체의 실기기 재생은 별도 확인이 필요합니다.
+
+### 실제 패치 파일
+
+- [`1.0.8.patch`](../../narupilot/patches/versions/mirror/1.0.8.patch)
+- SHA-256: `1017cbc433c1af71a346329b6b01d53fd7edfba5342336c24221f6a73f77d619`
+- 원본 커밋: `b16f7de6bb432375bd52d7d19949fd5c3e8bf704`
