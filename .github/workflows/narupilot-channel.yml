@@ -847,6 +847,8 @@ jobs:
           set -euo pipefail
           build="$RUNNER_TEMP/narupilot-mirror-build"
           mkdir -p "$build"
+          mkdir -p "$RUNNER_TEMP/mirror-native"
+          git show "$CANDIDATE_SHA:openpilot/narupilot/mirror_sender/native/v4l2_encoder_helper.cc" > "$RUNNER_TEMP/mirror-native/v4l2_encoder_helper.cc"
           binary="$build/webrtc-integration"
           go build -buildvcs=true -trimpath -mod=readonly -o "$binary" ./cmd/mirror-integration
           go mod verify
@@ -1064,7 +1066,7 @@ jobs:
           # Use the target image's compiler, Linux headers and glibc.
           docker run --rm --network none --read-only --user "$(id -u):$(id -g)" \
             --tmpfs /tmp:rw,exec,nosuid,nodev,size=128m,mode=1777 \
-            -v "$GITHUB_WORKSPACE/$sender/native:/src:ro" -v "$build:/out" \
+            -v "$RUNNER_TEMP/mirror-native:/src:ro" -v "$build:/out" \
             -w /src agnos clang++ -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc \
               -Wl,-z,relro,-z,now -o /out/msm-v4l2-encoder-helper v4l2_encoder_helper.cc -lrt
           install -D -m 0755 "$build/webrtc-integration" "/data/openpilot/$sender/bin/webrtc-integration"
