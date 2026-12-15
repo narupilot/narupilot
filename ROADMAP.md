@@ -7,6 +7,8 @@
 ## 제품 개발
 
 - [x] [Gen5W 82357fb](https://github.com/narupilot/mirror/commit/82357fb2a6ee5198c0346a8efe0b0f9384a76987) ARMv7 preview.2의 [보호 서명](https://github.com/narupilot/mirror/actions/runs/49514588705), APK·Manager·USB 동일성 및 [API 19 x86 합성 영상 전환·복구](https://github.com/narupilot/mirror/actions/runs/49510291750/attempts/2) 확인
+- [x] [Mirror 송신기 1.0.3 Dev 소스 병합](https://github.com/narupilot/narupilot/pull/124) 및 [Linux CI](https://github.com/narupilot/narupilot/actions/runs/49521002578) 통과. [공식 staging 역행 3건 조사](docs/operations.md#2026-12-15-staging-역행-검토)
+- [ ] 승인 기준선에서 Mirror 1.0.3 Dev 게시 및 설치 ref 검증. 300초 측정 시작은 #124 병합 시각 2026-12-15 10:40:12 UTC로 유지
 - [ ] [Mirror 1.0.3](https://github.com/narupilot/narupilot/pull/124) Dev 배포 후 comma four 재부팅·네트워크 단절·송출기 장애 복구, 권한 철회 및 이전 인코더 종료 확인
 - [ ] [HMG-API 0.1.2 타일](https://github.com/narupilot/mirror/tree/82357fb2a6ee5198c0346a8efe0b0f9384a76987/launcher)의 작성자 서명과 대상 매핑을 검증한 뒤 Gen5W 순정 앱 목록·복귀·제거·후방 카메라 우선순위 확인
 - [ ] Gen5W와 comma four의 [정차 인수 증빙](https://github.com/narupilot/mirror/blob/82357fb2a6ee5198c0346a8efe0b0f9384a76987/docs/webrtc-product-parked-acceptance.md) 확보 후 Mirror 공개 사전 릴리스 검토
@@ -79,9 +81,7 @@ ARM64에서 캐시 사용 시 서브모듈·캐시·LFS 준비는 51초에서 40
 - [ ] 새 기준선과 연속 제품 병합에서 최신 후보가 게시되는지 실제 배포로 확인
 - [ ] 보호된 제품 PR 병합부터 설치 ref 검증까지 러너 사용량 및 5분 목표 측정
 
-2026-12-15 [기준선 검사](https://github.com/narupilot/narupilot/actions/runs/49494166313)에서 승인 원본 `3c60e59e`보다 3커밋 이전인 `6d7afaec`를 가리키는 공식 staging `3815c6f8`이 관측됐습니다. [게시 복구](https://github.com/narupilot/narupilot/actions/runs/49494424469)도 양 채널의 보류를 확인했습니다. 이 실행으로는 새 제품의 설치 시간을 측정할 수 없습니다. 현재 적용 상태는 [기준선 원장](docs/operations.md#기준선-ledger와-안전-hold)에서 확인합니다.
-
-[이전 빌드](https://github.com/sunnypilot/sunnypilot/actions/runs/49373993190/job/151959877668)와 [후속 빌드](https://github.com/sunnypilot/sunnypilot/actions/runs/49381755980/job/151992569280)가 720분 대기 후 staging을 차례로 강제 갱신했습니다. 먼저 게시된 [승인 원본 빌드](https://api.github.com/repos/sunnypilot/sunnypilot/actions/runs/49407946989/approvals)는 대기를 건너뛰었습니다. [병합 후 기준선 검사](https://github.com/narupilot/narupilot/actions/runs/49499954252) 당시 후속 staging `a860f16c`의 원본 `0c960ebc`도 승인 원본보다 두 커밋 이전입니다. 두 이전 배포본의 opendbc 안전 훅과 panda 트리는 승인본과 같지만 [Kia K4 비 HDA II 식별·튜닝](https://github.com/sunnypilot/opendbc/pull/597)이 빠졌습니다. 게시 순서만으로 안전 롤백 의도를 판정할 수 없어 보류를 유지합니다.
+2026-12-15 [첫 관측](https://github.com/narupilot/narupilot/actions/runs/49494166313), [두 번째 관측](https://github.com/narupilot/narupilot/actions/runs/49499954252), [세 번째 관측](https://github.com/narupilot/narupilot/actions/runs/49521325177)은 모두 승인 원본 `3c60e59e`에 속합니다. [게시 순서와 차량 영향](docs/operations.md#2026-12-15-staging-역행-검토) 및 [원장 절차](docs/operations.md#기준선-ledger와-안전-hold)를 참조합니다. #124는 역행 보류 중 이미 300초를 초과했습니다. 이후 복구 실행 경과 시간은 제품 병합부터의 지표와 구분합니다.
 
 ## 패치 관리
 

@@ -13,6 +13,20 @@
 
 이 관측은 미해결 상태로 보존합니다. 수동 실행 여부와 대상 기준선의 차단 여부는 [업스트림 정책의 hold 적용 범위](upstream-policy.md#기준선-ledger와-staging-역행-hold)를 따릅니다. 현재 승인 기준선은 보호된 ledger 태그에서 확인합니다.
 
+### 2026-12-15 staging 역행 검토
+
+[승인 빌드 5162](https://github.com/sunnypilot/sunnypilot/actions/runs/49407946989/job/152079880124)는 12월 14일 22:31:39 UTC에 staging `87a65410`을 게시했다. 원본은 `3c60e59e`다. [환경 이력](https://api.github.com/repos/sunnypilot/sunnypilot/actions/runs/49407946989/approvals)은 대기 생략을 기록하며 사유는 공란이다. 먼저 빌드된 세 실행이 각각 720분 대기한 뒤 아래 순서로 staging을 강제 갱신했다. 같은 버전명이어도 원본 계보는 역행했다.
+
+| 12월 15일 UTC | 원장 관측 | 공식 게시 로그 | 원본 | 대기 기록 |
+|---|---|---|---|---|
+| 07:41:35 | `928bd65e` | [87a6541 → 3815c6f](https://github.com/sunnypilot/sunnypilot/actions/runs/49373993190/job/151959877668) | `6d7afaec` | [5156](https://api.github.com/repos/sunnypilot/sunnypilot/actions/runs/49373993190/approvals) |
+| 08:26:45 | `f47ed66d` | [3815c6f → a860f16](https://github.com/sunnypilot/sunnypilot/actions/runs/49381755980/job/151992569280) | `0c960ebc` | [5159](https://api.github.com/repos/sunnypilot/sunnypilot/actions/runs/49381755980/approvals) |
+| 10:17:47 | `b035fa66` | [a860f16 → beb9693](https://github.com/sunnypilot/sunnypilot/actions/runs/49405362203/job/152071243967) | `f7fd6241` | [5160](https://api.github.com/repos/sunnypilot/sunnypilot/actions/runs/49405362203/approvals) |
+
+[원본 차이](https://github.com/sunnypilot/sunnypilot/compare/6d7afaec1c9a0dc9de3340483025e48ddcfb38a3...3c60e59e061500e6049ccf6206a33381a1a84e18)는 개발 빌드의 macOS·LFS 처리, CARS 문서와 opendbc 포인터다. 세 스냅샷 모두 [opendbc #597](https://github.com/sunnypilot/opendbc/pull/597) 이전이다. 승인본의 2025–26 Kia K4 비 HDA II CAN-FD 플랫폼, 카메라·레이더 식별, 횡제어 튜닝, 차량 목록·테스트 경로가 빠진다. [5개 파일 비교](https://github.com/sunnypilot/opendbc/compare/0b4012a15bd24fb15fab8100d733699853f41201...bce48b33482ade404091adcf06f5e3d601769bb4)에서 안전 훅 수정은 없었다. 조사 시점 master에 revert는 없었고 [별도 조향 브랜치의 Carnival 보고](https://github.com/sunnypilot/sunnypilot/issues/2181)와 [기존 제한속도 보조 보고](https://github.com/sunnypilot/sunnypilot/issues/2184)를 이 차이에 연결하는 증거는 확인하지 못했다. 실제 차량 검증은 수행하지 않았다.
+
+결정 여부는 관측별로 최신 보호 원장을 확인한다. [#124의 Dev CI](https://github.com/narupilot/narupilot/actions/runs/49521002578)는 성공했으나 [최초 재빌드](https://github.com/narupilot/narupilot/actions/runs/49521325177)는 세 번째 관측에서 차단됐다. 12월 9일 관측은 다른 원본 기준선이므로 별도로 보존한다.
+
 ## 운영 workflow
 
 | Workflow | 목적과 트리거 | 쓰기·검증 경계 |
@@ -84,8 +98,9 @@ staging intake를 수동 실행할 때는 공식 staging의 전체 SHA를 확인
    python3 -c 'import hashlib,pathlib,sys;print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' /path/to/review-evidence.txt
    ```
 
-   `reviewed_not_safety_rollback`은 검토자가 이 정확한 관측에 대해 안전상 롤백이 아님을 확인한 뒤에만 사용합니다. 이 문서의 현재 hold는 검토 증거가 부족하므로 해당 값을 추정해 쓰지 않습니다. 변경은 `main-source` PR로 리뷰받고 기존 accepted baseline·관측·해결을 수정하거나 재정렬하지 않습니다.
-5. trusted `main-source`에서 accepted-baseline rebuild를 수동 실행해 resolution import, ledger snapshot의 append-only/SHA/tag 검증과 hold preflight를 통과시킵니다. 이 절차는 해당 관측의 해결 결정이 승인된 뒤 수행합니다. 실행 중에도 현재 공식 staging이 추가로 역행·변경되지 않았는지 확인하며, 독립 channel 검증이 성공해야 해당 채널만 갱신됩니다.
+   `reviewed_not_safety_rollback`은 검토자가 이 정확한 관측에 대해 안전상 롤백이 아님을 확인한 뒤에만 사용합니다. 다른 관측에 대한 판단을 복사하거나 게시 순서만으로 해당 값을 추정해 쓰지 않습니다. 변경은 `main-source` PR로 리뷰받고 기존 accepted baseline·관측·해결을 수정하거나 재정렬하지 않습니다.
+5. 검토 파일에는 해결 결정을 참조하는 관측 원문을 최신 보호 원장에서 순서대로 포함합니다. 검토 파일 변경이 보호된 `main-source`에 병합되면 자동 재빌드가 결정을 가져옵니다. 검토 전용 변경은 Dev만 요청합니다. 수동 실행은 Stable도 요청하므로 Dev 전용 복구에는 사용하지 않습니다.
+6. 새 결정이 있으면 기존 태그를 부모로 하는 원장 스냅샷과 SHA-256을 확인합니다. 원장 저장 실패나 사전 검사 이후의 관측 변경은 게시를 차단합니다. ARM64 모델은 승인 당시 staging 커밋에서 가져오며 현재 공식 ref는 사전 검사에서 관측한 SHA와 대조합니다. 승인 스냅샷을 확보하지 못하면 중단합니다.
 
 관측을 없애거나 `staging-baseline.json`만 직접 바꾸어 원장을 해제하지 않습니다. GitHub tag ruleset이 ledger tag 삭제·갱신을 막는지 유지합니다. 현재 staging hold를 해소할 권한은 본 문서나 자동화 성공이 대신하지 않습니다.
 
