@@ -27,6 +27,10 @@
 
 결정 여부는 관측별로 최신 보호 원장을 확인한다. [#124의 Dev CI](https://github.com/narupilot/narupilot/actions/runs/49521002578)는 성공했으나 [최초 재빌드](https://github.com/narupilot/narupilot/actions/runs/49521325177)는 세 번째 관측에서 차단됐다. 12월 9일 관측은 다른 원본 기준선이므로 별도로 보존한다.
 
+[검토 결정 #127](https://github.com/narupilot/narupilot/pull/127)에서 현재 원본의 세 관측만 `reviewed_not_safety_rollback`으로 승인했다. [원장 스냅샷](https://github.com/narupilot/narupilot/commit/89c6783e24c79b57b1be00292a0e8381dfb1be9e)의 파일 SHA-256은 `36235c598e683dc7c55814dcb6384d48ddd8d8e3a2b70e15fb5bc528b5a6fb52`다. [Dev 게시](https://github.com/narupilot/narupilot/actions/runs/49525483207)는 승인 당시 staging `87a65410`에서 모델을 복원했다. 설치 ref 검증은 실제 차량 시험을 포함하지 않는다.
+
+[후속 복구 탐색](https://github.com/narupilot/narupilot/actions/runs/49527111955)은 승인 당시 staging과 현재 관측을 직접 비교해 실패했다. 공식 staging이 정확히 검토된 역행에 해당할 때는 보호된 PR과 검사, 빌드 출처, 공개 파일, 설치 트리를 읽기 전용으로 대조한다. 모두 일치하면 복구 대상을 생성하지 않는다. 파일 누락·변조, 미해결 관측, 기준선 이동은 차단한다. 새 쓰기가 필요한 경우 기존 승인 staging 일치 검사는 그대로 적용한다.
+
 ## 운영 workflow
 
 | Workflow | 목적과 트리거 | 쓰기·검증 경계 |

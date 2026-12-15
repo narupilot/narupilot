@@ -8,7 +8,7 @@
 
 - [x] [Gen5W 82357fb](https://github.com/narupilot/mirror/commit/82357fb2a6ee5198c0346a8efe0b0f9384a76987) ARMv7 preview.2의 [보호 서명](https://github.com/narupilot/mirror/actions/runs/49514588705), APK·Manager·USB 동일성 및 [API 19 x86 합성 영상 전환·복구](https://github.com/narupilot/mirror/actions/runs/49510291750/attempts/2) 확인
 - [x] [Mirror 송신기 1.0.3 Dev 소스 병합](https://github.com/narupilot/narupilot/pull/124) 및 [Linux CI](https://github.com/narupilot/narupilot/actions/runs/49521002578) 통과. [공식 staging 역행 3건 조사](docs/operations.md#2026-12-15-staging-역행-검토)
-- [ ] 승인 기준선에서 Mirror 1.0.3 Dev 게시 및 설치 ref 검증. 300초 측정 시작은 #124 병합 시각 2026-12-15 10:40:12 UTC로 유지
+- [x] [검토 결정 #127](https://github.com/narupilot/narupilot/pull/127)과 [게시 PR #128](https://github.com/narupilot/narupilot/pull/128) 병합. [Mirror 1.0.3 Dev 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-dev-139722508770ea3b2982940abb919e57cc0c78c0)와 [설치 ref 86210562](https://github.com/narupilot/narupilot/commit/8621056248a8acf5f659ab0cdb5e196c861f5762) 트리 검증 완료. 실기기 시험은 미수행
 - [ ] [Mirror 1.0.3](https://github.com/narupilot/narupilot/pull/124) Dev 배포 후 comma four 재부팅·네트워크 단절·송출기 장애 복구, 권한 철회 및 이전 인코더 종료 확인
 - [ ] [HMG-API 0.1.2 타일](https://github.com/narupilot/mirror/tree/82357fb2a6ee5198c0346a8efe0b0f9384a76987/launcher)의 작성자 서명과 대상 매핑을 검증한 뒤 Gen5W 순정 앱 목록·복귀·제거·후방 카메라 우선순위 확인
 - [ ] Gen5W와 comma four의 [정차 인수 증빙](https://github.com/narupilot/mirror/blob/82357fb2a6ee5198c0346a8efe0b0f9384a76987/docs/webrtc-product-parked-acceptance.md) 확보 후 Mirror 공개 사전 릴리스 검토
@@ -32,7 +32,7 @@
 
 ### 300초 목표와 임계 경로
 
-시작은 제품 PR의 보호된 병합 시각, 종료는 해당 산출물과 설치 ref의 검증 완료 시각입니다. 2026-12-15 기준 역행 보류로 최적화 후 실제 배포 시간은 미측정입니다. 아래 값은 격리 작업별 실측이며 합산한 배포 시간으로 해석하지 않습니다.
+시작은 제품 PR의 보호된 병합 시각, 종료는 해당 산출물과 설치 ref의 검증 완료 시각입니다. 2026-12-15 [#124](https://github.com/narupilot/narupilot/pull/124) 병합 10:40:12 UTC부터 [설치 ref 확인](https://github.com/narupilot/narupilot/actions/runs/49525483207/job/152479712797) 11:14:19 UTC까지 역행 검토 대기를 포함해 2,047초가 걸렸습니다. #127 병합부터는 543초이며 보호 PR 검사 대기는 94.5초였습니다. 재빌드 실행은 544초, 해당 실행의 러너 합계는 607초였습니다. 두 구간 모두 300초 목표를 초과했습니다. 아래 값은 격리 작업별 실측이며 합산한 배포 시간으로 해석하지 않습니다.
 
 | 범위 | 이전 | 변경 후 |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ ARM64에서 캐시 사용 시 서브모듈·캐시·LFS 준비는 51초에서 40
 - [x] 기존 제품 입력별 Linux 검사 및 ARM64 격리 빌드 비교
 - [x] 캐시 부재·손상, 채널별 실패 격리, 최신 검사 실패 후 이전 성공 재사용 금지와 게시 복구 회귀 시험
 - [ ] 새 기준선과 연속 제품 병합에서 최신 후보가 게시되는지 실제 배포로 확인
-- [ ] 보호된 제품 PR 병합부터 설치 ref 검증까지 러너 사용량 및 5분 목표 측정
+- [x] 보호된 제품 PR 병합부터 설치 ref 검증까지 [실행 시간과 러너 사용량](https://github.com/narupilot/narupilot/actions/runs/49525483207) 측정. 5분 목표 미달
 
 2026-12-15 [첫 관측](https://github.com/narupilot/narupilot/actions/runs/49494166313), [두 번째 관측](https://github.com/narupilot/narupilot/actions/runs/49499954252), [세 번째 관측](https://github.com/narupilot/narupilot/actions/runs/49521325177)은 모두 승인 원본 `3c60e59e`에 속합니다. [게시 순서와 차량 영향](docs/operations.md#2026-12-15-staging-역행-검토) 및 [원장 절차](docs/operations.md#기준선-ledger와-안전-hold)를 참조합니다. #124는 역행 보류 중 이미 300초를 초과했습니다. 이후 복구 실행 경과 시간은 제품 병합부터의 지표와 구분합니다.
 
