@@ -6,17 +6,20 @@
 
 ## 제품 개발
 
+- [x] Gen5W ARMv7 수신기 0.2.0-preview.2의 [보호된 정차 시험 서명](https://github.com/narupilot/mirror/actions/runs/49485371285) 및 APK·Manager·USB 패키지 대조
+- [ ] Gen5W와 comma four의 [정차 인수 증빙](https://github.com/narupilot/mirror/blob/f7494baaec51545e38187ccac63a64d18bc34d85/docs/webrtc-product-parked-acceptance.md) 확보 후 Mirror 공개 사전 릴리스 검토
+
 - [x] [Vehicle·JetLink·Mirror 개발 통합 #109](https://github.com/narupilot/narupilot/pull/109) 및 [Linux·차량 회귀](https://github.com/narupilot/narupilot/actions/runs/49477661987). [설정 35개 대조](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/vehicle-ui.md#vehicle-설정의-상태-조건-대조)와 [536×240 화면 10종](https://github.com/narupilot/narupilot/actions/runs/49476206071) 확인
 - [x] [Mirror 송출 계약과 뷰어 통합](https://github.com/narupilot/mirror/pull/1), [API 19 에뮬레이터 표시·재연결](https://github.com/narupilot/mirror/actions/runs/49476165371) 및 [ARM64 송출기](https://github.com/narupilot/mirror/actions/runs/49476038781) 확인
 - [ ] JetLink·Chestnut 공통 GPU 표시와 실제 외부 추론 상태 대조. 정차 환경에서 ADB 복구, USB/iOS, SSH·SCP·SFTP, 단절과 로컬 복귀, 동시 연결 우선순위 및 처리 지연 측정
 - [ ] [Mirror](https://github.com/narupilot/mirror) 실기기 인증·기기 관리 확인. 정차 환경에서 4피드 동시 송출, 주 영상 20 FPS·보조 각 5 FPS·종단 100 ms 이하, 순정 녹화·운전자 모니터링·JetLink 동시 부하 측정
-- [x] [방향지시등 연동 초안 #77](https://github.com/narupilot/narupilot/pull/77)의 차량별 지원 조건과 남은 구현 범위 확인. 요청 상태 머신만 있고 차선 변경·차량 송신에는 미연결
+- [x] [방향지시등 연동 초안 #77](https://github.com/narupilot/narupilot/pull/77)의 차량별 지원 조건과 남은 구현 범위 확인. 요청 상태 머신 1.0.1에서 잘못된 입력 취소 및 재무장 검증, [CI 통과](https://github.com/narupilot/narupilot/actions/runs/49486542497). 차선 변경·차량 송신에는 미연결
 - [ ] 차량 제어 연구로 차종별 레버 우선권, 순정 램프 상태, 요청 종료 시 제어권 반환, SPAS 지원과 안전 허용 범위 확인. #77은 독립 검증 전까지 초안 유지
 - [ ] [조향각 소스 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-source.md)의 차종별 신호 검증과 실기기 시험 범위 결정
 
 ## CI 및 배포 최적화 · 보류
 
-- [x] [PR #90](https://github.com/narupilot/narupilot/pull/90)의 상태 확인. 검사 성공, 미병합으로 최적화 재개 시 재확인
+- [x] [PR #90](https://github.com/narupilot/narupilot/pull/90) 검증 증거 회귀 테스트 병합. [후속 실행](https://github.com/narupilot/narupilot/actions/runs/49486901025)에서 동일 제품 재빌드·재게시 없음
 - [x] [PR #89 병합 후 CI](https://github.com/narupilot/narupilot/actions/runs/48968348701) 성공 확인
 - [ ] 동일 트리에서 [검증 기록](https://github.com/narupilot/narupilot/actions/runs/48968442764)을 재사용하고 입력이 달라지면 전체 검증하는지 확인
 - [ ] [브랜치 이동으로 중단된 게시 복구](https://github.com/narupilot/narupilot/actions/runs/48968284207)가 중복 게시 없이 끝나는지 확인
@@ -35,6 +38,8 @@
 기능 구현은 제품 패치에서 관리하고 자동화·문서·검증 도구는 operational-files.txt로 분리합니다. 초기 이관용 운영 패치 6개는 기존 재생 계보를 보존합니다. 통합 전 Vehicle·조향각 보조 패치는 카탈로그 이력으로 남기고 dev에서 중복 선택하지 않습니다.
 
 ## 완료
+
+- [x] 기존 승인 패치로 [Stable 재게시 #114](https://github.com/narupilot/narupilot/pull/114) 후 [양 채널 게시 복구](https://github.com/narupilot/narupilot/actions/runs/49487331553) 성공. 두 설치 브랜치 모두 복구 실행에서 변경되지 않았습니다.
 
 - [x] [Dev 자동 빌드](https://github.com/narupilot/narupilot/actions/runs/49480200562)와 [보호된 후보 병합 #112](https://github.com/narupilot/narupilot/pull/112) 후 [사전 릴리스 482792389](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-dev-8e3a945f65135071d4fa8719030c396dd9182c1d) 게시. 첨부 파일 세 개의 SHA-256과 [설치용 dev 트리](https://github.com/narupilot/narupilot/tree/002abd4b455f4f10d78ffb7e3b5b82039c496682)를 공개 아카이브와 대조했습니다. 기기 검증 상태는 `not_performed`입니다.
 
