@@ -141,5 +141,5 @@ Mirror에서 mirroring을 켜고 pair device를 누릅니다. 같은 사설망�
 ### 실제 패치 파일
 
 - [`1.0.4.patch`](../../narupilot/patches/versions/mirror/1.0.4.patch)
-- SHA-256: `4ea967074a6d7561e1b744f8866437ceda52fe14039ca86e0017543e65bb7166`
-- 원본 커밋: `38320b1f6785dc55a0c8007f184f75485b499ed1`
+- SHA-256: `cbdff5d3a358b15f630ae2dfe407dd6a220d01fd140e55edb065be9674505050`
+- 원본 커밋: `e65d4004d89912db240da15d581b0a59d7fd9420`

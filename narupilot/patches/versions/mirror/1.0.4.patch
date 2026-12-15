@@ -1,6 +1,6 @@
-From 38320b1f6785dc55a0c8007f184f75485b499ed1 Mon Sep 17 00:00:00 2001
+From e65d4004d89912db240da15d581b0a59d7fd9420 Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Tue, 15 Dec 2026 22:10:47 +0900
+Date: Tue, 15 Dec 2026 22:15:33 +0900
 Subject: [PATCH] narupilot mirror@1.0.4
 
 ---
@@ -1129,7 +1129,7 @@ index 0000000000000000000000000000000000000000..bb9e299b3656d812ec9b945b99a197c5
 +#endif
 diff --git a/openpilot/narupilot/mirror_sender/panel.py b/openpilot/narupilot/mirror_sender/panel.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4cd46af607415e25d4c582617aaa0fec00f5cde
+index 0000000000000000000000000000000000000000..b8766a6d80ebae6725a408a797da1b238f99205f
 --- /dev/null
 +++ b/openpilot/narupilot/mirror_sender/panel.py
 @@ -0,0 +1,215 @@
@@ -1190,12 +1190,12 @@ index 0000000000000000000000000000000000000000..a4cd46af607415e25d4c582617aaa0fe
 +class MirrorLayout(MirrorPage):
 +  def __init__(self):
 +    super().__init__()
-+    self._enabled = BigToggle("mirroring", "Unavailable", toggle_callback=self._toggle)
++    self._mirroring = BigToggle("mirroring", "Unavailable", toggle_callback=self._toggle)
 +    self._pair = BigButton("pair device", "")
 +    self._pair.set_click_callback(lambda: self.open_page(PairPage))
 +    self._devices = BigButton("devices", "")
 +    self._devices.set_click_callback(lambda: self.open_page(DevicesPage))
-+    self._scroller.add_widgets([self._enabled, self._pair, self._devices])
++    self._scroller.add_widgets([self._mirroring, self._pair, self._devices])
 +
 +  def _toggle(self, _checked):
 +    state = self._state()
@@ -1207,9 +1207,9 @@ index 0000000000000000000000000000000000000000..a4cd46af607415e25d4c582617aaa0fe
 +    super()._update_state()
 +    state = self._state()
 +    enabled = state.get("enabled")
-+    self._enabled.set_checked(enabled is True)
-+    self._enabled.set_value("On" if enabled is True else "Off" if enabled is False else "Unavailable")
-+    self._enabled.set_enabled(bool(state.get("service_ready") and type(enabled) is bool
++    self._mirroring.set_checked(enabled is True)
++    self._mirroring.set_value("On" if enabled is True else "Off" if enabled is False else "Unavailable")
++    self._mirroring.set_enabled(bool(state.get("service_ready") and type(enabled) is bool
 +                                   and self._client is not None and not self._client.busy))
 +    self._devices.set_value(str(len(state["devices"])) if state else "--")
 +    self._devices.set_enabled(bool(state))
@@ -1242,7 +1242,7 @@ index 0000000000000000000000000000000000000000..a4cd46af607415e25d4c582617aaa0fe
 +      self._initial = False
 +      if not active and state.get("interface") and state.get("bind_address"):
 +        self._client.issue_pairing()
-+    if active and code:
++    if active and code and self._client is not None:
 +      value = f"{code}  ·  {self._client.pair_expires_seconds}s  ·  cancel"
 +    elif active:
 +      value = "Active · cancel"
