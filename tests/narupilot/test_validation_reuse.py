@@ -269,6 +269,42 @@ class ChannelReuseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "shared validation inputs differ"):
           validation_reuse._validate_channel(args)
 
+  def test_push_failure_or_missing_full_evidence_never_falls_back_to_older_pr(self):
+    args = argparse.Namespace(candidate_sha=self.candidate, dev_snapshot_sha=self.snapshot)
+    refs = {f"{sha}^{{commit}}": sha for sha in (self.main_sha, self.candidate, self.snapshot)}
+    refs.update({"HEAD": self.candidate, f"{self.candidate}^{{tree}}": "a", f"{self.snapshot}^{{tree}}": "a"})
+    push = dict(id=42, run_attempt=1, head_branch="dev-source", workflow_id=validation_reuse.DEV_WORKFLOW_ID,
+                path=validation_reuse.WORKFLOW_PATH, head_repository={"full_name": self.repo})
+    steps = [{"name": "Build Linux targets", "conclusion": "success"}]
+    api = {"protected": True, "commit": {"sha": self.snapshot},
+           "jobs": [{"name": validation_reuse.FULL_JOB_NAME, "conclusion": "success", "steps": steps}]}
+    with (mock.patch.dict(os.environ, self.env, clear=True),
+          mock.patch.object(validation_reuse, "_git", side_effect=refs.__getitem__),
+          mock.patch.object(validation_reuse, "_gh_api", return_value=api),
+          mock.patch.object(validation_reuse, "_blob_map", return_value=self.policy),
+          mock.patch.object(validation_reuse, "_verify_channel_commands"),
+          mock.patch.object(validation_reuse, "_channel_source_run", side_effect=RuntimeError("failed push")) as lookup,
+          mock.patch.object(validation_reuse, "_validate_channel_source", side_effect=RuntimeError("missing proof")) as verify):
+      with self.assertRaisesRegex(RuntimeError, "failed push"):
+        validation_reuse._validate_channel(args)
+      verify.assert_not_called()
+      lookup.side_effect = None
+      lookup.return_value = push
+      with self.assertRaisesRegex(RuntimeError, "missing proof"):
+        validation_reuse._validate_channel(args)
+      verify.assert_called_once_with(self.repo, self.main_sha, self.snapshot, "a", self.policy, "push")
+      steps[0]["conclusion"] = "skipped"
+      with self.assertRaisesRegex(RuntimeError, "expected exactly one"):
+        validation_reuse._validate_channel(args)
+      for name in ("Verify complete Linux checks for the identical merged tree", "Static analysis",
+                   "Run narupilot documentation and automation regression checks"):
+        steps.append({"name": name, "conclusion": "success"})
+      for name in ("Record full Linux verification inputs", "Run unit and integration tests", "Run safety and vehicle regression tests"):
+        steps.append({"name": name, "conclusion": "skipped"})
+      verify.side_effect = None
+      self.assertTrue(validation_reuse._validate_channel(args))
+      self.assertEqual(verify.call_args.args[-1], "pull_request")
+
   def test_channel_rejects_different_linux_test_command(self):
     dev = {"runs-on": "ubuntu-24.04", "steps": [{"name": name, "run": "command"} for name, _ in validation_reuse.CHANNEL_STEP_PAIRS]}
     main = {"runs-on": "ubuntu-24.04", "steps": [{"name": name, "run": "command"} for _, name in validation_reuse.CHANNEL_STEP_PAIRS]}
