@@ -1,6 +1,5 @@
 from openpilot.common.params import Params
 from openpilot.common.hardware import HARDWARE
-from openpilot.narupilot.mirror_sender.panel import MirrorLayout
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.layouts.settings.driving import DrivingLayoutMici
@@ -63,7 +62,15 @@ class SettingsLayout(NavScroller):
 
     if HARDWARE.get_device_type() == "mici":
       mirror_btn = SettingsBigButton("NaruPilot Mirror", "", gui_app.texture("icons_mici/settings/software.png", 64, 75))
-      mirror_btn.set_click_callback(lambda: gui_app.push_widget(MirrorLayout()))
+      def show_mirror():
+        try:
+          from openpilot.narupilot.mirror_sender.panel import MirrorLayout
+          panel = MirrorLayout()
+        except Exception:
+          mirror_btn.set_value("Unavailable")
+          return
+        gui_app.push_widget(panel)
+      mirror_btn.set_click_callback(show_mirror)
       self._scroller.add_widget(mirror_btn)
 
     self._font_medium = gui_app.font(FontWeight.MEDIUM)

@@ -4,6 +4,7 @@ import platform
 
 from opendbc.car.structs import car
 from openpilot import jetlink_adapter
+from openpilot.narupilot.mirror_sender.process import MirrorProcess
 from openpilot.cereal import custom
 from openpilot.common.params import Params
 from openpilot.common.hardware import HARDWARE, PC, COMMA_HARDWARE
@@ -133,7 +134,7 @@ procs = [
 
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run),
-  PythonProcess("narupilot_mirror", "openpilot.narupilot.mirror_sender.service", always_run, enabled=HARDWARE.get_device_type() == "mici"),
+  MirrorProcess("narupilot_mirror", "openpilot.narupilot.mirror_sender.service", always_run, enabled=HARDWARE.get_device_type() == "mici"),
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview),
   PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", only_onroad),
   NativeProcess("_pandad", "openpilot/selfdrive/pandad", ["./pandad"], always_run, enabled=False),

@@ -281,7 +281,7 @@ class NativeV4L2Session:
                  feed_id: str, profile, input_format: str, width: int, height: int,
                  stride: int, uv_offset: int, output_size: tuple[int, int] | None = None,
                  bitrate_bps: int | None = None,
-                 completion_clock=None, popen_factory=subprocess.Popen):
+                 completion_clock=None, popen_factory=subprocess.Popen, owner_lock=None):
         if feed_id not in ("ui", "wide", "narrow", "driver"):
             raise ValueError("native encoder feed is unsupported")
         if profile not in _PROFILE:
@@ -310,6 +310,7 @@ class NativeV4L2Session:
         self.bitrate_bps = bitrate_bps
         self._completion_clock = completion_clock
         self._popen = popen_factory
+        self._owner_lock = owner_lock
         self._process = None
         self._input: queue.Queue[_InputFrame] = queue.Queue(maxsize=1)
         self._input_lock = threading.Lock()
@@ -359,7 +360,8 @@ class NativeV4L2Session:
                    "--output-height", str(self.output_size[1]), "--bitrate", str(self.bitrate_bps)]
         try:
             self._process = self._popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, bufsize=0, close_fds=True)
+                                        stderr=subprocess.DEVNULL, bufsize=0, close_fds=True,
+                                        pass_fds=() if self._owner_lock is None else (self._owner_lock,))
         except OSError as exc:
             raise NativeV4L2Error("native Qualcomm encoder helper could not start") from exc
         self._started = True

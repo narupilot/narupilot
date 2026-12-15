@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigInputDialog
 from openpilot.system.ui.lib.application import gui_app
 
-from openpilot.third_party.naru_mirror.zoompilot.mici_control import MiciControlClient
+from openpilot.third_party.naru_mirror.zoompilot.mici_control import MiciControlClient, sender_status
 
 from .capture import protect_frame
 
@@ -225,14 +225,7 @@ class MirrorLayout(NavScroller):
       not client.busy and (sharing_driver or (applied is True and self._lan_listener_ready(state)))
     )
 
-    connected = state.get("publisher_connected")
-    if not ready:
-      connection_text = "Unavailable"
-    elif connected is not True:
-      connection_text = "Sharing off" if applied is False else "Waiting"
-    else:
-      connection_text = "Streaming"
-    self._connection.set_value(connection_text)
+    self._connection.set_value(sender_status(state))
     host, _, port = (state.get("bind_address") or "").rpartition(":")
     self._network.set_value(f"{host}\nPort {port}" if self._lan_listener_ready(state) else "Wi-Fi needed")
     viewers = state.get("active_viewers")
