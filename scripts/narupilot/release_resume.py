@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from argparse import Namespace
 from pathlib import Path
 from typing import Any
@@ -181,7 +182,8 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   return metadata
 
 
-def verify_accepted_staging(target: dict[str, Any]) -> None:
+def verify_accepted_staging(target: dict[str, Any], *, discovery: bool = False) -> str | None:
+  """Return an exact reviewed observation only for read-only verification of completed deployments."""
   latest = latest_ledger_baseline()
   if any(target[key] != latest[key] for key in latest):
     fail(f"{target['channel']} candidate does not match the latest accepted staging ledger baseline")
@@ -189,13 +191,33 @@ def verify_accepted_staging(target: dict[str, Any]) -> None:
   git("fetch", "--no-tags", "sunnypilot",
       "+refs/heads/master:refs/remotes/sunnypilot/master",
       "+refs/heads/staging:refs/remotes/sunnypilot/staging")
+  if git("rev-parse", "refs/remotes/origin/upstream") != target["source_sha"]:
+    fail("origin/upstream no longer matches the accepted candidate source")
+  if discovery:
+    stage = git("rev-parse", "refs/remotes/sunnypilot/staging")
+    if stage != target["staging_sha"]:
+      # latest_ledger_baseline loaded the protected snapshot and rejected all
+      # unresolved holds on this source. Never authorize a write on this path.
+      ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
+      decisions = {r["observation_id"]: r["disposition"] for r in ledger["regression_resolutions"]}
+      matches = [o for o in ledger["regression_observations"]
+                 if o["accepted_source_sha"] == target["source_sha"] and o["staging_sha"] == stage
+                 and o["reason"] == "staging_source_behind_accepted_baseline"
+                 and decisions.get(o["observation_id"]) == "reviewed_not_safety_rollback"]
+      if len(matches) != 1:
+        fail("official staging changed without an exact reviewed observation")
+      obs = matches[0]
+      verify_current_staging(stage, obs["source_sha"], obs["staging_version"],
+                             "refs/remotes/sunnypilot/staging", "refs/remotes/sunnypilot/master")
+      git("merge-base", "--is-ancestor", obs["source_sha"], target["source_sha"])
+      git("merge-base", "--is-ancestor", target["source_sha"], "refs/remotes/sunnypilot/master")
+      return stage
   observed = verify_current_staging(
     target["staging_sha"], target["source_sha"], target["staging_version"],
     "refs/remotes/sunnypilot/staging", "refs/remotes/sunnypilot/master")
   if observed["source_sha"] != target["source_sha"]:
     fail(f"{target['channel']} staging source changed since candidate validation")
-  if git("rev-parse", "refs/remotes/origin/upstream") != target["source_sha"]:
-    fail("origin/upstream no longer matches the accepted candidate source")
+  return None
 
 
 def verify_merged_pr_and_checks(target: dict[str, Any]) -> int:
@@ -363,8 +385,26 @@ def discover_channel(channel: str) -> dict[str, Any] | None:
   item = candidate_for(channel)
   if item is None:
     return None
-  verify_accepted_staging(item)
+  reviewed_stage = verify_accepted_staging(item, discovery=True)
   item["pr_number"] = verify_merged_pr_and_checks(item)
+  if reviewed_stage:
+    with tempfile.TemporaryDirectory() as temp:
+      archive = Path(temp) / "prebuilt.tar.gz"
+      public = public_artifact_for(item, archive.parent)
+      if public is None:
+        fail("reviewed rollback requires an already published release for read-only verification")
+      verify_candidate_patchset(item, public["trusted_workflow_sha"])
+      if not prebuilt_ref.deployment_ref_matches(Path.cwd(), archive, public["provenance"], channel, item["merge_sha"]):
+        fail("existing installation ref differs from the verified release during reviewed rollback")
+      git("fetch", "--no-tags", "origin", "+refs/heads/upstream:refs/remotes/origin/upstream",
+          "refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*")
+      branch = prebuilt_ref.deployment_branch(channel)
+      if (verify_accepted_staging(item, discovery=True) != reviewed_stage
+          or ref_sha(item["branch"]) != item["branch_tip_sha"]
+          or ref_sha(branch) != git("rev-parse", f"refs/remotes/narupilot/deployment/{branch}")):
+        fail("source, deployment or staging moved during read-only deployment verification")
+    print(f"{channel}: verified existing release and installation ref under reviewed rollback; no writes")
+    return None
   public = public_artifact_for(item)
   if public is not None:
     verify_candidate_patchset(item, public["trusted_workflow_sha"])

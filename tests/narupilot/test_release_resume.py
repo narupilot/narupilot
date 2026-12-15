@@ -104,7 +104,7 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
          patch.object(release_resume, "latest_ledger_baseline", return_value=dict(candidate, staging_version="test")), \
          patch.object(subprocess, "run"), patch.object(release_resume, "patch_replay"), \
          patch.object(release_resume, "publish_release") as release, patch.object(release_resume.prebuilt_ref, "publish_distribution_ref") as deploy:
-      with patch.object(release_resume, "verify_accepted_staging"), patch.object(release_resume, "verify_merged_pr_and_checks", return_value=96), \
+      with patch.object(release_resume, "verify_accepted_staging", return_value=None), patch.object(release_resume, "verify_merged_pr_and_checks", return_value=96), \
            patch.object(release_resume, "public_artifact_for", return_value=None), patch.object(release_resume, "verify_candidate_patchset"), \
            patch.object(release_resume, "artifact_for", return_value={"name": "dev", "trusted_workflow_sha": sha, "workflow_run": {"id": 123}}):
         target = release_resume.discover_channel("dev")
@@ -144,7 +144,7 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
     publication = {"release_id": 123, "workflow_run_id": "456", "asset_digests": {"fixture": "digest"},
                    "trusted_workflow_sha": "a" * 40}
     with patch.object(release_resume, "candidate_for", return_value=target), \
-         patch.object(release_resume, "verify_accepted_staging"), \
+         patch.object(release_resume, "verify_accepted_staging", return_value=None), \
          patch.object(release_resume, "verify_merged_pr_and_checks", return_value=49), \
          patch.object(release_resume, "public_artifact_for", return_value=publication), \
          patch.object(release_resume, "verify_candidate_patchset") as verify, \
@@ -152,6 +152,57 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
       self.assertEqual(release_resume.discover_channel("stable")["artifact_source"], "release")
       self.assertEqual(target["artifact_run_id"], "456")
       verify.assert_called_once_with(target, "a" * 40)
+
+  def test_reviewed_rollback_can_only_verify_complete_publication(self):
+    target = {"channel": "dev", "merge_sha": "a" * 40, "branch": "dev-source", "branch_tip_sha": "b" * 40}
+    with (patch.object(release_resume, "candidate_for", return_value=target),
+          patch.object(release_resume, "verify_accepted_staging", return_value="c" * 40) as stage,
+          patch.object(release_resume, "verify_merged_pr_and_checks", return_value=128),
+          patch.object(release_resume, "public_artifact_for", return_value=None) as public,
+          patch.object(release_resume, "verify_candidate_patchset"),
+          patch.object(release_resume, "ref_sha", return_value=target["branch_tip_sha"]),
+          patch.object(release_resume, "git", return_value=target["branch_tip_sha"]) as git,
+          patch.object(release_resume, "artifact_for", side_effect=AssertionError("unexpected recovery")),
+          patch.object(release_resume.prebuilt_ref, "deployment_ref_matches", return_value=False) as matches):
+      with self.assertRaisesRegex(RuntimeError, "already published"):
+        release_resume.discover_channel("dev")
+      public.return_value = {"trusted_workflow_sha": "d" * 40, "provenance": {}}
+      with self.assertRaisesRegex(RuntimeError, "installation ref differs"):
+        release_resume.discover_channel("dev")
+      matches.return_value = True
+      self.assertIsNone(release_resume.discover_channel("dev"))
+      git.assert_any_call("fetch", "--no-tags", "origin", "+refs/heads/upstream:refs/remotes/origin/upstream",
+                          "refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*")
+      git.return_value = "f" * 40
+      with self.assertRaisesRegex(RuntimeError, "moved"):
+        release_resume.discover_channel("dev")
+      git.return_value = target["branch_tip_sha"]
+      stage.side_effect = ["c" * 40, "e" * 40]
+      with self.assertRaisesRegex(RuntimeError, "moved"):
+        release_resume.discover_channel("dev")
+
+  def test_exact_review_is_discovery_only(self):
+    stage = "d" * 40
+    target = {"source_sha": "a" * 40, "staging_sha": "b" * 40, "staging_version": "v", "channel": "dev"}
+    obs = {"observation_id": "o", "accepted_source_sha": target["source_sha"], "staging_sha": stage,
+           "source_sha": "e" * 40, "staging_version": "v", "reason": "staging_source_behind_accepted_baseline"}
+    ledger = {"regression_observations": [obs], "regression_resolutions": []}
+    with (tempfile.TemporaryDirectory() as td, patch.object(release_resume, "LEDGER", Path(td) / "ledger") as path,
+          patch.object(release_resume, "latest_ledger_baseline", return_value=target),
+          patch.object(release_resume, "ensure_sunnypilot_remote"),
+          patch.object(release_resume, "git", side_effect=lambda *args: target["source_sha"] if args[-1].endswith("upstream") else stage),
+          patch.object(release_resume, "verify_current_staging") as verify):
+      path.write_text(json.dumps(ledger))
+      with self.assertRaisesRegex(RuntimeError, "without an exact"):
+        release_resume.verify_accepted_staging(target, discovery=True)
+      ledger["regression_resolutions"].append({"observation_id": "o", "disposition": "reviewed_not_safety_rollback"})
+      path.write_text(json.dumps(ledger))
+      self.assertEqual(release_resume.verify_accepted_staging(target, discovery=True), stage)
+      self.assertEqual(verify.call_args.args[:3], (stage, obs["source_sha"], "v"))
+      verify.side_effect = RuntimeError("staging moved")
+      with self.assertRaisesRegex(RuntimeError, "staging moved"):
+        release_resume.verify_accepted_staging(target)
+      self.assertEqual(verify.call_args.args[0], target["staging_sha"])
 
   def test_collection_reads_second_page(self) -> None:
     with patch.object(release_resume, "gh_json", side_effect=[{"artifacts": [{}] * 100},
