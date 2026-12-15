@@ -9,7 +9,10 @@
 - [x] [Gen5W 82357fb](https://github.com/narupilot/mirror/commit/82357fb2a6ee5198c0346a8efe0b0f9384a76987) ARMv7 preview.2의 [보호 서명](https://github.com/narupilot/mirror/actions/runs/49514588705), APK·Manager·USB 동일성 및 [API 19 x86 합성 영상 전환·복구](https://github.com/narupilot/mirror/actions/runs/49510291750/attempts/2) 확인
 - [x] [Mirror 송신기 1.0.3 Dev 소스 병합](https://github.com/narupilot/narupilot/pull/124) 및 [Linux CI](https://github.com/narupilot/narupilot/actions/runs/49521002578) 통과. [공식 staging 역행 3건 조사](docs/operations.md#2026-12-15-staging-역행-검토)
 - [x] [검토 결정 #127](https://github.com/narupilot/narupilot/pull/127)과 [게시 PR #128](https://github.com/narupilot/narupilot/pull/128) 병합. [Mirror 1.0.3 Dev 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-dev-139722508770ea3b2982940abb919e57cc0c78c0)와 [설치 ref 86210562](https://github.com/narupilot/narupilot/commit/8621056248a8acf5f659ab0cdb5e196c861f5762) 트리 검증 완료. 실기기 시험은 미수행
-- [ ] [Mirror 1.0.3](https://github.com/narupilot/narupilot/pull/124) Dev 배포 후 comma four 재부팅·네트워크 단절·송출기 장애 복구, 권한 철회 및 이전 인코더 종료 확인
+- [ ] [Mirror 1.0.4](https://github.com/narupilot/narupilot/pull/131) Dev와 [Gen5W preview.3](https://github.com/narupilot/mirror/pull/3)에서 파일 선택기·시스템 키보드 없이 자동 탐색 → 4자리 PIN → 재생 및 등록 해제 검증
+- [ ] 정차 실기기에서 동일 송신기 인증서 고정과 DHCP·재부팅 복구, 미러링 중지 및 기기별 cabin cam 동의 철회 직후 잔상 제거 확인
+- [ ] 녹화·추론과 공존하는 피드별 용량, 주 20 FPS·보조 5 FPS·물리 지연 100ms 이하 목표 측정. 에뮬레이터 합성 영상은 실기기 근거에서 제외
+- [ ] 순정 경고·후방 화면 우선권 및 운전 중 표시 허용 경로 확인 후 통제된 환경에서 시선 분산과 정지 영상 오인 검증. 설정과 페어링은 정차 시에만 수행
 - [ ] [HMG-API 0.1.2 타일](https://github.com/narupilot/mirror/tree/82357fb2a6ee5198c0346a8efe0b0f9384a76987/launcher)의 작성자 서명과 대상 매핑을 검증한 뒤 Gen5W 순정 앱 목록·복귀·제거·후방 카메라 우선순위 확인
 - [ ] Gen5W와 comma four의 [정차 인수 증빙](https://github.com/narupilot/mirror/blob/82357fb2a6ee5198c0346a8efe0b0f9384a76987/docs/webrtc-product-parked-acceptance.md) 확보 후 Mirror 공개 사전 릴리스 검토
 
