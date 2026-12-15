@@ -18,7 +18,9 @@ from openpilot.third_party.naru_mirror.zoompilot.driver_source import DriverFeed
 from openpilot.third_party.naru_mirror.zoompilot.road_source import VisionIpcRoadSource
 
 from .paths import BRIDGE, CONTROL_SOCKET, ENCODER, ROOT, STATE, UI_SOCKET
-from openpilot.third_party.naru_mirror.zoompilot.feed_dispatcher import CabinVideoOnly, DEFAULT_HTTP_LISTEN, DEFAULT_PUBLISHER_LISTEN, _run_generation
+from openpilot.third_party.naru_mirror.zoompilot.feed_dispatcher import (
+  CabinVideoOnly, DEFAULT_HTTP_LISTEN, DEFAULT_PUBLISHER_LISTEN, EncoderShutdownPending, _run_generation,
+)
 from openpilot.third_party.naru_mirror.zoompilot.lan_supervisor import LANAddressLost, LANEnrollment, PRIVATE_NETWORKS
 from openpilot.third_party.naru_mirror.zoompilot.native_v4l2_backend import NativeV4L2Error, PRODUCT_DEVICE, validate_helper_runtime
 
@@ -149,15 +151,19 @@ def main() -> None:
     return
 
   with os.fdopen(lock, "rb") as lock_file:
-    try:
-      fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-      cloudlog.exception("NaruPilot Mirror already owns the runtime directory")
-      stop.wait()
+    # The native children inherit only this lock, never the TLS key or a
+    # control socket. A supervisor crash cannot overlap a draining encoder.
+    while not stop.is_set():
+      try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+      except BlockingIOError:
+        stop.wait(RETRY_SECONDS)
+    else:
       return
 
     args = argparse.Namespace(
-      managed=True, go_binary=str(BRIDGE), go_workdir=ROOT, http_listen=DEFAULT_HTTP_LISTEN,
+      managed=True, owner_lock=lock_file.fileno(), go_binary=str(BRIDGE), go_workdir=ROOT, http_listen=DEFAULT_HTTP_LISTEN,
       publisher_listen=DEFAULT_PUBLISHER_LISTEN, mici_socket=CONTROL_SOCKET, ui_socket=str(UI_SOCKET),
       encoder_backend="native-v4l2", encoder_binary=ENCODER, v4l2_device=PRODUCT_DEVICE,
       ready_timeout=10.0, synthetic=False, road_source="nv12", encoder=None, ffmpeg=None,
@@ -191,7 +197,11 @@ def main() -> None:
           return None
 
         _run_generation(args, stop, lan, network_status=network_status, managed_road=road, managed_driver=driver)
+      except EncoderShutdownPending:
+        cloudlog.warning("Mirror awaiting encoder shutdown before recovery")
+        return
       except LANAddressLost:
+        stop.wait(0.5)
         continue
       except (OSError, ImportError, ValueError, NativeV4L2Error):
         cloudlog.exception("NaruPilot Mirror generation could not start")

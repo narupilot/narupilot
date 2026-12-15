@@ -93,6 +93,10 @@ class CabinVideoOnly:
         return None
 
 
+class EncoderShutdownPending(RuntimeError):
+    """Do not allow another generation to start under the same lock."""
+
+
 class DispatchError(RuntimeError):
     """Local supervisor or CMIP dispatch failed."""
 
@@ -733,7 +737,7 @@ class FeedDispatcher:
                  ffmpeg: str = "ffmpeg", synthetic_test: bool = False, road_encoded: bool = False,
                  performance: LocalFrameTrace | None = None, encoder_backend: str | None = None,
                  encoder_binary: str | Path | None = None, v4l2_device: str = PRODUCT_DEVICE,
-                 managed: bool = False) -> None:
+                 managed: bool = False, owner_lock=None) -> None:
         self.coordinator = coordinator
         self.publisher = publisher
         self.encoder = encoder
@@ -744,6 +748,7 @@ class FeedDispatcher:
         self.v4l2_device = v4l2_device
         self.road_encoded = road_encoded
         self.managed = managed
+        self.owner_lock = owner_lock
         self.driver_grant: tuple[DriverConsent, int] | None = None
         self.performance = performance
         self.active: dict[str, _ActiveFeed] = {}
@@ -1426,7 +1431,7 @@ class FeedDispatcher:
                                 raw_uv = sample.layout.uv_offset if raw_format == SourceFormat.NV12 else 0
                                 coded_size = output_size or (sample.width, sample.height)
                                 session = NativeV4L2Session(
-                                    helper=self.encoder_binary, device=self.v4l2_device,
+                                    helper=self.encoder_binary, device=self.v4l2_device, owner_lock=self.owner_lock,
                                     feed_id=feed_id, profile=profile, input_format=raw_format.value,
                                     width=sample.width, height=sample.height,
                                     stride=raw_stride, uv_offset=raw_uv,
@@ -1837,7 +1842,7 @@ def _run_generation(args, stop, enrollment, performance=None, *,
                                     encoder_binary=args.encoder_binary,
                                     v4l2_device=args.v4l2_device,
                                     synthetic_test=args.synthetic, road_encoded=road_encoded,
-                                    managed=managed,
+                                    managed=managed, owner_lock=getattr(args, "owner_lock", None),
                                     performance=performance)
         print("feed dispatcher ready; awaiting local viewer demand", file=sys.stderr)
         next_demand_poll = next_network_check = 0.0
@@ -1905,6 +1910,8 @@ def _run_generation(args, stop, enrollment, performance=None, *,
             if dispatcher is not None and not dispatcher.wait_for_encoder_shutdown():
                 # Do not hand hardware ownership to a new generation when
                 # teardown of the previous one could not be verified.
+                if managed:
+                    raise EncoderShutdownPending("Mirror encoder still draining")
                 if enrollment is not None:
                     raise LANConfigurationError("encoder shutdown could not be verified; LAN recovery stopped")
                 print("encoder shutdown exceeded its reap deadline", file=sys.stderr)

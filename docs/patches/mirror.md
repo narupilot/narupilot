@@ -93,3 +93,28 @@ manager 프로세스, Mici 설정, UI 화면 캡처, 카메라 읽기, Go 전송
 - [`1.0.2.patch`](../../narupilot/patches/versions/mirror/1.0.2.patch)
 - SHA-256: `dd6d4c41748a8629d3305d0ff3cc99ac7d8f250575038c3846e1438a55140494`
 - 원본 커밋: `4be3df4955ba4ca70b432f1e3450e5ab1a82046d`
+
+<a id="version-1-0-3"></a>
+## 버전 1.0.3
+
+### 변경 사항
+
+comma four 전용 manager 항목이 Mirror 감독 프로세스의 비정상 종료를 감지하고 5~60초 간격으로 재시도합니다. 대기 중 manager를 멈추지 않습니다. 남아 있는 인코더가 소유 잠금을 반납할 때까지 새 송출 세대를 열지 않습니다. MICI는 준비, Wi-Fi 대기, 프레임 입력을 구분합니다. 프레임 입력은 실제 디스플레이 재생을 보증하지 않습니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.6`, `jetlink@1.1.1`
+
+### 안전 영향
+
+기존 MICI 전용 자동 기동 범위와 명시적 공유 설정을 유지합니다. 루트 파일시스템, 시작 스크립트, 녹화 및 주행 로직을 변경하지 않습니다. Driver는 기기별 권한과 로컬 동의가 모두 필요합니다.
+
+### 검증 결과
+
+호스트에서 송신기 종료, 잠금 유지·해제, 상태 표시, DHCP 인증서, 허용된 피드 수요와 동의 철회를 검사했습니다. [Gen5W 수신기](https://github.com/narupilot/mirror/commit/82357fb2a6ee5198c0346a8efe0b0f9384a76987)의 API 19 에뮬레이터 결과와 별도로 재부팅, 실제 네 피드 동시 인코딩, 녹화·추론 공존 및 물리 지연은 정차 시험이 필요합니다.
+
+### 실제 패치 파일
+
+- [`1.0.3.patch`](../../narupilot/patches/versions/mirror/1.0.3.patch)
+- SHA-256: `a71cf2438f8b96d1da110065dd4f927a2c298625d43346aa245ac5136b9b5ce5`
+- 원본 커밋: `d66f9aca83f0a18b5777890eedbf31376892752e`

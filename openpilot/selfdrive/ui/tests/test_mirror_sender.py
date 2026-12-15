@@ -1,4 +1,7 @@
+import fcntl
 import ipaddress
+import subprocess
+import sys
 import json
 import stat
 import tempfile
@@ -10,6 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from openpilot.narupilot.mirror_sender import capture, service
+from openpilot.narupilot.mirror_sender.process import MirrorProcess
+from openpilot.system.manager.process import PythonProcess
+from openpilot.third_party.naru_mirror.zoompilot.mici_control import sender_status
+from openpilot.third_party.naru_mirror.zoompilot import native_v4l2_backend as native
 from openpilot.third_party.naru_mirror.comma.media_contract import PRIMARY, SECONDARY
 from openpilot.third_party.naru_mirror.comma.media_ipc_v3 import EncodedEnvelope
 from openpilot.third_party.naru_mirror.zoompilot.driver_source import DriverConsent
@@ -22,6 +29,71 @@ def demand_row(feed, profile):
 
 
 class TestMirrorSender(unittest.TestCase):
+  def test_manager_recovers_only_mirror_after_exit(self):
+    mirror = MirrorProcess("narupilot_mirror", "unused", lambda *_: True)
+    mirror.proc = Mock(exitcode=1)
+    with patch("openpilot.narupilot.mirror_sender.process.time.monotonic", side_effect=[100., 104., 105., 106.]), \
+         patch.object(PythonProcess, "start") as launch:
+      mirror.start()
+      self.assertIsNone(mirror.proc)
+      mirror.start()
+      launch.assert_not_called()
+      mirror.start()
+      launch.assert_called_once()
+      mirror.proc = Mock(exitcode=None)
+      mirror.start()
+      launch.assert_called_once()
+
+  def test_no_restart_under_old_lock_when_encoder_is_still_draining(self):
+    with tempfile.TemporaryDirectory() as directory, patch.object(service, "STATE", Path(directory)), \
+         patch.object(service, "VisionIpcRoadSource"), patch.object(service, "VisionIpcCabinReader"), \
+         patch.object(service.os, "nice"), patch.object(service.signal, "signal"), \
+         patch.object(service, "UI_SOCKET", Path(directory) / "ui.sock"), patch.object(service, "wifi_address", return_value=None), \
+         patch.object(service, "validate_helper_runtime"), patch.object(service, "_run_generation") as run:
+      def drain(args, *_args, **_kwargs):
+        self.assertTrue(args.managed)
+        self.assertEqual(service.os.fstat(args.owner_lock).st_ino, (Path(directory) / "sender.lock").stat().st_ino)
+        raise service.EncoderShutdownPending()
+      run.side_effect = drain
+      service.main()
+      run.assert_called_once()
+
+  def test_helper_retains_sender_lock_until_exit(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = Path(directory) / "sender.lock"
+      with path.open("w") as owner, path.open("r") as contender:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def launch(_command, **kwargs):
+          return subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1)"], **kwargs)
+
+        session = native.NativeV4L2Session(helper="/unused", feed_id="ui", profile=PRIMARY, input_format="rgba",
+                                           width=536, height=240, stride=2144, uv_offset=0, bitrate_bps=500000,
+                                           popen_factory=launch, owner_lock=owner.fileno())
+        with patch.object(native, "validate_helper_runtime"), patch.object(native.threading.Thread, "start"):
+          session.start()
+        with session._process as helper:
+          owner.close()
+          with self.assertRaises(BlockingIOError):
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+          helper.communicate(b"x", timeout=5)
+          self.assertEqual(helper.returncode, 0)
+        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+  def test_sender_status_requires_fresh_ingress(self):
+    state = {"service_ready": True, "enabled": True, "publisher_connected": True, "active_viewers": 1}
+    self.assertEqual(sender_status(state), "Wi-Fi needed")
+    state.update(interface="wlan0", bind_address="192.168.25.43:8769")
+    self.assertEqual(sender_status(state), "Waiting")
+    state["feed_ingress"] = [{"secondary_frame_age_ms": 20}]
+    self.assertEqual(sender_status(state), "Frames in")
+    state["feed_ingress"] = [{"secondary_frame_age_ms": 2001}]
+    self.assertEqual(sender_status(state), "Waiting")
+    state.update(active_viewers=0)
+    self.assertEqual(sender_status(state), "Ready")
+    state.update(enabled=False)
+    self.assertEqual(sender_status(state), "Sharing off")
+
   def test_capture_excludes_private_frames(self):
     adapter = Mock()
     screen = Mock()
