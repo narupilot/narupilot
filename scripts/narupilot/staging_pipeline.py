@@ -175,6 +175,11 @@ def merged_candidate_from_tip(tip_sha: str, cwd: Path) -> dict[str, str] | None:
     return None
   if not values["Artifact-Built-At"].isdigit():
     return None
+  candidate_parents = _git("rev-list", "--parents", "-n", "1", candidate_sha, cwd=cwd).split()[1:]
+  if len(candidate_parents) != 2 or candidate_parents[0] != parents[0]:
+    return None
+  if not _is_ancestor(values["Source-SHA"], candidate_parents[1], cwd):
+    return None
   return {
     "candidate_sha": candidate_sha,
     "source_sha": values["Source-SHA"],
@@ -195,14 +200,20 @@ def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
                        patchset_sha: str, source_is_ancestor: bool,
                        product_tree_matches: bool, deployment_ref_matches: bool = True,
                        artifact_exists: bool = True) -> str:
-  required = (
-    f"Narupilot-Source-SHA: {source_sha}",
-    f"Narupilot-Staging-SHA: {staging_sha}",
-    f"Narupilot-Patchset-SHA: {patchset_sha}",
-    f"Narupilot-Model-Build-Contract: {MODEL_BUILD_CONTRACT_SCHEMA}",
-  )
-  lines = set(parent_message.splitlines())
-  same_input = source_is_ancestor and all(line in lines for line in required)
+  required = {
+    "Source-SHA": source_sha,
+    "Staging-SHA": staging_sha,
+    "Patchset-SHA": patchset_sha,
+    "Model-Build-Contract": str(MODEL_BUILD_CONTRACT_SCHEMA),
+  }
+  matches = {}
+  for key in required:
+    values = re.findall(rf"^Narupilot-{re.escape(key)}: (.+)$", parent_message, re.MULTILINE)
+    if len(values) > 1:
+      raise PipelineError(f"candidate metadata has duplicate Narupilot-{key} trailers")
+    if values:
+      matches[key] = values[0]
+  same_input = source_is_ancestor and matches == required
   if not same_input:
     return "rebuild"
   if not product_tree_matches:

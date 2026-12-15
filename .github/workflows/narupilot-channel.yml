@@ -226,9 +226,16 @@ jobs:
           git merge-base --is-ancestor "$SOURCE_SHA" "$parent_sha" && source_is_ancestor=true
           artifact_name="narupilot-candidate-$CHANNEL-$published_candidate_sha"
           retained="$RUNNER_TEMP/retained-channel-artifact"
-          artifact_run=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main-source\") | [.created_at, .workflow_run.id] | @tsv" \
-            | sort | tail -n 1 | cut -f2) || fail "Could not query retained artifacts."
+          # An older input cannot pass the provenance check. Do not transfer its archive.
+          artifact_run=
+          if [[ "$current_model_contract" == true ]] &&
+            grep -Fxq "Narupilot-Source-SHA: $SOURCE_SHA" <<<"$current_message" &&
+            grep -Fxq "Narupilot-Staging-SHA: $STAGING_SHA" <<<"$current_message" &&
+            grep -Fxq "Narupilot-Patchset-SHA: $patchset_sha" <<<"$current_message"; then
+            artifact_run=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=$artifact_name&per_page=100" \
+              --jq ".artifacts[] | select(.name == \"$artifact_name\" and .expired == false and .workflow_run.head_branch == \"main-source\") | [.created_at, .workflow_run.id] | @tsv" \
+              | sort | tail -n 1 | cut -f2) || fail "Could not query retained artifacts."
+          fi
           artifact_exists=false
           if [[ "$current_model_contract" == true && -n "$artifact_run" ]]; then
             rm -rf "$retained"
@@ -480,10 +487,15 @@ jobs:
         with:
           name: ${{ steps.prepare.outputs.bundle_artifact }}
           path: ${{ runner.temp }}/candidate.bundle
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
   linux-validation:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     name: Linux checks for ${{ inputs.channel }}
     needs: [candidate]
     if: >-
@@ -509,7 +521,7 @@ jobs:
         if: inputs.channel == 'dev'
         run: |
           mkdir -p "$RUNNER_TEMP/narupilot-build-tools"
-          git archive "$GITHUB_SHA" scripts/narupilot/build_cache.py scripts/narupilot/artifact_cache.py scripts/narupilot/model_build_cache.py | tar -xf - -C "$RUNNER_TEMP/narupilot-build-tools"
+          git archive "$GITHUB_SHA" scripts/narupilot/build_cache.py scripts/narupilot/artifact_cache.py scripts/narupilot/model_build_cache.py scripts/narupilot/validation_reuse.py | tar -xf - -C "$RUNNER_TEMP/narupilot-build-tools"
 
       - name: Fetch exact candidate commit
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
@@ -627,9 +639,24 @@ jobs:
         continue-on-error: true
         run: python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/build_cache.py" toolchain
 
+      - name: Verify protected dev Linux evidence for this exact candidate
+        id: evidence
+        if: inputs.channel == 'dev' && inputs.dev_patch_commit_sha != '' && steps.toolchain.outcome == 'success' && steps.cache-inputs.outcome == 'success'
+        continue-on-error: true
+        env:
+          NARUPILOT_CHANNEL: ${{ inputs.channel }}
+          NARUPILOT_TOOLCHAIN: ${{ steps.toolchain.outputs.toolchain }}
+          NARUPILOT_DEPS: ${{ steps.cache-inputs.outputs.deps }}
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
+          DEV_SNAPSHOT_SHA: ${{ inputs.dev_patch_commit_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -I "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/validation_reuse.py"
+          validate-channel --candidate-sha "$CANDIDATE_SHA" --dev-snapshot-sha "$DEV_SNAPSHOT_SHA"
+
       - name: Restore SCons compiler cache
         id: scons-cache
-        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success'
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true') && inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-scons-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
@@ -640,13 +667,13 @@ jobs:
 
       - name: Fingerprint Linux tinygrad model inputs
         id: model-inputs
-        if: inputs.channel == 'dev'
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true') && inputs.channel == 'dev'
         continue-on-error: true
         run: python3 -I "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/model_build_cache.py" inputs
 
       - name: Restore Linux tinygrad model SCons cache
         id: model-cache
-        if: inputs.channel == 'dev' && steps.model-inputs.outcome == 'success'
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true') && inputs.channel == 'dev' && steps.model-inputs.outcome == 'success'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-model-v1-channel-dev-linux-${{ runner.arch }}-${{ steps.model-inputs.outputs.identity }}
@@ -656,7 +683,7 @@ jobs:
         run: python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore
 
       - name: Build Linux tinygrad model targets through their dedicated cache
-        if: inputs.channel == 'dev' && steps.model-inputs.outcome == 'success'
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true') && inputs.channel == 'dev' && steps.model-inputs.outcome == 'success'
         run: >-
           tools/op.sh build cache_dir=/tmp/model_scons_cache
           openpilot/selfdrive/modeld/models/dmonitoring_model_tinygrad.pkl
@@ -667,17 +694,21 @@ jobs:
           openpilot/selfdrive/modeld/models/driving_warp_1928x1208_tinygrad.pkl
 
       - name: Linux build
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true')
         run: tools/op.sh build cache_dir=/tmp/scons_cache
 
       - name: Unit and integration tests
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true')
         env:
           RAYLIB_BACKEND: headless
         run: tools/op.sh test
 
       - name: Install pinned pytest for safety regressions
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true')
         run: uv pip install --python .venv/bin/python pytest==9.2.0
 
       - name: Safety and vehicle regression tests
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true')
         run: python3 -m pytest openpilot/selfdrive/car/tests openpilot/selfdrive/controls/tests
 
       - name: narupilot patch and automation regression tests
@@ -711,7 +742,7 @@ jobs:
 
       - name: Pack scons build cache
         id: pack-scons
-        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.scons-cache.outputs.cache-exact != 'true'
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true') && inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && steps.toolchain.outcome == 'success' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.scons-cache.outputs.cache-exact != 'true'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-scons-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.toolchain }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
@@ -723,7 +754,7 @@ jobs:
 
       - name: Pack Linux tinygrad model SCons cache
         id: pack-model-cache
-        if: inputs.channel == 'dev' && steps.model-inputs.outcome == 'success' && steps.model-cache.outputs.cache-hit != 'true' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '')
+        if: (steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true') && inputs.channel == 'dev' && steps.model-inputs.outcome == 'success' && steps.model-cache.outputs.cache-hit != 'true' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '')
         continue-on-error: true
         env:
           CACHE_KEY: nrp-model-v1-channel-dev-linux-${{ runner.arch }}-${{ steps.model-inputs.outputs.identity }}
@@ -887,31 +918,6 @@ jobs:
         continue-on-error: true
         run: python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/build_cache.py" inputs
 
-      - name: Restore Git LFS object cache
-        id: lfs-cache
-        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success'
-        continue-on-error: true
-        env:
-          CACHE_KEY: nrp-lfs-v2-${{ steps.cache-inputs.outputs.lfs }}
-          CACHE_SCOPE: channel-dev-arm64
-          CACHE_PATH: .git/lfs/objects
-          GH_TOKEN: ${{ github.token }}
-        run: python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore
-
-      - name: Materialize pinned submodules and verify LFS objects
-        run: |
-          set -euo pipefail
-          git submodule update --init --recursive
-          if git submodule status --recursive | grep -E '^[-+U]'; then
-            echo "::error::Pinned recursive submodule is missing or mismatched."
-            exit 1
-          fi
-          export GIT_LFS_SKIP_PUSH=1
-          ./lfs.py pull --exclude=''
-          # Verify every fetched LFS object without rejecting upstream's five
-          # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
-          git lfs fsck --objects
-
       - name: Read pinned AGNOS image cache identity
         id: agnos-input
         if: inputs.channel == 'dev'
@@ -922,16 +928,62 @@ jobs:
           [[ "$hash" =~ ^[0-9a-f]{64}$ && "$hash_raw" =~ ^[0-9a-f]{64}$ ]] || exit 1
           printf 'system_url=%s\nsystem_compressed_sha256=%s\nsystem_raw_sha256=%s\n' "$url" "$hash" "$hash_raw" >> "$GITHUB_OUTPUT"
 
-      - name: Restore pinned AGNOS download cache
-        id: agnos-cache
-        if: inputs.channel == 'dev'
-        continue-on-error: true
+      - name: Prepare isolated ARM64 cache directories
+        id: cache-policy
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /data/scons_cache /data/media/0/github/.cache/uv
+          sudo chown -R "$(id -u):$(id -g)" /data/scons_cache /data/media/0/github/.cache/uv
+          workflow=$(git show "$GITHUB_SHA:.github/workflows/narupilot-channel.yml" | sha256sum | cut -d ' ' -f1)
+          [[ "$workflow" =~ ^[0-9a-f]{64}$ ]]
+          echo "workflow=$workflow" >> "$GITHUB_OUTPUT"
+
+      - name: Restore independent ARM64 caches and initialize pinned submodules
+        id: downloads
+        shell: bash
         env:
-          CACHE_KEY: nrp-agnos-v1-${{ steps.agnos-input.outputs.system_compressed_sha256 }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}
           CACHE_SCOPE: channel-dev-arm64
-          CACHE_PATH: ${{ runner.temp }}/narupilot-agnos/system.img.xz
+          RESTORE: ${{ inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' }}
+          LFS_KEY: nrp-lfs-v2-${{ steps.cache-inputs.outputs.lfs }}
+          UV_KEY: nrp-uv-v2-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}
+          SCONS_KEY: nrp-scons-v2-${{ runner.arch }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}-${{ steps.cache-policy.outputs.workflow }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
+          AGNOS_KEY: nrp-agnos-v1-${{ steps.agnos-input.outputs.system_compressed_sha256 }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore
+        run: |
+          set -euo pipefail
+          restore_cache() {
+            local type=$1 report
+            report=$(mktemp "$RUNNER_TEMP/restore-$type.XXXXXX")
+            if CACHE_KEY="$2" CACHE_PATH="$3" GITHUB_OUTPUT="$report" python3 -I "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore &&
+               grep -qx "${4:-cache-hit}=true" "$report"; then
+              echo "$type=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          env -u GH_TOKEN git submodule update --init --recursive --jobs 4 &
+          modules=$!
+          if [[ "$RESTORE" == true ]]; then
+            restore_cache lfs "$LFS_KEY" .git/lfs/objects & lfs=$!
+            restore_cache uv "$UV_KEY" /data/media/0/github/.cache/uv & uv=$!
+            restore_cache scons "$SCONS_KEY" /data/scons_cache cache-exact & scons=$!
+            restore_cache agnos "$AGNOS_KEY" "$RUNNER_TEMP/narupilot-agnos/system.img.xz" & agnos=$!
+            for pid in "$lfs" "$uv" "$scons" "$agnos"; do
+              wait "$pid" || echo "::warning::Cache worker failed; rebuilding from pinned inputs."
+            done
+          fi
+          wait "$modules"
+
+      - name: Materialize pinned submodules and verify LFS objects
+        run: |
+          set -euo pipefail
+          if git submodule status --recursive | grep -E '^[-+U]'; then
+            echo "::error::Pinned recursive submodule is missing or mismatched."
+            exit 1
+          fi
+          export GIT_LFS_SKIP_PUSH=1
+          ./lfs.py pull --exclude=''
+          # Verify every fetched LFS object without rejecting upstream's five
+          # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
+          git lfs fsck --objects
 
       - name: Import the pinned AGNOS system image
         id: agnos-image
@@ -975,7 +1027,7 @@ jobs:
 
       - name: Pack agnos build cache
         id: pack-agnos
-        if: inputs.channel == 'dev' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.agnos-cache.outputs.cache-hit != 'true'
+        if: inputs.channel == 'dev' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.downloads.outputs.agnos != 'true'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-agnos-v1-${{ steps.agnos-input.outputs.system_compressed_sha256 }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}
@@ -996,38 +1048,8 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      - name: Prepare isolated ARM64 cache directories
-        id: cache-policy
-        run: |
-          set -euo pipefail
-          rm -f "$RUNNER_TEMP/narupilot-agnos/system.img.xz"
-          sudo mkdir -p /data/scons_cache /data/media/0/github/.cache/uv
-          sudo chown -R "$(id -u):$(id -g)" /data/scons_cache /data/media/0/github/.cache/uv
-          workflow=$(git show "$GITHUB_SHA:.github/workflows/narupilot-channel.yml" | sha256sum | cut -d ' ' -f1)
-          [[ "$workflow" =~ ^[0-9a-f]{64}$ ]]
-          echo "workflow=$workflow" >> "$GITHUB_OUTPUT"
-
-      - name: Restore uv package cache
-        id: uv-cache
-        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success'
-        continue-on-error: true
-        env:
-          CACHE_KEY: nrp-uv-v2-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}-${{ steps.agnos-image.outputs.system_raw_sha256 }}
-          CACHE_SCOPE: channel-dev-arm64
-          CACHE_PATH: /data/media/0/github/.cache/uv
-          GH_TOKEN: ${{ github.token }}
-        run: python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore
-
-      - name: Restore SCons compiler cache
-        id: scons-cache
-        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && steps.cache-policy.outcome == 'success'
-        continue-on-error: true
-        env:
-          CACHE_KEY: nrp-scons-v2-${{ runner.arch }}-${{ steps.agnos-image.outputs.system_raw_sha256 }}-${{ steps.cache-policy.outputs.workflow }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
-          CACHE_SCOPE: channel-dev-arm64
-          CACHE_PATH: /data/scons_cache
-          GH_TOKEN: ${{ github.token }}
-        run: python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore
+      - name: Remove temporary AGNOS download
+        run: rm -f "$RUNNER_TEMP/narupilot-agnos/system.img.xz"
 
       - name: Build ARM64 AGNOS prebuilt in an isolated container
         env:
@@ -1274,12 +1296,13 @@ jobs:
         with:
           name: narupilot-candidate-prebuilt-${{ inputs.channel }}-${{ github.run_id }}
           path: ${{ runner.temp }}/prebuilt/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
       - name: Pack uv build cache
         id: pack-uv
-        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.uv-cache.outputs.cache-hit != 'true'
+        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.downloads.outputs.uv != 'true'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-uv-v2-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}-${{ steps.agnos-image.outputs.system_raw_sha256 }}
@@ -1302,7 +1325,7 @@ jobs:
 
       - name: Pack scons build cache
         id: pack-scons
-        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && steps.cache-policy.outcome == 'success' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.scons-cache.outputs.cache-exact != 'true'
+        if: inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' && steps.cache-policy.outcome == 'success' && (github.event_name != 'workflow_run' || inputs.dev_patch_commit_sha != '') && steps.downloads.outputs.scons != 'true'
         continue-on-error: true
         env:
           CACHE_KEY: nrp-scons-v2-${{ runner.arch }}-${{ steps.agnos-image.outputs.system_raw_sha256 }}-${{ steps.cache-policy.outputs.workflow }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
@@ -1506,6 +1529,7 @@ jobs:
         with:
           name: narupilot-candidate-${{ inputs.channel }}-${{ needs.candidate.outputs.candidate_sha }}
           path: ${{ runner.temp }}/final-channel-artifact/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 90
 

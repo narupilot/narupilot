@@ -71,6 +71,49 @@ class BuildCacheContractTests(unittest.TestCase):
     stable = rebuild.split("  stable-channel:", 1)[1].split("  publish-dev-source:", 1)[0]
     self.assertIn("needs.classify-dev-push.outputs.stable_requested == 'true'", stable)
 
+  def test_arm_workers_join_without_hiding_submodule_failure(self):
+    import os
+    import textwrap
+
+    channel = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
+    step = channel.split("      - name: Restore independent ARM64 caches", 1)[1].split("      - name:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    with tempfile.TemporaryDirectory() as temp:
+      root = Path(temp)
+      git = root / "git"
+      git.write_text('#!/bin/bash\n[[ -z "$GH_TOKEN" ]] || exit 90\nexit "$MODULE_STATUS"\n')
+      git.chmod(0o755)
+      worker = root / "python3"
+      worker.write_text("""#!/bin/bash
+case "$CACHE_KEY" in
+  lfs) exit 2 ;;
+  scons) echo cache-exact=false ;;
+  *) echo cache-hit=true ;;
+esac >> "$GITHUB_OUTPUT"
+""")
+      worker.chmod(0o755)
+      for restore, status in (("true", 0), ("true", 37), ("false", 37), ("false", 0)):
+        with self.subTest(restore=restore, module=status):
+          output = root / "outputs"
+          output.write_text("")
+          env = dict(os.environ, RUNNER_TEMP=temp, PATH=temp + os.pathsep + os.environ["PATH"], GH_TOKEN="fixture",
+                     RESTORE=restore, MODULE_STATUS=str(status), GITHUB_OUTPUT=str(output),
+                     LFS_KEY="lfs", UV_KEY="uv", SCONS_KEY="scons", AGNOS_KEY="agnos")
+          proc = subprocess.run(["bash", "-c", script], env=env, cwd=root, capture_output=True, text=True)
+          self.assertEqual(proc.returncode, status, proc.stderr)
+          self.assertEqual(sorted(output.read_text().splitlines()), ["agnos=true", "uv=true"] if restore == "true" else [])
+
+  def test_evidence_only_replaces_proven_equivalent_linux_steps(self):
+    channel = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
+    linux = channel.split("  linux-validation:", 1)[1].split("  arm64-agnos-build:", 1)[0]
+    steps = {step.splitlines()[0]: step for step in linux.split("      - name: ")[1:]}
+    for name in ("Linux build", "Unit and integration tests", "Install pinned pytest for safety regressions",
+                 "Safety and vehicle regression tests"):
+      self.assertIn("steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true'", steps[name])
+    for name in ("Verify pinned submodules and read-only LFS assets", "Static analysis", "narupilot patch and automation regression tests"):
+      self.assertNotIn("steps.evidence", steps[name])
+    self.assertNotIn("steps.evidence", channel.split("  arm64-agnos-build:", 1)[1])
+
 
 if __name__ == "__main__":
   unittest.main()

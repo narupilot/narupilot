@@ -151,7 +151,9 @@ class ArtifactCacheTests(unittest.TestCase):
         artifact_cache.pack(new_key, scope, name, kind, target)
       new_archive = Path((base / "pack-new-output").read_text().split("archive=", 1)[1].splitlines()[0])
       with tarfile.open(new_archive, "r:gz") as tar:
-        refreshed_manifest = json.load(tar.extractfile("manifest.json"))
+        manifest = tar.extractfile("manifest.json")
+        assert manifest is not None
+        refreshed_manifest = json.load(manifest)
         self.assertEqual(refreshed_manifest["key"], new_key)
         self.assertIn("payload/new-node.o", tar.getnames())
 
@@ -211,7 +213,9 @@ class ArtifactCacheTests(unittest.TestCase):
       }
       with mock.patch.dict(os.environ, env, clear=True), \
            mock.patch.object(artifact_cache, "api", side_effect=[run, workflow]) as api, \
-           mock.patch.object(artifact_cache.subprocess, "check_output", side_effect=["https://github.com/narupilot/narupilot.git", f"{source_sha}\trefs/heads/dev-source\n"]) as check_output:
+           mock.patch.object(artifact_cache.subprocess, "check_output", side_effect=[
+             "https://github.com/narupilot/narupilot.git", f"{source_sha}\trefs/heads/dev-source\n",
+           ]) as check_output:
         self.assertTrue(artifact_cache.verified_dev_push_origin())
         self.assertEqual([call.args[0] for call in api.call_args_list], [
           f"repos/{artifact_cache.REPO}/actions/runs/{run_id}",
@@ -220,7 +224,9 @@ class ArtifactCacheTests(unittest.TestCase):
         self.assertEqual(check_output.call_count, 2)
       with mock.patch.dict(os.environ, env, clear=True), \
            mock.patch.object(artifact_cache, "api", side_effect=[run, workflow]), \
-           mock.patch.object(artifact_cache.subprocess, "check_output", side_effect=["https://github.com/narupilot/narupilot.git", f"{'b' * 40}\trefs/heads/dev-source\n"]):
+           mock.patch.object(artifact_cache.subprocess, "check_output", side_effect=[
+             "https://github.com/narupilot/narupilot.git", f"{'b' * 40}\trefs/heads/dev-source\n",
+           ]):
         self.assertFalse(artifact_cache.verified_dev_push_origin())
 
   def test_restore_binds_producer_scope_and_shares_verified_artifact(self):
@@ -279,16 +285,58 @@ class ArtifactCacheTests(unittest.TestCase):
       env = {"GITHUB_REPOSITORY": artifact_cache.REPO, "GITHUB_RUN_ID": "999",
              "RUNNER_TEMP": temp, "GITHUB_OUTPUT": str(base / "output")}
 
-      def download(args, **_kwargs):
-        destination = Path(args[args.index("--dir") + 1])
-        (destination / "cache.tar.gz").write_bytes(b"broken archive")
+      with mock.patch.dict(os.environ, env | {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/dev-source"}, clear=True):
+        artifact_cache.pack(key, "dev-ci", name, kind, target)
+      archive = Path(next(line.removeprefix("archive=") for line in (base / "output").read_text().splitlines()
+                          if line.startswith("archive=")))
+      truncated_stream = archive.read_bytes()[:-8]
 
-      with mock.patch.dict(os.environ, env, clear=True), \
-           mock.patch.object(artifact_cache, "api", side_effect=[{"artifacts": [item]}, run, workflow]), \
-           mock.patch.object(artifact_cache.subprocess, "run", side_effect=download):
-        with self.assertRaises(tarfile.TarError):
-          artifact_cache.restore(key, "channel-dev-linux", kind, compatibility, name, target)
-      self.assertEqual((target / "existing.bin").read_bytes(), b"preserve")
+      for corruption in (b"broken archive", truncated_stream):
+        with self.subTest(corruption=corruption[:12]):
+          def download(args, payload=corruption, **_kwargs):
+            destination = Path(args[args.index("--dir") + 1])
+            (destination / "cache.tar.gz").write_bytes(payload)
+
+          with mock.patch.dict(os.environ, env, clear=True), \
+               mock.patch.object(artifact_cache, "api", side_effect=[{"artifacts": [item]}, run, workflow]), \
+               mock.patch.object(artifact_cache.subprocess, "run", side_effect=download):
+            with self.assertRaises(tarfile.TarError):
+              artifact_cache.restore(key, "channel-dev-linux", kind, compatibility, name, target)
+          self.assertEqual((target / "existing.bin").read_bytes(), b"preserve")
+
+  def test_uv_cache_without_downloaded_files_is_not_packed(self):
+    key = "nrp-uv-v2-X64-" + "a" * 64
+    kind, _, name = artifact_cache.identity(key, "dev-ci")
+    with tempfile.TemporaryDirectory() as temp:
+      base = Path(temp)
+      target = base / "uv"
+      target.mkdir()
+      (target / "CACHEDIR.TAG").write_bytes(b"uv cache marker")
+      (target / ".gitignore").write_bytes(b"*")
+      (target / ".lock").touch()
+      output = base / "output"
+      env = {"GITHUB_REPOSITORY": artifact_cache.REPO, "RUNNER_TEMP": temp, "GITHUB_OUTPUT": str(output),
+             "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/dev-source"}
+      with mock.patch.dict(os.environ, env, clear=True):
+        artifact_cache.pack(key, "dev-ci", name, kind, target)
+        self.assertFalse(output.exists())
+        (target / "cached.whl").write_bytes(b"package")
+        artifact_cache.pack(key, "dev-ci", name, kind, target)
+      self.assertIn("archive=", output.read_text())
+
+  def test_streamed_uv_payload_rejects_old_marker_only_archives(self):
+    with tempfile.TemporaryDirectory() as temp:
+      base = Path(temp)
+      target = base / "uv"
+      target.mkdir()
+      (target / "CACHEDIR.TAG").write_bytes(b"uv cache marker")
+      blob = io.BytesIO()
+      with tarfile.open(fileobj=blob, mode="w") as tar:
+        tar.add(target, arcname="payload")
+
+      with tarfile.open(fileobj=io.BytesIO(blob.getvalue()), mode="r|") as tar:
+        with self.assertRaisesRegex(ValueError, "missing or empty"):
+          artifact_cache._extract_payload(tar, base / "stage", "uv")
 
   def test_verified_workflow_run_can_refresh_and_cross_scope_restore(self):
     key = "nrp-lfs-v2-" + "d" * 64

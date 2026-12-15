@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from scripts.narupilot import publish_source_pr
 from scripts.narupilot.publish_source_pr import (
@@ -40,6 +40,7 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
       with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot"), patch.object(publish_source_pr, "_parser") as parser, \
            patch.object(publish_source_pr, "publish", return_value=(96, "b" * 40, "c" * 40)), patch.object(publish_source_pr, "_run"), \
            patch.object(publish_source_pr, "publish_release") as release, \
+           patch.object(publish_source_pr, "_verify_deployment_upstream_state"), \
            patch.object(publish_source_pr.prebuilt_ref, "publish_distribution_ref", return_value=result) as deploy:
         parser.return_value.parse_args.return_value = args
         self.assertEqual(publish_source_pr.main(), 0)
@@ -95,7 +96,7 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
       "head": {"sha": args.candidate_sha, "repo": {"full_name": "narupilot/narupilot"}},
       "base": {"ref": args.target, "sha": args.parent_sha},
     }
-    checks = {"check_runs": [self.check("Linux build, patch replay and regression tests")]}
+    checks = {"total_count": 1, "check_runs": [self.check("Linux build, patch replay and regression tests")]}
     with patch.object(publish_source_pr, "_pull", side_effect=AssertionError("duplicate PR read")), \
          patch.object(publish_source_pr, "_gh_api_json", return_value=(checks, None)):
       result = publish_source_pr._evaluate_pr_checks("narupilot/narupilot", 10, args, pr=pull_request)
@@ -104,6 +105,105 @@ class ProtectedSourcePublicationTests(unittest.TestCase):
   def test_publish_rejects_zero_poll_interval(self) -> None:
     with self.assertRaisesRegex(PublishError, "at least one second"):
       publish_source_pr.publish(argparse.Namespace(poll_seconds=0))
+
+  def test_new_queued_check_blocks_previous_success(self) -> None:
+    context = required_contexts("dev")[0]
+    previous = dict(self.check(context), id=100)
+    rerun = dict(self.check(context, status="queued", conclusion=None), id=101, started_at=None, completed_at=None)
+    self.assertEqual(classify_required_checks([previous, rerun], "dev")[0], "pending")
+
+  def test_truncated_check_response_uses_exact_names(self) -> None:
+    context = required_contexts("dev")[0]
+    other = {"total_count": 101, "check_runs": [self.check("unrelated check")]}
+    required = {"total_count": 1, "check_runs": [self.check(context)]}
+    with patch.object(publish_source_pr, "_gh_api_json", side_effect=[(other, None), (required, None)]) as api:
+      self.assertEqual(publish_source_pr._required_check_runs("narupilot/narupilot", "a" * 40, "dev"), required["check_runs"])
+      self.assertNotIn("check_name=", api.call_args_list[0].args[0])
+      self.assertIn("check_name=Linux+build", api.call_args_list[1].args[0])
+
+  def test_already_merged_retry_uses_pr_detail_without_opening_a_new_pr(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      (Path(tmp) / "provenance.json").write_text(json.dumps({"artifact_sha256": "c" * 64}))
+      args = argparse.Namespace(channel="dev", target="dev-source", candidate_sha="a" * 40,
+                                artifact_dir=tmp, poll_seconds=5, timeout_seconds=300)
+      merged = {"number": 10, "state": "closed", "merged": True}
+      with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot", GITHUB_WORKFLOW_REF="test@refs/heads/main-source"), \
+           patch.object(publish_source_pr, "_verified_candidate"), \
+           patch.object(publish_source_pr, "_pull_requests", return_value=[{"number": 10, "state": "closed"}]) as lookup, \
+           patch.object(publish_source_pr, "_pull", return_value=merged) as detail, \
+           patch.object(publish_source_pr, "_verify_merged_pr", return_value="b" * 40) as verify, \
+           patch.object(publish_source_pr, "_verify_official_state") as official, \
+           patch.object(publish_source_pr, "_create_pr") as create, \
+           patch.object(publish_source_pr, "_write_outputs"):
+        self.assertEqual(publish_source_pr.publish(args), (10, "b" * 40, "c" * 64))
+        lookup.assert_called_once()
+        detail.assert_called_once_with("narupilot/narupilot", 10)
+        verify.assert_called_once_with(ANY, "narupilot/narupilot", 10, args, pr=merged)
+        official.assert_not_called()
+        create.assert_not_called()
+
+  def test_wait_stops_when_official_source_is_superseded(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      (Path(tmp) / "provenance.json").write_text(json.dumps({"artifact_sha256": "c" * 64}))
+      args = argparse.Namespace(channel="dev", target="dev-source", candidate_sha="a" * 40,
+                                artifact_dir=tmp, poll_seconds=5, timeout_seconds=300)
+      pr = {"number": 10, "state": "open", "merged": False}
+      elapsed = 0
+      delays = []
+
+      def sleep(seconds: int) -> None:
+        nonlocal elapsed
+        elapsed += seconds
+        delays.append(seconds)
+
+      with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot", GITHUB_WORKFLOW_REF="test@refs/heads/main-source"), \
+           patch.object(publish_source_pr, "_verified_candidate"), \
+           patch.object(publish_source_pr, "_find_candidate_pr", return_value=(10, pr)), \
+           patch.object(publish_source_pr, "_verify_official_state"), \
+           patch.object(publish_source_pr, "_pull", return_value=pr), \
+           patch.object(publish_source_pr, "_evaluate_pr_checks", return_value=("pending", "required check pending")), \
+           patch.object(publish_source_pr, "_verify_waiting_source", side_effect=PublishError("official staging changed")) as verify, \
+           patch.object(publish_source_pr, "_run") as command, \
+           patch.object(publish_source_pr.time, "monotonic", side_effect=lambda: elapsed), \
+           patch.object(publish_source_pr.time, "sleep", side_effect=sleep):
+        with self.assertRaisesRegex(PublishError, "official staging changed"):
+          publish_source_pr.publish(args)
+        self.assertEqual(delays, [5, 10, *([15] * 7)])
+        verify.assert_called_once()
+        command.assert_not_called()
+
+  def test_merge_uses_reviewed_head_and_one_final_pr_snapshot(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      (Path(tmp) / "provenance.json").write_text(json.dumps({"artifact_sha256": "c" * 64}))
+      args = argparse.Namespace(channel="dev", target="dev-source", candidate_sha="a" * 40,
+                                artifact_dir=tmp, poll_seconds=5, timeout_seconds=300)
+      original = {"state": "open", "merged": False}
+      final = {"state": "open", "merged": False}
+      with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot", GITHUB_WORKFLOW_REF="test@refs/heads/main-source"), \
+           patch.object(publish_source_pr, "_verified_candidate"), \
+           patch.object(publish_source_pr, "_find_candidate_pr", return_value=(10, original)), \
+           patch.object(publish_source_pr, "_verify_official_state"), \
+           patch.object(publish_source_pr, "_pull", return_value=final) as detail, \
+           patch.object(publish_source_pr, "_evaluate_pr_checks", return_value=("success", "passed")) as checks, \
+           patch.object(publish_source_pr, "_run") as run, \
+           patch.object(publish_source_pr, "_verify_merged_pr", return_value="b" * 40), \
+           patch.object(publish_source_pr, "_write_outputs"):
+        self.assertEqual(publish_source_pr.publish(args), (10, "b" * 40, "c" * 64))
+        run.assert_called_once_with([
+          "gh", "pr", "merge", "10", "--repo", "narupilot/narupilot", "--merge", "--match-head-commit", "a" * 40,
+        ])
+        detail.assert_called_once_with("narupilot/narupilot", 10)
+        self.assertIs(checks.call_args.kwargs["pr"], final)
+
+  def test_superseded_merge_stops_before_release(self) -> None:
+    with patch.dict("os.environ", GITHUB_REPOSITORY="narupilot/narupilot"), \
+         patch.object(publish_source_pr, "_parser") as parser, \
+         patch.object(publish_source_pr, "publish", return_value=(10, "b" * 40, "c" * 64)), \
+         patch.object(publish_source_pr, "_verify_deployment_upstream_state", side_effect=PublishError("target moved")), \
+         patch.object(publish_source_pr, "publish_release") as release:
+      parser.return_value.parse_args.return_value = argparse.Namespace(channel="dev")
+      self.assertEqual(publish_source_pr.main(), 1)
+      release.assert_not_called()
 
   def test_release_metadata_diagnostic_identifies_body_as_stale_field(self) -> None:
     actual = {

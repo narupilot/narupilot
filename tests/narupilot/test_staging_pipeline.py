@@ -188,26 +188,36 @@ class GitPipelineTests(unittest.TestCase):
   def test_protected_merge_tip_recovers_candidate_metadata_and_tree_identity(self) -> None:
     base = self.commit("product", "verified tree\n", "base")
     tree = self.git("rev-parse", "HEAD^{tree}")
+    patched = self.commit_tree(tree, "patched source", base)
     candidate_message = "\n".join((
       "chore: accepted staging",
       "",
       f"Narupilot-Staging-SHA: {'b' * 40}",
-      f"Narupilot-Source-SHA: {'a' * 40}",
+      f"Narupilot-Source-SHA: {base}",
       f"Narupilot-Patchset-SHA: {'c' * 64}",
       "Narupilot-Artifact-Built-At: 1000",
     ))
-    candidate = self.commit_tree(tree, candidate_message, base)
+    candidate = self.commit_tree(tree, candidate_message, base, patched)
     merge = self.commit_tree(tree, "Merge pull request #1", base, candidate)
 
     recovered = pipeline.merged_candidate_from_tip(merge, self.repo)
     self.assertEqual(recovered, {
       "candidate_sha": candidate,
-      "source_sha": "a" * 40,
+      "source_sha": base,
       "staging_sha": "b" * 40,
       "patchset_sha": "c" * 64,
       "artifact_built_at": "1000",
     })
     self.assertIsNone(pipeline.merged_candidate_from_tip(candidate, self.repo))
+
+    moved_base = self.commit_tree(tree, "new protected branch revision", base)
+    stale_merge = self.commit_tree(tree, "GitHub merge against moved target", moved_base, candidate)
+    self.assertIsNone(pipeline.merged_candidate_from_tip(stale_merge, self.repo))
+
+    unrelated = self.commit_tree(tree, "unrelated second parent")
+    invalid_candidate = self.commit_tree(tree, candidate_message, base, unrelated)
+    invalid_merge = self.commit_tree(tree, "merge without source ancestry", base, invalid_candidate)
+    self.assertIsNone(pipeline.merged_candidate_from_tip(invalid_merge, self.repo))
 
 class ChannelPolicyTests(unittest.TestCase):
   def test_patchset_fingerprint_binds_order_catalog_and_patch_bytes(self) -> None:
@@ -277,6 +287,17 @@ class ChannelPolicyTests(unittest.TestCase):
                                                  artifact_exists=True), "integrity-error")
     self.assertEqual(pipeline.candidate_decision(message, "source", "staging", "patchset", True, True,
                                                  artifact_exists=False), "refresh")
+
+  def test_idempotency_rejects_duplicate_candidate_identity_trailers(self) -> None:
+    message = "\n".join((
+      "Narupilot-Source-SHA: source",
+      "Narupilot-Staging-SHA: staging",
+      "Narupilot-Patchset-SHA: patchset",
+      "Narupilot-Patchset-SHA: superseded-patchset",
+      f"Narupilot-Model-Build-Contract: {prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}",
+    ))
+    with self.assertRaisesRegex(pipeline.PipelineError, "duplicate Narupilot-Patchset-SHA"):
+      pipeline.candidate_decision(message, "source", "staging", "patchset", True, True)
 
   def test_channels_fail_independently_and_common_source_failure_blocks_both(self) -> None:
     dev = pipeline.channel_publishable(True, {"linux": "failure", "agnos": "success"})

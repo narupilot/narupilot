@@ -315,7 +315,7 @@ jobs:
 
       - name: Record full Linux verification inputs
         id: record
-        if: steps.trusted-tools.outputs.available == 'true' && github.event_name == 'pull_request' && steps.change-scope.outputs.product_change == 'true' && steps.evidence.outputs.reuse != 'true' && steps.toolchain.outcome == 'success' && steps.cache-inputs.outcome == 'success'
+        if: steps.trusted-tools.outputs.available == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev-source')) && steps.change-scope.outputs.product_change == 'true' && steps.evidence.outputs.reuse != 'true' && steps.toolchain.outcome == 'success' && steps.cache-inputs.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
