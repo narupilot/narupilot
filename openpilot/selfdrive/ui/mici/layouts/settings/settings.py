@@ -61,7 +61,7 @@ class SettingsLayout(NavScroller):
     ])
 
     if HARDWARE.get_device_type() == "mici":
-      mirror_btn = SettingsBigButton("NaruPilot Mirror", "", gui_app.texture("icons_mici/settings/software.png", 64, 75))
+      mirror_btn = SettingsBigButton("Mirror", "", gui_app.texture("icons_mici/settings/software.png", 64, 75))
       def show_mirror():
         try:
           from openpilot.narupilot.mirror_sender.panel import MirrorLayout

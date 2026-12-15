@@ -118,3 +118,28 @@ comma four 전용 manager 항목이 Mirror 감독 프로세스의 비정상 종�
 - [`1.0.3.patch`](../../narupilot/patches/versions/mirror/1.0.3.patch)
 - SHA-256: `bd6dec3b0aa9e48322d3e8d3bd3e826a323070eb8b0a4b0e4cee3a30e9092ae0`
 - 원본 커밋: `427da9941da014c5584a51f52c8027aa58178ebb`
+
+<a id="version-1-0-4"></a>
+## 버전 1.0.4
+
+### 변경 사항
+
+Mirror에서 mirroring을 켜고 pair device를 누릅니다. 같은 사설망의 Gen5W 수신기 0.2.0-preview.3(8)이 송신기를 찾으면 표시된 4자리 PIN을 입력합니다. PIN은 120초 안에 한 번만 사용할 수 있고 총 다섯 번 실패하면 폐기합니다. 브라우저도 같은 PIN 발급 경로를 사용하며 브라우저 자체의 HTTPS 신뢰가 필요합니다. 이전 파일 등록 방식은 지원하지 않습니다. 양쪽을 함께 업데이트하고 기존 등록이 남아 있으면 devices에서 제거한 뒤 다시 등록합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.6`, `jetlink@1.1.1`
+
+### 안전 영향
+
+최초 연결은 신뢰하는 사설망에서 진행합니다. 첫 인증서를 고정하기 전에는 위장 송신기 위험이 있습니다. 이후 인증서가 바뀌면 자동 전송하지 않습니다. 등록 기기는 UI와 두 도로 영상을 볼 수 있고 실내 영상은 devices에서 해당 기기의 cabin cam을 직접 승인해야 합니다. PIN 설정 화면의 캡처를 막습니다. 기존 manager 복구·자원 한도와 순정 녹화·주행 경로를 유지합니다.
+
+### 검증 결과
+
+호스트에서 관리형 상태 응답, PIN 형식, 세션 권한 철회, 캡처 제외, DHCP와 종료 복구를 검사했습니다. 실제 차량의 네 피드 동시 처리, 녹화 및 추론 공존, 재부팅 복구와 물리 지연은 별도 검증이 필요합니다.
+
+### 실제 패치 파일
+
+- [`1.0.4.patch`](../../narupilot/patches/versions/mirror/1.0.4.patch)
+- SHA-256: `cbdff5d3a358b15f630ae2dfe407dd6a220d01fd140e55edb065be9674505050`
+- 원본 커밋: `e65d4004d89912db240da15d581b0a59d7fd9420`

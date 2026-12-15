@@ -122,7 +122,7 @@ def tls_identity(state: Path, subnet: ipaddress.IPv4Network, now: datetime) -> t
 
 
 def enrollment(address: ipaddress.IPv4Interface, *, state: Path = STATE) -> LANEnrollment:
-  cert, key, pem = tls_identity(state, address.network, datetime.now(UTC))
+  cert, key, _ = tls_identity(state, address.network, datetime.now(UTC))
   endpoint = f"{address.ip}:{PORT}"
   configuration = state / "lan.json"
   configuration_bytes = json.dumps({
@@ -130,10 +130,6 @@ def enrollment(address: ipaddress.IPv4Interface, *, state: Path = STATE) -> LANE
     "certificate": str(cert), "private_key": str(key), "browser_viewer": True,
   }).encode()
   private_write(configuration, configuration_bytes)
-  private_write(state / "viewer-enrollment.json", json.dumps({
-    "schema": 1, "host": str(address.ip), "port": PORT, "endpoint": f"https://{endpoint}/v1/pair",
-    "certificate_pem": pem.decode("ascii"),
-  }).encode())
   return LANEnrollment.load(configuration, ROOT)
 
 
@@ -180,9 +176,6 @@ def main() -> None:
         if UI_SOCKET.is_socket():
           UI_SOCKET.unlink()
         lan = enrollment(address) if address else None
-        if lan is None:
-          (STATE / "viewer-enrollment.json").unlink(missing_ok=True)
-
         renewal = None
         if lan is not None:
           from cryptography import x509

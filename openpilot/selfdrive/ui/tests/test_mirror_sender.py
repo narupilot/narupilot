@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 from openpilot.narupilot.mirror_sender import capture, service
 from openpilot.narupilot.mirror_sender.process import MirrorProcess
 from openpilot.system.manager.process import PythonProcess
-from openpilot.third_party.naru_mirror.zoompilot.mici_control import sender_status
+from openpilot.third_party.naru_mirror.zoompilot.mici_control import ControlError, _validate_response
 from openpilot.third_party.naru_mirror.zoompilot import native_v4l2_backend as native
 from openpilot.third_party.naru_mirror.comma.media_contract import PRIMARY, SECONDARY
 from openpilot.third_party.naru_mirror.comma.media_ipc_v3 import EncodedEnvelope
@@ -82,19 +82,17 @@ class TestMirrorSender(unittest.TestCase):
           self.assertEqual(helper.returncode, 0)
         fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-  def test_sender_status_requires_fresh_ingress(self):
-    state = {"service_ready": True, "enabled": True, "publisher_connected": True, "active_viewers": 1}
-    self.assertEqual(sender_status(state), "Wi-Fi needed")
-    state.update(interface="wlan0", bind_address="192.168.25.43:8769")
-    self.assertEqual(sender_status(state), "Waiting")
-    state["feed_ingress"] = [{"secondary_frame_age_ms": 20}]
-    self.assertEqual(sender_status(state), "Frames in")
-    state["feed_ingress"] = [{"secondary_frame_age_ms": 2001}]
-    self.assertEqual(sender_status(state), "Waiting")
-    state.update(active_viewers=0)
-    self.assertEqual(sender_status(state), "Ready")
-    state.update(enabled=False)
-    self.assertEqual(sender_status(state), "Sharing off")
+  def test_managed_pairing_accepts_four_feed_status_and_numeric_pin(self):
+    rows = [{"feed": name, "primary_ingress_fps": None, "secondary_ingress_fps": None,
+                 "primary_frame_age_ms": None, "secondary_frame_age_ms": None} for name in ("ui", "wide", "narrow", "driver")]
+    state = {"schema": 2, "ok": True, "enabled": True, "driver_enabled": False, "service_ready": True,
+                 "publisher_connected": True, "active_viewers": 1, "interface": "wlan0", "bind_address": "192.168.25.43:8769",
+                 "last_error": None, "pairing_active": True, "devices": [], "pair_code": "0123", "pair_expires_seconds": 120, "feed_ingress": rows}
+    self.assertEqual(_validate_response(state)["pair_code"], "0123")
+    for invalid in ({"pair_code": "00000123"}, {"pair_expires_seconds": 121}, {"feed_ingress": rows[:3]},
+                    {"feed_ingress": [dict(rows[0], primary_ingress_fps=20)] + rows[1:]}):
+      with self.assertRaises(ControlError):
+        _validate_response({**state, **invalid})
 
   def test_capture_excludes_private_frames(self):
     adapter = Mock()
@@ -133,9 +131,10 @@ class TestMirrorSender(unittest.TestCase):
       self.assertEqual(len(certified_ipv4_addresses(first.certificate)), 254)
       second = service.enrollment(ipaddress.IPv4Interface("192.168.25.99/24"), state=state)
       self.assertEqual(second.cert_digest, first.cert_digest)
-      exported = json.loads(service.private_read(state / "viewer-enrollment.json"))
-      self.assertEqual(exported["host"], "192.168.25.99")
-      self.assertEqual(exported["certificate_pem"].encode(), pem)
+      self.assertEqual(str(second.address), "192.168.25.99")
+      self.assertEqual(second.port, 8769)
+      self.assertEqual(service.private_read(second.certificate), pem)
+      self.assertFalse((state / "viewer-enrollment.json").exists())
       self.assertEqual(stat.S_IMODE((state / "tls.key").stat().st_mode), 0o600)
       service.tls_identity(state, ipaddress.IPv4Network("10.0.10.0/24"), datetime.now(UTC))
       self.assertEqual(service.private_read(state / "tls.key"), key)
