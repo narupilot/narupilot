@@ -782,6 +782,20 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.0.8",
+          "file": "versions/mirror/1.0.8.patch",
+          "sha256": "b8a1e7228642096e1de3447b1372996383e40c193ba975926dc565f22b80c696",
+          "source_commit": "2ce7e96b8a69b5c442ce76df1fa228eb09603c2e",
+          "depends_on": [
+            "vehicle-ui@1.3.1",
+            "steering-angle-source@1.3.6",
+            "jetlink@1.1.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     }
