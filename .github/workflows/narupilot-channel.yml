@@ -570,7 +570,9 @@ jobs:
           fi
           if [[ "$ref" =~ ^[a-f0-9]{40}$ ]] && [[ "$(git rev-parse HEAD^{tree})" == "$(git rev-parse --verify "$ref^{tree}")" ]] &&
              [[ "$(git rev-parse HEAD:tools/op.sh)" == 1c2999adb7c12973a05352e393c632a483c8eab5 ]] &&
-             [[ "$(git rev-parse HEAD:tools/setup_dependencies.sh)" == 1b8a597dcdd943dc3d1913d8d39bd73b005deb65 ]]; then
+             [[ "$(git rev-parse HEAD:tools/setup_dependencies.sh)" == 1b8a597dcdd943dc3d1913d8d39bd73b005deb65 ]] &&
+             [[ "$(git rev-parse HEAD:tools/lfs.sh)" == cc95730fe2af9a91fc8d276c353f4573be1c5076 ]] &&
+             [[ "$(git rev-parse HEAD:lfs.py)" == 281ab81b9c77b900625c102cf47f55ea0a9707d2 ]]; then
             echo "direct=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -621,7 +623,23 @@ jobs:
           retry() {
             "$@" || { sleep 5; "$@"; } || { sleep 5; "$@"; }
           }
-          retry git submodule update --jobs 4 --init --recursive
+          # Mirror the pinned setup_dependencies.sh prerequisites. Its native
+          # presence check still runs before uv sync and the full venv audit.
+          install_system() {
+            for cmd in gcc g++ make curl curl-config git; do
+              if ! command -v "$cmd" >/dev/null; then
+                sudo apt-get update
+                sudo apt-get install -y --no-install-recommends ca-certificates build-essential curl libcurl4-openssl-dev locales git xclip wl-clipboard
+                return
+              fi
+            done
+          }
+          install_system &
+          system=$!
+          modules=0
+          retry git submodule update --jobs 8 --filter=blob:none --init --recursive || modules=$?
+          wait "$system"
+          if (( modules )); then exit "$modules"; fi
           retry ./tools/lfs.sh pull &
           lfs=$!
           deps=0
