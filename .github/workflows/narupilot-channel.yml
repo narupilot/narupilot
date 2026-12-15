@@ -841,7 +841,6 @@ jobs:
 
       - name: Build the static ARM64 Mirror sender from the candidate
         if: inputs.channel == 'dev' && steps.mirror-source.outputs.enabled == 'true'
-        working-directory: openpilot/narupilot/mirror_sender/webrtc
         shell: bash
         env:
           CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
@@ -856,6 +855,21 @@ jobs:
           mkdir -p "$build"
           mkdir -p "$RUNNER_TEMP/mirror-native"
           git show "$CANDIDATE_SHA:openpilot/narupilot/mirror_sender/native/v4l2_encoder_helper.cc" > "$RUNNER_TEMP/mirror-native/v4l2_encoder_helper.cc"
+          # Upstream LFS rules mark unrelated tracked QR fixtures as modified.
+          # Keep VCS stamping strict in a candidate-only sender checkout.
+          src="$RUNNER_TEMP/mirror-source"
+          module=openpilot/narupilot/mirror_sender/webrtc
+          git init -q "$src"
+          git rev-parse --path-format=absolute --git-path objects > "$src/.git/objects/info/alternates"
+          git -C "$src" sparse-checkout set --no-cone "/$module/"
+          GIT_LFS_SKIP_SMUDGE=1 git -C "$src" checkout -q --detach "$CANDIDATE_SHA"
+          test "$(git -C "$src" rev-parse HEAD)" = "$CANDIDATE_SHA"
+          cd "$src/$module"
+          git status --porcelain > "$build/source-status"
+          if [[ -s "$build/source-status" ]]; then
+            cat "$build/source-status"
+            exit 1
+          fi
           binary="$build/webrtc-integration"
           go build -buildvcs=true -trimpath -mod=readonly -o "$binary" ./cmd/mirror-integration
           go mod verify
