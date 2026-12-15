@@ -59,7 +59,11 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ github.sha }}
+          # Keep every commit and tree for ancestry, hydrate only preflight tools.
           fetch-depth: 0
+          sparse-checkout: |
+            scripts/narupilot
+            narupilot/deployment
           submodules: false
           lfs: false
           persist-credentials: false
@@ -147,7 +151,11 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ github.sha }}
+          # Keep every commit and tree for ancestry, hydrate only preflight tools.
           fetch-depth: 0
+          sparse-checkout: |
+            scripts/narupilot
+            narupilot/deployment
           submodules: false
           lfs: false
           persist-credentials: false
@@ -165,7 +173,9 @@ jobs:
           export GIT_LFS_SKIP_SMUDGE=1 GIT_LFS_SKIP_PUSH=1
           git fetch --no-tags origin +refs/heads/upstream:refs/remotes/origin/upstream +refs/heads/dev-source:refs/remotes/origin/dev-source || fail "origin/upstream or origin/dev-source is missing."
           git remote add sunnypilot "$UPSTREAM_URL"
-          git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot             +refs/heads/master:refs/remotes/sunnypilot/master             +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not read official master/staging refs."
+          git -c core.hooksPath=/dev/null fetch --no-tags --filter=blob:none sunnypilot \
+            +refs/heads/master:refs/remotes/sunnypilot/master \
+            +refs/heads/staging:refs/remotes/sunnypilot/staging || fail "Could not read official master/staging refs."
           staging_sha=$(git rev-parse refs/remotes/sunnypilot/staging)
           master_tip=$(git rev-parse refs/remotes/sunnypilot/master)
           metadata=$(python3 - "$staging_sha" <<'PY'
