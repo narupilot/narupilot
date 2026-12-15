@@ -53,3 +53,9 @@ class MirrorChannelTests(unittest.TestCase):
                  "Build the Mirror encoder in AGNOS and install both helpers"):
       with self.subTest(step=name):
         self.assertIn("if: inputs.channel == 'dev' && steps.mirror-source.outputs.enabled == 'true'\n", self.steps[name])
+
+  def test_go_install_uses_verified_archive_without_extra_actions(self):
+    setup = self.steps["Set up the pinned Mirror Go toolchain"]
+    self.assertNotIn("uses:", setup)
+    self.assertIn("https://go.dev/dl/go1.27.1.linux-arm64.tar.gz", setup)
+    self.assertLess(setup.index("sha256sum --check"), setup.index("tar -xzf"))
