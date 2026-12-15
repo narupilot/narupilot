@@ -27,15 +27,32 @@
 
 ### 성능 측정
 
-[기준 실행](https://github.com/narupilot/narupilot/actions/runs/49480200562)에서 Linux 509초와 ARM64 367초가 병렬 실행됐고 게시 PR 검사·병합을 포함한 최종 게시 작업은 230초였습니다. [#109](https://github.com/narupilot/narupilot/pull/109) 병합부터 dev ref 검증까지는 첫 빌드 실패와 운영 수정 대기를 포함해 28분 9초가 걸렸습니다. [동일 커밋 캐시 대조 실행](https://github.com/narupilot/narupilot/actions/runs/49491232872)은 설치용 게시를 수행하지 않습니다. 같은 `b5218014`의 전체 Linux 검사에서 캐시 미사용 402초, 캐시 사용 316초가 걸렸습니다. 모델 대상은 15초와 1초, 일반 빌드는 159초와 4초였습니다. [ARM64 대조 실행](https://github.com/narupilot/narupilot/actions/runs/49492097962)은 기존 dev 후보를 사용했습니다. ARM64 캐시 미사용은 159초, LFS·AGNOS 적중은 206초였습니다. LFS 직접 확보와 복구 분리, uv 임시 디렉터리 권한 정정 후 [같은 후보를 다시 측정](https://github.com/narupilot/narupilot/actions/runs/49493160058)한 결과는 190초와 198초입니다. 캐시 사용 시 서브모듈·캐시·LFS 준비가 51초에서 40초로 줄었습니다. AGNOS만 적중했고 SCons는 새 워크플로 키에 맞는 항목이 없었으며 uv는 빈 캐시를 거부했습니다. 이 측정에는 최종 게시 PR과 배포가 포함되지 않습니다. [이전 제품 입력별 비교](https://github.com/narupilot/narupilot/actions/runs/49493551325)는 당시 승인 기준선과 당시 문서 참조를 사용합니다.
+[개발 CI #116](https://github.com/narupilot/narupilot/pull/116)과 [채널 검증 #117](https://github.com/narupilot/narupilot/pull/117)은 일반 병합됐습니다. 증거의 재사용 한계와 캐시 실패 대응은 [운영 절차](docs/operations.md#ci-준비캐시-운영)를 따릅니다.
 
-- [x] [개발 CI](https://github.com/narupilot/narupilot/pull/116)와 [운영 절차](docs/operations.md)에서 검증 증거와 캐시의 적용 범위 구분
+[기준 실행](https://github.com/narupilot/narupilot/actions/runs/49480200562)에서 Linux 509초와 ARM64 367초가 병렬로 실행됐습니다. 마지막 게시 작업은 230초였습니다. [#109](https://github.com/narupilot/narupilot/pull/109) 병합부터 dev ref 검증까지 첫 빌드 실패와 운영 수정 대기를 포함해 28분 9초가 걸렸습니다.
 
-- [ ] 동일 입력, 문서, UI·Python, 네이티브 코드, 모델 변경별 빌드 범위 비교
-- [ ] 신규 기준선, 연속 병합, 빌드 중 브랜치 이동 시 최신 후보만 게시되는지 검증
-- [ ] 캐시 부재·손상, 채널별 독립 빌드, 게시 중 실패와 복구 시험
-- [ ] PR 제출부터 설치용 배포까지 대기·컴파일·전송 시간과 러너 사용량 비교
-- [ ] 필수 검사를 유지하면서 병합 후 배포까지 5분 목표 달성 여부 측정
+표는 2026-12-15 GitHub 호스팅 러너에서 같은 커밋으로 한 쌍씩 실행한 작업 시간입니다. 캐시 사용 열은 복원을 시도한 경우입니다. 각 작업의 대기 시간과 실제 게시 시간은 포함하지 않습니다.
+
+| 측정 대상 | 캐시 미사용(초) | 캐시 사용(초) |
+| --- | ---: | ---: |
+| [Linux 전체 검사 b5218014](https://github.com/narupilot/narupilot/actions/runs/49491232872) | 402 | 316 |
+| [UI·Python #101](https://github.com/narupilot/narupilot/actions/runs/49493551325) | 903 | 327 |
+| [UI·네이티브 혼합 #109](https://github.com/narupilot/narupilot/actions/runs/49493551325) | 517 | 379 |
+| [JetLink 모델 소비 코드 #94](https://github.com/narupilot/narupilot/actions/runs/49493551325) | 667 | 434 |
+| [ARM64 기존 dev 후보, LFS 캐시 우선](https://github.com/narupilot/narupilot/actions/runs/49492097962) | 159 | 206 |
+| [ARM64 같은 후보, 원본 LFS 우선](https://github.com/narupilot/narupilot/actions/runs/49493160058) | 190 | 198 |
+
+Linux b5218014에서 모델 대상은 15초에서 1초, 일반 빌드는 159초에서 4초로 줄었습니다. 이전 세 제품 입력은 당시 승인 기준선 및 문서 참조로 전체 Linux 검사를 실행했습니다. 세 실행 모두 캐시 4종을 복원했고 복원 작업의 합계는 #101 39초, #109 60초, #94 138초였습니다. #101에서는 화면 캡처 의존성 설치만 206초와 5초가 걸려 전체 차이를 캐시 효과로 볼 수 없습니다.
+
+ARM64에서 캐시 사용 시 서브모듈·캐시·LFS 준비는 51초에서 40초로 줄었습니다. 재측정에서 AGNOS만 적중했습니다. SCons는 새 워크플로 키와 일치하는 항목이 없었으며 uv는 빈 캐시를 거부했습니다. 두 ARM64 측정에는 최종 패키징·게시가 포함되지 않습니다.
+
+- [x] [문서 전용 실행](https://github.com/narupilot/narupilot/actions/runs/49085606435)에서 제품 빌드와 캐시 복원 없이 문서·운영 검사 성공
+- [x] 기존 제품 입력별 Linux 검사 및 ARM64 격리 빌드 비교
+- [x] 캐시 부재·손상, 채널별 실패 격리, 최신 검사 실패 후 이전 성공 재사용 금지와 게시 복구 회귀 시험
+- [ ] 새 기준선과 연속 제품 병합에서 최신 후보가 게시되는지 실제 배포로 확인
+- [ ] 보호된 제품 PR 병합부터 설치 ref 검증까지 러너 사용량 및 5분 목표 측정
+
+2026-12-15 [기준선 검사](https://github.com/narupilot/narupilot/actions/runs/49494166313)에서 승인 원본 `3c60e59e`보다 3커밋 이전인 `6d7afaec`를 가리키는 공식 staging `3815c6f8`이 관측됐습니다. [게시 복구](https://github.com/narupilot/narupilot/actions/runs/49494424469)도 양 채널의 보류를 확인했습니다. 이 실행으로는 새 제품의 설치 시간을 측정할 수 없습니다. 현재 적용 상태는 [기준선 원장](docs/operations.md#기준선-ledger와-안전-hold)에서 확인합니다.
 
 ## 패치 관리
 
