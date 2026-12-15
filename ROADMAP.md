@@ -6,9 +6,10 @@
 
 ## 제품 개발
 
-- [ ] Vehicle 재구성과 조작 조건 35개 대조, 숫자 선택기·공통 Driving 설정 및 536×240 렌더 검증 후 dev 게시
+- [x] [Vehicle·JetLink·Mirror 개발 통합 #109](https://github.com/narupilot/narupilot/pull/109) 및 [Linux·차량 회귀](https://github.com/narupilot/narupilot/actions/runs/49477661987). [설정 35개 대조](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/vehicle-ui.md#vehicle-설정의-상태-조건-대조)와 [536×240 화면 10종](https://github.com/narupilot/narupilot/actions/runs/49476206071) 확인
+- [x] [Mirror 송출 계약과 뷰어 통합](https://github.com/narupilot/mirror/pull/1), [API 19 에뮬레이터 표시·재연결](https://github.com/narupilot/mirror/actions/runs/49476165371) 및 [ARM64 송출기](https://github.com/narupilot/mirror/actions/runs/49476038781) 확인
 - [ ] JetLink·Chestnut 공통 GPU 표시와 실제 외부 추론 상태 대조. 정차 환경에서 ADB 복구, USB/iOS, SSH·SCP·SFTP, 단절과 로컬 복귀, 동시 연결 우선순위 및 처리 지연 측정
-- [ ] [Mirror](https://github.com/narupilot/mirror) 인증·기기 관리 및 송출기 통합. 정차 환경에서 4피드 동시 송출, 주 영상 20 FPS·보조 각 5 FPS·종단 100 ms 이하, 순정 녹화·운전자 모니터링·JetLink 동시 부하 측정
+- [ ] [Mirror](https://github.com/narupilot/mirror) 실기기 인증·기기 관리 확인. 정차 환경에서 4피드 동시 송출, 주 영상 20 FPS·보조 각 5 FPS·종단 100 ms 이하, 순정 녹화·운전자 모니터링·JetLink 동시 부하 측정
 - [x] [방향지시등 연동 초안 #77](https://github.com/narupilot/narupilot/pull/77)의 차량별 지원 조건과 남은 구현 범위 확인. 요청 상태 머신만 있고 차선 변경·차량 송신에는 미연결
 - [ ] 차량 제어 연구로 차종별 레버 우선권, 순정 램프 상태, 요청 종료 시 제어권 반환, SPAS 지원과 안전 허용 범위 확인. #77은 독립 검증 전까지 초안 유지
 - [ ] [조향각 소스 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-source.md)의 차종별 신호 검증과 실기기 시험 범위 결정

@@ -59,3 +59,33 @@ class MirrorChannelTests(unittest.TestCase):
     self.assertNotIn("uses:", setup)
     self.assertIn("https://go.dev/dl/go1.27.1.linux-arm64.tar.gz", setup)
     self.assertLess(setup.index("sha256sum --check"), setup.index("tar -xzf"))
+
+  def test_clean_candidate_checkout_ignores_unrelated_dirty_fixtures(self):
+    step = self.steps["Build the static ARM64 Mirror sender from the candidate"]
+    command = textwrap.dedent(step.split("        run: |\n", 1)[1]).split('binary="$build')[0]
+    source = self.root / "repo"
+    module = source / SENDER / "webrtc"
+    module.mkdir(parents=True)
+    native = source / SENDER / "native"
+    native.mkdir()
+    (native / "v4l2_encoder_helper.cc").write_text("original")
+    (module / "go.mod").write_text("module example.com/test")
+    (source / "fixture.npz").write_text("original")
+
+    def git(*args):
+      return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
+
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "candidate")
+    candidate = git("rev-parse", "HEAD")
+    (source / "fixture.npz").write_text("modified")
+    (module / "go.mod").write_text("modified")
+    (native / "v4l2_encoder_helper.cc").write_text("modified")
+    subprocess.run(["bash", "-c", command], cwd=source, check=True,
+                   env={**os.environ, "RUNNER_TEMP": str(self.root), "CANDIDATE_SHA": candidate})
+    staged = self.root / "mirror-source"
+    self.assertFalse((staged / "fixture.npz").exists())
+    self.assertEqual((staged / SENDER / "webrtc/go.mod").read_text(), "module example.com/test")
+    self.assertEqual((self.root / "mirror-native/v4l2_encoder_helper.cc").read_text(), "original")
+    self.assertIn("vcs.modified=false", step)
