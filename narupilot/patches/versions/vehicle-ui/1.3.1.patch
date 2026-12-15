@@ -1,0 +1,890 @@
+From cfa96471aab0c35e47dfd1341295946ec13110fc Mon Sep 17 00:00:00 2001
+From: SangUk Lee <dltkddnr04@icloud.com>
+Date: Tue, 15 Dec 2026 05:49:22 +0000
+Subject: [PATCH] narupilot vehicle-ui@1.3.1
+
+---
+ .../ui/mici/layouts/settings/driving.py       |  62 ++-
+ .../layouts/settings/initial_cruise_speed.py  |  35 +-
+ .../ui/mici/layouts/settings/settings.py      |   6 +
+ .../ui/mici/layouts/settings/vehicle.py       | 421 ++++++++++++++++++
+ .../mici/layouts/settings/vehicle_policy.py   |  42 ++
+ .../ui/sunnypilot/mici/layouts/settings.py    |   4 -
+ .../ui/tests/test_mici_settings_sp.py         |  34 ++
+ .../selfdrive/ui/tests/test_vehicle_policy.py | 109 +++++
+ 8 files changed, 675 insertions(+), 38 deletions(-)
+ create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+ create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/vehicle_policy.py
+ create mode 100644 openpilot/selfdrive/ui/tests/test_mici_settings_sp.py
+ create mode 100644 openpilot/selfdrive/ui/tests/test_vehicle_policy.py
+
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/driving.py b/openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+index f655d26b25ba00437d44f37305c1bfaf287943e1..22adc484ac8df394b245a71e3998d88c74a92af4 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/driving.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/driving.py
+@@ -6,6 +6,7 @@ from openpilot.system.ui.lib.application import gui_app
+ from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
+ from openpilot.selfdrive.ui.ui_state import ui_state
+ from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
++from openpilot.selfdrive.ui.mici.layouts.settings.vehicle_policy import initial_speed_allowed
+ 
+ PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
+ 
+@@ -14,16 +15,9 @@ class DrivingLayoutMici(NavScroller):
+   def __init__(self):
+     super().__init__()
+ 
+-    self._personality_toggle = BigMultiParamToggle("driving personality", "LongitudinalPersonality", ["aggressive", "standard", "relaxed"],
+-                                                   description="Standard is recommended.\n" +
+-                                                               "Aggressive follows closer, with firmer gas and braking.\n" +
+-                                                               "Relaxed follows at the same distance as Standard, with gentler acceleration.\n" +
+-                                                               "Use the steering wheel distance button on supported cars.")
+-    self._initial_cruise_speed = InitialCruiseSpeedButton()
+-    self._initial_cruise_speed.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
+-    ldw_toggle = BigParamControl("lane departure warnings", "IsLdwEnabled",
+-                                 description="Warn when you drift across a detected lane line.\n" +
+-                                             "Only above 31 mph (50 km/h), with no turn signal.")
++    self._personality_toggle = PersonalityButton()
++    self._initial_cruise_speed = initial_speed_button()
++    ldw_toggle = LaneWarningButton()
+     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when sunnypilot is not engaged.")
+     enable_openpilot = BigParamControl("enable sunnypilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
+                                        description="Enable to use sunnypilot driver assistance.\n" +
+@@ -54,15 +48,6 @@ class DrivingLayoutMici(NavScroller):
+ 
+     ui_state.add_engaged_transition_callback(self._update_toggles)
+ 
+-  def _update_state(self):
+-    super()._update_state()
+-
+-    if ui_state.sm.updated["selfdriveState"]:
+-      personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
+-      if personality != ui_state.personality and ui_state.started:
+-        self._personality_toggle.set_value(self._personality_toggle._options[personality])
+-      ui_state.personality = personality
+-
+   def show_event(self):
+     super().show_event()
+     self._update_toggles()
+@@ -71,9 +56,42 @@ class DrivingLayoutMici(NavScroller):
+     ui_state.update_params()
+     self._initial_cruise_speed.refresh()
+ 
+-    if ui_state.CP is not None:
+-      self._personality_toggle.set_visible(ui_state.has_longitudinal_control)
+-
+     # Refresh toggles from params to mirror external changes
+     for key, item in self._refresh_toggles:
+       item.set_checked(ui_state.params.get_bool(key))
++
++class PersonalityButton(BigMultiParamToggle):
++  def __init__(self):
++    super().__init__("driving personality", "LongitudinalPersonality", ["aggressive", "standard", "relaxed"],
++                     description="Standard is recommended.\nAggressive follows closer, with firmer gas and braking.\n"+
++                                 "Relaxed follows at the same distance as Standard, with gentler acceleration.\n"+
++                                 "Use the steering wheel distance button on supported cars.")
++    self.set_visible(lambda: ui_state.CP is None or ui_state.has_longitudinal_control)
++
++  def show_event(self):
++    super().show_event()
++    self._load_value()
++
++  def _update_state(self):
++    super()._update_state()
++    if ui_state.started and ui_state.sm.updated["selfdriveState"]:
++      personality = PERSONALITY_TO_INT[ui_state.sm["selfdriveState"].personality]
++      if self.get_value() != self._options[personality]:
++        self.set_value(self._options[personality])
++      ui_state.personality = personality
++
++
++def initial_speed_button():
++  button = InitialCruiseSpeedButton()
++  button.set_visible(lambda: initial_speed_allowed(ui_state))
++  return button
++
++
++class LaneWarningButton(BigParamControl):
++  def __init__(self):
++    super().__init__("lane departure warnings", "IsLdwEnabled",
++                     description="Warn when you drift across a detected lane line.\nOnly above 31 mph (50 km/h), with no turn signal.")
++
++  def show_event(self):
++    super().show_event()
++    self.set_checked(ui_state.params.get_bool("IsLdwEnabled"))
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py b/openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+index cfef6ffc0e442e5162169749118a503d2ee7f26a..91517ad9cb2a216495a54ffb26ae5697a903098f 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/initial_cruise_speed.py
+@@ -3,6 +3,7 @@ import raylib_nb as rl
+ from collections.abc import Callable
+ 
+ from openpilot.selfdrive.ui.layouts.settings.initial_cruise_speed import get_speed_options, set_initial_cruise_speed
++from openpilot.selfdrive.ui.mici.layouts.settings.vehicle_policy import initial_speed_allowed
+ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, LABEL_COLOR
+ from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
+ from openpilot.selfdrive.ui.ui_state import ui_state
+@@ -30,9 +31,11 @@ def lerp(start: float, end: float, t: float) -> float:
+ 
+ 
+ class SpeedScroller(Widget):
+-  def __init__(self, change_callback: Callable[[], None]):
++  def __init__(self, change_callback: Callable[[], None], *, options=get_speed_options, save=set_initial_cruise_speed,
++               display: Callable[[int], str] = str):
+     super().__init__()
+     self._change_callback = change_callback
++    self._read_options, self._save, self._display = options, save, display
+ 
+     self._center_font = gui_app.font(FontWeight.BOLD)
+     self._side_font = gui_app.font(FontWeight.ROMAN)
+@@ -49,10 +52,10 @@ class SpeedScroller(Widget):
+ 
+   def show_event(self):
+     super().show_event()
+-    self._options, self._locked_idx = get_speed_options()
+-    self._center_widths = [measure_text_cached(self._center_font, str(option), CENTER_FONT_SIZE,
++    self._options, self._locked_idx = self._read_options()
++    self._center_widths = [measure_text_cached(self._center_font, self._display(option), CENTER_FONT_SIZE,
+                                                CENTER_LETTER_SPACING * CENTER_FONT_SIZE * FONT_SCALE).x for option in self._options]
+-    self._side_widths = [measure_text_cached(self._side_font, str(option), SIDE_FONT_SIZE,
++    self._side_widths = [measure_text_cached(self._side_font, self._display(option), SIDE_FONT_SIZE,
+                                              SIDE_LETTER_SPACING * SIDE_FONT_SIZE * FONT_SCALE).x for option in self._options]
+ 
+     self._scroll_panel.set_offset(-self._locked_idx * ITEM_DRAG_DISTANCE)
+@@ -62,7 +65,10 @@ class SpeedScroller(Widget):
+ 
+   def _lock(self, idx: int):
+     self._locked_idx = self._clamp_index(idx)
+-    set_initial_cruise_speed(self._options[self._locked_idx])
++    if not self.enabled:
++      _, self._locked_idx = self._read_options()
++      return
++    self._save(self._options[self._locked_idx])
+     self._change_callback()
+ 
+   def _update_state(self):
+@@ -120,7 +126,7 @@ class SpeedScroller(Widget):
+       else:
+         font, width = self._side_font, self._side_widths[idx] * font_size / SIDE_FONT_SIZE
+       position = rl.Vector2(centers[idx] + shift - width / 2, self._rect.y + VALUE_CENTER_Y - font_size * FONT_SCALE / 2)
+-      rl.draw_text_ex(font, str(self._options[idx]), position, font_size, spacing, color)
++      rl.draw_text_ex(font, self._display(self._options[idx]), position, font_size, spacing, color)
+ 
+     # gradient on left and right
+     rl.draw_rectangle_gradient_h(int(self._rect.x), int(self._rect.y), 100, int(self._rect.height), rl.BLACK, rl.BLANK)
+@@ -128,15 +134,16 @@ class SpeedScroller(Widget):
+ 
+ 
+ class InitialCruiseSpeedPicker(BigDialogBase):
+-  def __init__(self, change_callback: Callable[[], None]):
++  def __init__(self, change_callback: Callable[[], None], *, unit=None, allowed=lambda: True, **options):
+     super().__init__()
++    self._unit = unit
+     self._unit_label = self._child(UnifiedLabel("", 36, FontWeight.BOLD, LABEL_COLOR, alignment=TextAlignment.CENTER, letter_spacing=-0.03))
+-    self._speed_scroller = self._child(SpeedScroller(change_callback))
+-    self._speed_scroller.set_enabled(lambda: self.enabled and not self.is_dismissing)
++    self._speed_scroller = self._child(SpeedScroller(change_callback, **options))
++    self._speed_scroller.set_enabled(lambda: self.enabled and not self.is_dismissing and allowed())
+ 
+   def show_event(self):
+     super().show_event()
+-    self._unit_label.set_text(tr("KPH") if ui_state.is_metric else tr("MPH"))
++    self._unit_label.set_text(self._unit() if self._unit else (tr("KPH") if ui_state.is_metric else tr("MPH")))
+ 
+   def _render(self, _):
+     self._speed_scroller.render(self._rect)
+@@ -149,10 +156,14 @@ class InitialCruiseSpeedButton(BigButton):
+                                                            "If you are already driving faster, your current speed is used.\n" +
+                                                            "Resume restores the previous max speed.",
+                      icon=gui_app.texture("icons_mici/longitudinal/speed_dial.png", 75, 64))
+-    self._picker = InitialCruiseSpeedPicker(self.refresh)
+-    self.set_click_callback(lambda: gui_app.push_widget(self._picker))
++    self.set_click_callback(self._open)
+     self.refresh()
+ 
++  def _open(self):
++    if initial_speed_allowed(ui_state):
++      metric = ui_state.is_metric
++      gui_app.push_widget(InitialCruiseSpeedPicker(self.refresh, allowed=lambda: initial_speed_allowed(ui_state) and ui_state.is_metric == metric))
++
+   def _get_label_font_size(self):
+     return 42
+ 
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/settings.py b/openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+index 2e45db8c9d5f78f7e332969c8e1a2bd407017ba8..e57c7770a614000b15f434e7e7eb6376e36faff7 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/settings.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/settings.py
+@@ -7,6 +7,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import De
+ from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
+ from openpilot.selfdrive.ui.mici.layouts.settings.software import SoftwareLayoutMici
+ from openpilot.selfdrive.ui.mici.layouts.settings.firehose import FirehoseLayout
++from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import VehicleLayoutMici
+ from openpilot.system.ui.lib.application import gui_app, FontWeight
+ 
+ 
+@@ -44,8 +45,13 @@ class SettingsLayout(NavScroller):
+     firehose_btn = SettingsBigButton("firehose", "", gui_app.texture("icons_mici/settings/firehose.png", 52, 62))
+     firehose_btn.set_click_callback(lambda: gui_app.push_widget(firehose_panel))
+ 
++    vehicle_panel = VehicleLayoutMici()
++    vehicle_btn = SettingsBigButton("vehicle", "", gui_app.texture("icons_mici/longitudinal/car.png", 64, 64))
++    vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
++
+     self._scroller.add_widgets([
+       driving_btn,
++      vehicle_btn,
+       network_btn,
+       self._device_button,
+       software_btn,
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1df6306d29b038c12d8dce393d287afe901b541
+--- /dev/null
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+@@ -0,0 +1,421 @@
++"""
++Mici vehicle settings, based on the sunnypilot Steering and Cruise layouts.
++Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
++Licensed under the MIT License; see LICENSE.md.
++"""
++import json
++
++from opendbc.sunnypilot.car.interfaces import has_bsm
++from openpilot.common.basedir import BASEDIR
++from openpilot.selfdrive.ui.mici.layouts.settings import vehicle_policy as policy
++from openpilot.selfdrive.ui.mici.layouts.settings.driving import LaneWarningButton, PersonalityButton, initial_speed_button
++from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedPicker
++from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigToggle, GreyBigButton
++from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
++from openpilot.selfdrive.ui.ui_state import ui_state
++from openpilot.system.ui.lib.application import gui_app
++from openpilot.system.ui.widgets.scroller import NavScroller
++
++def available():
++  return True
++
++
++def param_on(key):
++  return bool(ui_state.params.get(key, return_default=True))
++
++
++class SettingToggle(BigToggle):
++  def __init__(self, title, key, allowed=available, description="", integer=False):
++    self._key = key
++    self._allowed = allowed
++    self._integer = integer
++    super().__init__(title, initial_state=param_on(key), toggle_callback=self._save, description=description)
++    self.set_enabled(allowed)
++
++  def _save(self, checked):
++    if self._allowed():
++      if self._integer:
++        ui_state.params.put(self._key, int(checked), block=True)
++      else:
++        ui_state.params.put_bool(self._key, checked, block=True)
++    self.set_checked(param_on(self._key))
++
++  def _update_state(self):
++    super()._update_state()
++    self.set_checked(param_on(self._key))
++
++
++class SettingChoice(BigButton):
++  def __init__(self, title, key, options, allowed=available, option_allowed=lambda _: True, description=""):
++    super().__init__(title, "", description=description)
++    self._key = key
++    self._choices = options
++    self._allowed = allowed
++    self._option_allowed = option_allowed
++    self.set_enabled(allowed)
++    self.set_click_callback(self._open)
++    self._refresh()
++
++  def _refresh(self):
++    raw = ui_state.params.get(self._key, return_default=True)
++    value = next((label for label, candidate in self._choices if candidate == raw), str(raw))
++    if value != self.get_value():
++      self.set_value(value)
++
++  def _update_state(self):
++    super()._update_state()
++    self._refresh()
++
++  def _open(self):
++    if not self._allowed():
++      return
++    page = NavScroller()
++    for label, value in self._choices:
++      selected = ui_state.params.get(self._key, return_default=True) == value
++      button = BigButton(label, "", gui_app.texture("icons_mici/settings/device/up_to_date.png", 64, 64) if selected else None)
++      button.set_enabled(lambda v=value: self._allowed() and self._option_allowed(v))
++      button.set_click_callback(lambda v=value: self._select(page, v))
++      page._scroller.add_widgets([button])
++    gui_app.push_widget(page)
++
++  def _select(self, page, value):
++    if self._allowed() and self._option_allowed(value):
++      if value is None:
++        ui_state.params.remove(self._key)
++      else:
++        ui_state.params.put(self._key, value, block=True)
++      self._refresh()
++      page.dismiss()
++
++
++class SettingMultiChoice(BigMultiToggle):
++  def __init__(self, title, key, choices, allowed=available, description=""):
++    self._key = key
++    self._choices = choices
++    self._allowed = allowed
++    super().__init__(title, [label for label, _ in choices], select_callback=self._select, description=description)
++    self.set_enabled(allowed)
++    self._refresh()
++
++  def _refresh(self):
++    raw = ui_state.params.get(self._key, return_default=True)
++    value = next((label for label, candidate in self._choices if candidate == raw), self._choices[0][0])
++    if value != self.get_value():
++      self.set_value(value)
++
++  def _update_state(self):
++    super()._update_state()
++    self._refresh()
++
++  def _select(self, label):
++    if not self._allowed():
++      self._refresh()
++      return
++    choice = next((candidate for candidate in self._choices if candidate[0] == label), None)
++    if choice is None:
++      self._refresh()
++      return
++    value = choice[1]
++    try:
++      if value is None:
++        ui_state.params.remove(self._key)
++      else:
++        ui_state.params.put(self._key, value, block=True)
++    finally:
++      self._refresh()
++
++
++class SettingRange(BigButton):
++  def __init__(self, title, key, low, high, step=1, scale=1, allowed=available, suffix=lambda: "", description=""):
++    super().__init__(title, "", description=description)
++    self._key = key
++    self._low, self._high, self._step, self._scale = low, high, step, scale
++    self._allowed, self._suffix = allowed, suffix
++    self.set_enabled(allowed)
++    self.set_click_callback(self._open)
++    self._refresh()
++
++  def _number(self):
++    raw = ui_state.params.get(self._key, return_default=True)
++    return round(float(raw if raw is not None else self._low / self._scale) * self._scale)
++
++  def _refresh(self):
++    value = f"{self._number() / self._scale:g}{self._suffix()}"
++    if value != self.get_value():
++      self.set_value(value)
++
++  def _update_state(self):
++    super()._update_state()
++    self._refresh()
++
++  def _open(self):
++    if not self._allowed():
++      return
++    def read():
++      values = list(range(self._low, self._high + 1, self._step))
++      return values, min(range(len(values)), key=lambda i: abs(values[i] - self._number()))
++
++    unit = self._suffix()
++    def save(number):
++      if self._allowed() and self._suffix() == unit and self._low <= number <= self._high:
++        ui_state.params.put(self._key, number if self._scale == 1 else number / self._scale, block=True)
++
++    picker = InitialCruiseSpeedPicker(self._refresh, options=read, save=save,
++                                      allowed=lambda: self._allowed() and self._suffix() == unit,
++                                      display=lambda n: f"{n / self._scale:g}", unit=lambda: unit.strip() or self.text)
++    gui_app.push_widget(picker)
++
++
++def submenu(title, page, description, icon=None, visible=available):
++  button = BigButton(title, "", icon, description=description)
++  button.set_visible(visible)
++  button.set_click_callback(lambda: gui_app.push_widget(page))
++  return button
++
++
++class VehicleSettingsPage(NavScroller):
++  def show_event(self):
++    super().show_event()
++    ui_state.update_params()
++
++  def children(self, visible, *widgets):
++    for widget in widgets:
++      widget.set_visible(visible)
++    self._scroller.add_widgets(list(widgets))
++
++
++class MadsPage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    def enabled():
++      return param_on("Mads")
++
++    def allowed():
++      return enabled() and policy.offroad(ui_state) and not MadsSettingsLayout._mads_limited_settings()
++
++    self._scroller.add_widget(SettingToggle("modular assistive driving system", "Mads", lambda: policy.offroad(ui_state),
++                                           "Separate lateral assistance from cruise engagement. Disable for stock sunnypilot engagement."))
++    notice = GreyBigButton("", "Limited MADS: unified engagement, disengage on brake")
++    notice.set_visible(lambda: enabled() and MadsSettingsLayout._mads_limited_settings())
++    self._scroller.add_widget(notice)
++    self.children(enabled,
++                  SettingToggle("toggle with main cruise", "MadsMainCruiseAllowed", allowed,
++                                "Use the main cruise switch to toggle automatic lane centering."),
++                  SettingToggle("unified engagement mode", "MadsUnifiedEngagementMode", allowed,
++                                "Engage lateral and longitudinal control together."),
++                  SettingChoice("steering mode on brake", "MadsSteeringMode",
++                                [("remain active", 0), ("pause", 1), ("disengage", 2)], allowed,
++                                description="Choose how automatic lane centering behaves when you press the brake pedal."))
++
++  def show_event(self):
++    super().show_event()
++    if policy.offroad(ui_state) and param_on("Mads") and MadsSettingsLayout._mads_limited_settings():
++      ui_state.params.remove("MadsMainCruiseAllowed")
++      ui_state.params.put_bool("MadsUnifiedEngagementMode", True, block=True)
++      ui_state.params.put("MadsSteeringMode", 2, block=True)
++
++
++class LaneChangePage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    self._scroller.add_widgets([
++      SettingChoice("auto lane change by blinker", "AutoLaneChangeTimer",
++                    [("off", -1), ("nudge", 0), ("nudgeless", 1), ("0.5 s", 2), ("1 s", 3), ("2 s", 4), ("3 s", 5)],
++                    description="Set a delay for automatic lane changes. A timer needs no steering nudge. Default is Nudge. "+
++                                "Only use the blinker when traffic and road conditions permit."),
++      SettingToggle("delay with blind spot", "AutoLaneChangeBsmDelay",
++                    lambda: policy.bsm_delay_allowed(ui_state, ui_state.params.get("AutoLaneChangeTimer", return_default=True)),
++                    "Delay lane changes when blind spot monitoring detects an obstructing vehicle."),
++      SettingToggle("block road edge", "RoadEdgeLaneChangeEnabled",
++                    description="Block the lane change if the model sees a road edge on your signaled side."),
++    ])
++
++  def show_event(self):
++    super().show_event()
++    if ui_state.CP is not None and not has_bsm(ui_state.CP, ui_state.CP_SP) and param_on("AutoLaneChangeBsmDelay"):
++      ui_state.params.remove("AutoLaneChangeBsmDelay")
++
++
++class BlinkerPage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    def enabled():
++      return param_on("BlinkerPauseLateralControl")
++
++    self._scroller.add_widget(SettingToggle("pause lateral control with blinker", "BlinkerPauseLateralControl", integer=True,
++                                           description="Pause lateral control with the blinker below the selected speed."))
++    self.children(enabled,
++                  SettingRange("minimum pause speed", "BlinkerMinLateralControlSpeed", 0, 255, 5, allowed=enabled,
++                               suffix=lambda: " km/h" if ui_state.is_metric else " mph", description="Speed threshold for blinker pause."),
++                  SettingRange("post-blinker delay", "BlinkerLateralReengageDelay", 0, 10, allowed=enabled,
++                               suffix=lambda: " s", description="Delay before lateral control resumes after the turn signal ends."))
++
++
++def torque_selected():
++  return policy.torque_allowed(ui_state) and param_on("EnforceTorqueControl") and not param_on("NeuralNetworkLateralControl")
++
++
++class TorquePage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    def allowed():
++      return torque_selected() and policy.offroad(ui_state)
++
++    def custom():
++      return torque_selected() and param_on("CustomTorqueParams")
++
++    def live():
++      return policy.torque_values_allowed(ui_state, custom(), param_on("TorqueParamsOverrideEnabled"))
++
++    with open(BASEDIR + "/openpilot/sunnypilot/selfdrive/controls/lib/latcontrol_torque_versions.json") as f:
++      versions = json.load(f)
++    choices = [("default (v1.0)", None)] + [(label, float(info["version"])) for label, info in versions.items()]
++    self._scroller.add_widgets([
++      SettingMultiChoice("torque tune version", "TorqueControlTune", choices, torque_selected, "Choose the torque control tune version."),
++      SettingToggle("lateral jerk torque controller", "LateralJerkTorqueController", allowed, "Look ahead to reduce abrupt steering corrections."),
++      SettingToggle("self-tune", "LiveTorqueParamsToggle", allowed, "Learn torque parameters for cars without default torque control."),
++    ])
++    self.children(lambda: param_on("LiveTorqueParamsToggle"),
++                  SettingToggle("less restrictive self-tune", "LiveTorqueParamsRelaxedToggle",
++                                lambda: allowed() and param_on("LiveTorqueParamsToggle"), "Allow more forgiving self-tune learning."))
++    self._scroller.add_widget(SettingToggle("enable custom tuning", "CustomTorqueParams", allowed,
++                                           "Override offline acceleration factor and friction. Manual real-time tuning applies the values live."))
++    self.children(custom,
++                  SettingToggle("manual real-time tuning", "TorqueParamsOverrideEnabled", lambda: custom() and allowed(),
++                                "Use fixed values instead of values learned by Self-Tune."),
++                  SettingRange("lateral acceleration factor", "TorqueParamsOverrideLatAccelFactor", 1, 500, scale=100, allowed=live,
++                               suffix=lambda: " m/s²", description="Custom lateral acceleration factor. Manual override applies changes live."),
++                  SettingRange("friction", "TorqueParamsOverrideFriction", 1, 100, scale=100, allowed=live,
++                               description="Custom steering friction. Manual override applies changes live."))
++
++  def _update_state(self):
++    super()._update_state()
++    if not param_on("LiveTorqueParamsToggle") and param_on("LiveTorqueParamsRelaxedToggle"):
++      ui_state.params.remove("LiveTorqueParamsRelaxedToggle")
++
++
++class LateralPage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    def editable():
++      return policy.offroad(ui_state) and policy.torque_allowed(ui_state)
++
++    self._scroller.add_widgets([
++      SettingToggle("enforce torque lateral control", "EnforceTorqueControl",
++                    lambda: editable() and (param_on("EnforceTorqueControl") or not param_on("NeuralNetworkLateralControl")),
++                    "Enforce torque lateral control. Turn off neural network lateral control first."),
++      SettingToggle("neural network lateral control", "NeuralNetworkLateralControl",
++                    lambda: editable() and (param_on("NeuralNetworkLateralControl") or
++                                            not (param_on("EnforceTorqueControl") or param_on("LateralJerkTorqueController"))),
++                    "Use neural network lateral control. Incompatible with torque override and lateral jerk control."),
++      submenu("torque tuning", TorquePage(), "Advanced torque controller settings.", visible=torque_selected),
++    ])
++
++
++class SteeringLayoutMici(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    self._scroller.add_widgets([
++      submenu("MADS", MadsPage(), "Modular Assistive Driving System and brake behavior."),
++      submenu("lane change", LaneChangePage(), "Automatic lane changes, blind spots and road edges."),
++      submenu("blinker control", BlinkerPage(), "Pause lateral control when signaling."),
++      submenu("lateral control", LateralPage(), "Select and configure the steering controller."),
++      LaneWarningButton(),
++    ])
++
++class SmartCruisePage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    def allowed():
++      return policy.has_cruise_control(ui_state)
++
++    self._scroller.add_widgets([
++      SettingToggle("smart cruise control - vision", "SmartCruiseControlVision", allowed,
++                    "Use vision path predictions to estimate the appropriate speed through turns ahead."),
++      SettingToggle("smart cruise control - map", "SmartCruiseControlMap", allowed,
++                    "Use map data to estimate the appropriate speed through turns ahead."),
++    ])
++
++
++class IncrementPage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    def allowed():
++      return policy.offroad(ui_state) and policy.custom_acc_allowed(ui_state)
++
++    def enabled():
++      return param_on("CustomAccIncrementsEnabled")
++
++    self._scroller.add_widget(SettingToggle("custom ACC speed increments", "CustomAccIncrementsEnabled", allowed,
++                                           "Customize cruise button increments with supported longitudinal or cruise button control."))
++    self.children(enabled,
++                  SettingRange("short press increment", "CustomAccShortPressIncrement", 1, 10, allowed=lambda: enabled() and allowed(),
++                               description="Speed adjustment for one short cruise button press."),
++                  SettingMultiChoice("long press increment", "CustomAccLongPressIncrement", [("1", 1), ("5", 5), ("10", 10)],
++                                     lambda: enabled() and allowed(), "Speed adjustment for a long cruise button press."))
++
++
++class SpeedLimitPage(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    def offset():
++      return ui_state.params.get("SpeedLimitOffsetType") in (1, 2)
++
++    def unit():
++      return "%" if ui_state.params.get("SpeedLimitOffsetType") == 2 else (" km/h" if ui_state.is_metric else " mph")
++
++    self._scroller.add_widgets([
++      SettingChoice("speed limit mode", "SpeedLimitMode", [("off", 0), ("info", 1), ("warning", 2), ("assist", 3)],
++                    option_allowed=lambda value: value != 3 or policy.assist_allowed(ui_state),
++                    description="Show the speed limit, warn when exceeding it, or assist with speed control on supported vehicles."),
++      SettingChoice("speed limit source", "SpeedLimitPolicy", [("car only", 0), ("map only", 1), ("car priority", 2),
++                                                              ("map priority", 3), ("combined", 4)],
++                    description="Choose vehicle or map data, a preferred source with fallback, or combined limits."),
++      SettingMultiChoice("speed limit offset", "SpeedLimitOffsetType", [("off", 0), ("fixed", 1), ("percent", 2)],
++                         description="Adjust the limit by a fixed speed or a percentage."),
++    ])
++    self.children(offset, SettingRange("speed limit offset value", "SpeedLimitValueOffset", -30, 30, allowed=offset, suffix=unit,
++                                       description="Amount added to the speed limit. Negative values reduce the target."))
++
++  def _update_state(self):
++    super()._update_state()
++    if ui_state.CP is not None and ui_state.CP_SP is not None and not policy.assist_allowed(ui_state):
++      if ui_state.params.get("SpeedLimitMode") == 3:
++        ui_state.params.put("SpeedLimitMode", 2, block=True)
++
++
++class CruiseLayoutMici(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    self._initial_speed = initial_speed_button()
++    self._scroller.add_widgets([
++      PersonalityButton(), self._initial_speed,
++      SettingToggle("disengage on accelerator", "DisengageOnAccelerator",
++                    description="Disengage cruise assistance when you press the accelerator pedal."),
++      SettingToggle("intelligent cruise button management", "IntelligentCruiseButtonManagement",
++                    lambda: policy.offroad(ui_state) and policy.icbm_allowed(ui_state),
++                    "Manage cruise buttons on compatible vehicles without openpilot longitudinal control."),
++      submenu("smart cruise control", SmartCruisePage(), "Estimate curve speeds using vision or maps."),
++      submenu("cruise speed increments", IncrementPage(), "Change short and long button increments."),
++      submenu("speed limit", SpeedLimitPage(), "Choose mode, source and offset."),
++    ])
++
++  def show_event(self):
++    super().show_event()
++    self._initial_speed.refresh()
++    if ui_state.CP is not None and ui_state.CP_SP is not None:
++      if not policy.icbm_allowed(ui_state):
++        ui_state.params.remove("IntelligentCruiseButtonManagement")
++      if not policy.has_cruise_control(ui_state):
++        for key in ("CustomAccIncrementsEnabled", "SmartCruiseControlVision", "SmartCruiseControlMap"):
++          ui_state.params.remove(key)
++
++
++class VehicleLayoutMici(VehicleSettingsPage):
++  def __init__(self):
++    super().__init__()
++    self._scroller.add_widgets([
++      submenu("steering", SteeringLayoutMici(), "Lateral control and steering settings.", gui_app.texture("icons_mici/wheel.png", 64, 64)),
++      submenu("cruise", CruiseLayoutMici(), "Longitudinal control and cruise settings.",
++              gui_app.texture("icons_mici/longitudinal/speed_dial.png", 75, 64)),
++    ])
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle_policy.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle_policy.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f5e5a775cf2dce88b5537954552be4278b5ee90
+--- /dev/null
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle_policy.py
+@@ -0,0 +1,42 @@
++"""Mici 차량 설정의 업스트림 기능 및 상태 조건."""
++from opendbc.car.structs import car
++from opendbc.sunnypilot.car.interfaces import has_bsm
++
++
++def offroad(state) -> bool:
++  return state.is_offroad()
++
++
++def torque_allowed(state) -> bool:
++  return state.CP is not None and state.CP.steerControlType == car.CarParams.SteerControlType.torque
++
++
++def has_cruise_control(state) -> bool:
++  return state.CP is not None and state.CP_SP is not None and (state.has_longitudinal_control or state.has_icbm)
++
++
++def custom_acc_allowed(state) -> bool:
++  return has_cruise_control(state) and ((state.has_longitudinal_control and not state.CP.pcmCruise) or state.has_icbm)
++
++
++def assist_allowed(state) -> bool:
++  return (has_cruise_control(state) and state.CP.brand != "rivian"
++          and not (state.CP.brand == "tesla" and state.is_sp_release))
++
++
++def torque_values_allowed(state, custom: bool, override: bool) -> bool:
++  # 실시간 값은 수동 실시간 튜닝이 활성화된 경우 주행 중에도 변경할 수 있다.
++  return torque_allowed(state) and custom and (offroad(state) or override)
++
++
++def icbm_allowed(state) -> bool:
++  return (state.CP is not None and state.CP_SP is not None
++          and state.CP_SP.intelligentCruiseButtonManagementAvailable and not state.has_longitudinal_control)
++
++
++def bsm_delay_allowed(state, timer: int) -> bool:
++  return state.CP is not None and has_bsm(state.CP, state.CP_SP) and timer > 0
++
++
++def initial_speed_allowed(state) -> bool:
++  return state.CP is not None and state.has_longitudinal_control and not state.CP.pcmCruise
+diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py
+index d38e7596fab22a24f96e9ca0544464226db0cb3e..d0ef2ded566e871cf8d8617c11fb3a0d713b52fa 100644
+--- a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py
++++ b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py
+@@ -6,7 +6,6 @@ See the LICENSE.md file in the root directory for more details.
+ """
+ from openpilot.selfdrive.ui.mici.layouts.settings import settings as OP
+ from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsBigButton
+-from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import DeviceLayoutMici
+ from openpilot.selfdrive.ui.mici.widgets.button import BigCircleButton
+ from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
+ from openpilot.selfdrive.ui.sunnypilot.mici.layouts.sunnylink import SunnylinkLayoutMici
+@@ -33,9 +32,6 @@ class SettingsLayoutSP(OP.SettingsLayout):
+   def __init__(self):
+     OP.SettingsLayout.__init__(self)
+ 
+-    device_panel = DeviceLayoutMici()
+-    self._scroller._items[2].set_click_callback(lambda: gui_app.push_widget(device_panel))
+-
+     self.icon_offroad_enable = gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/always_offroad.png", BIG_ICON_SIZE,
+                                                BIG_ICON_SIZE)
+     self.icon_offroad_disable = gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/disable_offroad.png", BIG_ICON_SIZE,
+diff --git a/openpilot/selfdrive/ui/tests/test_mici_settings_sp.py b/openpilot/selfdrive/ui/tests/test_mici_settings_sp.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d65c51cf981471904319f46eb16a558d3e1755e3
+--- /dev/null
++++ b/openpilot/selfdrive/ui/tests/test_mici_settings_sp.py
+@@ -0,0 +1,34 @@
++import unittest
++from unittest.mock import Mock, call, patch
++
++from openpilot.selfdrive.ui.sunnypilot.mici.layouts import settings as settings_sp
++
++
++class TestMiciSettingsSP(unittest.TestCase):
++  def test_settings_buttons_keep_device_and_network_callbacks_after_vehicle_insertion(self):
++    buttons = [Mock(name=name) for name in ("driving", "vehicle", "network", "device", "software", "firehose", "developer")]
++    device_panel = Mock(name="device_panel")
++    network_panel = Mock(name="network_panel")
++
++    def init_base(layout):
++      layout._scroller = Mock()
++      layout._scroller._items = buttons.copy()
++      layout._device_button = buttons[3]
++      layout._device_panel = device_panel
++      for button, panel in ((buttons[2], network_panel), (buttons[3], device_panel)):
++        button.set_click_callback.side_effect = lambda callback, b=button: setattr(b, "click_callback", callback)
++        button.set_click_callback(lambda p=panel: settings_sp.gui_app.push_widget(p))
++
++    with (patch.object(settings_sp.OP.SettingsLayout, "__init__", init_base),
++          patch.object(settings_sp.gui_app, "texture", return_value=Mock()),
++          patch.object(settings_sp.gui_app, "push_widget") as push_widget,
++          patch.object(settings_sp, "SettingsBigButton"),
++          patch.object(settings_sp, "SunnylinkBigButton"),
++          patch.object(settings_sp, "BigCircleButton"),
++          patch.object(settings_sp, "SunnylinkLayoutMici"),
++          patch.object(settings_sp, "ModelsLayoutMici")):
++      settings_sp.SettingsLayoutSP()
++      for button in (buttons[2], buttons[3]):
++        button.set_click_callback.assert_called_once()
++        button.click_callback()
++      push_widget.assert_has_calls([call(network_panel), call(device_panel)])
+diff --git a/openpilot/selfdrive/ui/tests/test_vehicle_policy.py b/openpilot/selfdrive/ui/tests/test_vehicle_policy.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7477c40f1d216273fce47053d3e9669181636363
+--- /dev/null
++++ b/openpilot/selfdrive/ui/tests/test_vehicle_policy.py
+@@ -0,0 +1,109 @@
++from types import SimpleNamespace
++from unittest import TestCase
++from unittest.mock import Mock, patch
++
++from opendbc.car.structs import car
++
++from openpilot.selfdrive.ui.mici.layouts.settings import vehicle_policy as policy
++
++
++def make_state(*, brand="toyota", longitudinal=True, icbm=False, pcm=False, release=False,
++               offroad=True, ignition=False, engaged=False, torque=True, cp=True, cp_sp=True):
++  params = SimpleNamespace(brand=brand, pcmCruise=pcm,
++                           steerControlType=car.CarParams.SteerControlType.torque if torque
++                           else car.CarParams.SteerControlType.angle, flags=0) if cp else None
++  sp = SimpleNamespace(intelligentCruiseButtonManagementAvailable=True, flags=0) if cp_sp else None
++  return SimpleNamespace(CP=params, CP_SP=sp, has_longitudinal_control=longitudinal, has_icbm=icbm,
++                         is_sp_release=release, ignition=ignition, engaged=engaged, is_offroad=lambda: offroad)
++
++
++class TestVehiclePolicy(TestCase):
++  def test_offroad_interlocks(self):
++    for offroad, ignition, engaged, expected in [
++      (True, False, False, True), (False, False, False, False),
++      (True, True, False, True), (True, False, True, True), (False, True, True, False),
++    ]:
++      assert policy.offroad(make_state(offroad=offroad, ignition=ignition, engaged=engaged)) is expected
++
++  def test_assist_capabilities(self):
++    for brand, longitudinal, icbm, release, expected in [
++      ("toyota", True, False, False, True), ("toyota", False, True, False, True),
++      ("toyota", False, False, False, False), ("rivian", True, False, False, False),
++      ("tesla", True, False, True, False), ("tesla", True, False, False, True),
++    ]:
++      state = make_state(brand=brand, longitudinal=longitudinal, icbm=icbm, release=release)
++      assert policy.assist_allowed(state) is expected
++
++  def test_missing_car_or_sp_never_grants_cruise(self):
++    for state in (make_state(cp=False), make_state(cp_sp=False)):
++      assert not policy.has_cruise_control(state)
++      assert not policy.custom_acc_allowed(state)
++      assert not policy.assist_allowed(state)
++      assert not policy.icbm_allowed(state)
++
++  def test_cruise_modes(self):
++    assert policy.custom_acc_allowed(make_state())
++    assert not policy.custom_acc_allowed(make_state(pcm=True))
++    assert policy.custom_acc_allowed(make_state(longitudinal=False, icbm=True, pcm=True))
++    assert policy.initial_speed_allowed(make_state())
++    assert not policy.initial_speed_allowed(make_state(pcm=True))
++    assert not policy.initial_speed_allowed(make_state(longitudinal=False, icbm=True))
++    assert policy.icbm_allowed(make_state(longitudinal=False))
++    assert not policy.icbm_allowed(make_state())
++
++  def test_torque_values(self):
++    for offroad, custom, override, torque, expected in [
++      (True, True, False, True, True), (False, True, True, True, True),
++      (False, True, False, True, False), (False, False, True, True, False),
++      (True, True, True, False, False),
++    ]:
++      state = make_state(offroad=offroad, torque=torque)
++      assert policy.torque_values_allowed(state, custom, override) is expected
++
++  def test_bsm_requires_supported_vehicle_and_non_nudge_timer(self):
++    assert not policy.bsm_delay_allowed(make_state(), 1)
++    state = make_state(brand="tesla")
++    assert not policy.bsm_delay_allowed(state, -1)
++    assert not policy.bsm_delay_allowed(state, 0)
++    assert policy.bsm_delay_allowed(state, 1)
++    assert not policy.bsm_delay_allowed(make_state(cp=False), 1)
++
++  def test_picker_rechecks_permission_and_unit_after_push(self):
++    for enabled, unit, expected in [(False, "%", []), (True, " mph", []), (True, "%", [3])]:
++      from openpilot.selfdrive.ui.mici.layouts.settings import vehicle
++
++      writes, dialogs = [], []
++      state = SimpleNamespace(allowed=True, unit="%")
++      control = Mock(_key="SpeedLimitValueOffset", _low=-30, _high=30, _step=1, _scale=1,
++                     _allowed=lambda state=state: state.allowed, _suffix=lambda state=state: state.unit, _number=lambda: 1,
++                     _refresh=lambda: None, text="offset")
++      params = SimpleNamespace(put=lambda key, value, block, writes=writes: writes.append(value))
++      self.enterContext(patch.object(vehicle, "ui_state", SimpleNamespace(params=params)))
++      self.enterContext(patch.object(vehicle, "gui_app", SimpleNamespace(push_widget=dialogs.append)))
++      self.enterContext(patch.object(vehicle, "InitialCruiseSpeedPicker", lambda callback, **opts: opts))
++      vehicle.SettingRange._open(control)
++      dialog, = dialogs
++      values, index = dialog["options"]()
++      assert values[index] == 1
++      state.allowed, state.unit = enabled, unit
++      assert dialog["allowed"]() == bool(expected)
++      dialog["save"](3)
++      assert writes == expected
++
++  def test_initial_speed_dialog_tracks_capability_and_original_unit(self):
++    from openpilot.selfdrive.ui.mici.layouts.settings import initial_cruise_speed as speed
++
++    state = make_state()
++    state.is_metric = False
++    dialogs = []
++    self.enterContext(patch.object(speed, "ui_state", state))
++    self.enterContext(patch.object(speed, "gui_app", SimpleNamespace(push_widget=dialogs.append)))
++    self.enterContext(patch.object(speed, "InitialCruiseSpeedPicker", lambda callback, allowed: allowed))
++    speed.InitialCruiseSpeedButton._open(Mock())
++    allowed, = dialogs
++    assert allowed()
++    state.is_metric = True
++    assert not allowed()
++    state.is_metric = False
++    state.CP.pcmCruise = True
++    assert not allowed()

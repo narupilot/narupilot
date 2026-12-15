@@ -13,7 +13,7 @@ sections:
   - key: NarupilotSteeringAngleSource
     widget: multiple_button
     title: Steering Angle Source
-    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies next drive after stationary validation. Hardware safety continues to use SAS.'
+    description: 'Experimental Hyundai CAN FD steering feedback. SAS: Steering Angle Sensor. MDPS: Motor Driven Power Steering. Applies while lateral control is inactive after stationary MDPS validation. Hardware safety continues to use SAS.'
     options:
     - value: SAS
       label: SAS
@@ -116,6 +116,17 @@ sections:
     - type: param
       key: ToyotaEnforceStockLongitudinal
       equals: false
+  - key: ToyotaEnhancedBsm
+    widget: toggle
+    needs_onroad_cycle: true
+    title: Enhanced Blind Spot Monitoring (Alpha)
+    description: sunnypilot will read blind spot status directly from the blind spot sensors, for vehicles that don't report
+      it otherwise. Works above 7 mph (11 km/h). This is an alpha feature. Use at your own risk.
+    enablement:
+    - $ref: '#/macros/not_engaged'
+    - type: capability
+      field: toyota_enhanced_bsm_available
+      equals: true
   - key: ToyotaTSS2Smooth
     widget: toggle
     needs_onroad_cycle: true

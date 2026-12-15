@@ -5,9 +5,9 @@ from openpilot.sunnypilot.selfdrive.controls.lib.narupilot_maneuver_blinker impo
 
 
 def update(request, now, **overrides):
-  inputs = dict(touch=0, full_stalk=False, engaged=True, eligible=True, valid=True,
-                steering_pressed=False, hazards=False, maneuver_active=False,
-                maneuver_finished=False, canceled=False)
+  inputs = {"touch": 0, "full_stalk": False, "engaged": True, "eligible": True, "valid": True,
+            "steering_pressed": False, "hazards": False, "maneuver_active": False,
+            "maneuver_finished": False, "canceled": False}
   inputs.update(overrides)
   return request.update(now=now, **inputs)
 
@@ -87,6 +87,15 @@ class TestManeuverBlinkerRequest(unittest.TestCase):
     self.assertEqual(update(request, 0.), 0)
     self.assertEqual(update(request, 1., touch=1, maneuver_active=True), 0)
     self.assertEqual(update(request, 2., touch=1), 0)
+
+  def test_non_integer_direction_cancels_and_requires_rearming(self):
+    for touch in (True, False, 1.0, -1.0, None, "1"):
+      with self.subTest(touch=touch):
+        request = start()
+        self.assertEqual(update(request, 2., touch=touch), 0)
+        self.assertEqual(update(request, 3., touch=1), 0)
+        self.assertEqual(update(request, 4., touch=0), 0)
+        self.assertEqual(update(request, 5., touch=1), 1)
 
   def test_invalid_timeout(self):
     for value in (0., -1., float("nan"), float("inf")):

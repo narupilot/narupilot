@@ -2,10 +2,12 @@
 id: steering-angle-sunnylink
 category: product
 name: SunnyLink 조향각 소스 설정
-summary: SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다.
+summary: [이전 분리 패치] SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다. steering-angle-source@1.2.0에 통합되었습니다.
 -->
 
-# steering-angle-sunnylink — SunnyLink 조향각 소스 설정
+# steering-angle-sunnylink — SunnyLink 조향각 소스 설정 (이전 분리 패치)
+
+이 패치 ID와 버전 기록은 이력을 위해 보존합니다. 기능은 `steering-angle-source@1.2.0`에 통합되며 신규 시리즈에서 별도 적용하지 않습니다.
 
 ## 개발 목적
 

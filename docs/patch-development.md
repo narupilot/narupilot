@@ -13,6 +13,8 @@
 - `stable.series`는 명시적으로 승인된 버전과 순서를 고정합니다. 개발자는 안정 승인을 직접 기록하거나 `stable.series`를 수정하지 않습니다.
 - 패치 버전은 불변입니다. 내용을 바꾸거나 상류 충돌을 해결한 변경은 새 버전으로 만듭니다.
 
+패치 ID는 [업스트림 정책](upstream-policy.md)의 독립 기능 기준에 따라 선택합니다. ID를 새로 정하기 전에 기존 패치의 `docs/patches/<패치-id>.md` 기능 명세를 확인합니다.
+
 ## 개발 환경
 
 저장소 전체 이력이 필요합니다. shallow clone을 만들거나 `upstream`, `dev-source`, `main-source`을 강제 갱신하지 않습니다.
@@ -44,7 +46,7 @@ PRODUCT_TREE="$(mktemp -d "${TMPDIR:-/tmp}/narupilot-product.XXXXXX")"
 git worktree add --detach "$PRODUCT_TREE" "$BASE"
 ```
 
-새 패치 ID는 기존 dev 패치 전체 뒤에서 작업합니다. 기존 패치 ID의 버전을 올릴 때는 기존 버전이 적용되기 전의 트리에서 새 버전의 전체 결과를 만듭니다. 아래 `PATCH_ID`는 새 ID를 지정하거나, 버전 갱신이면 갱신할 ID를 지정합니다.
+새 ID 기능은 기존 dev 패치 전체 뒤에서 작업합니다. 기존 ID의 새 버전은 해당 ID의 이전 버전이 적용되기 전 트리에서 만듭니다.
 
 ```sh
 .venv/bin/python - "$PWD" "$PRODUCT_TREE" <<'PY'

@@ -6,11 +6,16 @@
 
 ## 제품 패치
 
+- [mirror — 인증된 로컬 영상 송출](mirror.md)
+- [jetlink — 외부 주행 모델 연동](jetlink.md)
 - [0001-branding — narupilot UI 워드마크](0001-branding.md)
 - [runtime-channel-contract — 명시적 런타임 채널 및 업데이트 대상](runtime-channel-contract.md)
 - [vehicle-ui — Vehicle 설정 메뉴](vehicle-ui.md)
 - [steering-angle-source — 조향각 소스 선택 설정](steering-angle-source.md)
 - [steering-angle-sunnylink — SunnyLink 조향각 소스 설정](steering-angle-sunnylink.md)
+- [vehicle-settings-completion — Mici Vehicle 설정 보완](vehicle-settings-completion.md)
+- [software-update-ui — 업데이트 적용 상태](software-update-ui.md)
+- [steering-angle-engagement — 횡방향 제어 세션별 조향각 선택](steering-angle-engagement.md)
 
 - [maneuver-linked-turn-signals — 메뉴버 연동 방향지시등 요청 상태 머신](maneuver-linked-turn-signals.md)
 

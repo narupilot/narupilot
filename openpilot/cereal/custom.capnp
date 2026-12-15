@@ -360,6 +360,8 @@ struct OnroadEventSP @0xda96579883444c35 {
     e2eChime @23;
     laneChangeRoadEdge @24;
     bigModelReady @25;
+    jetlinkReady @26;
+    jetlinkLost @27;
   }
 }
 
@@ -460,6 +462,8 @@ struct CarStateSP @0xb86e6369214c01c8 {
   narupilotSasAngleDeg @5 :Float32;
   narupilotSasRateDeg @6 :Float32;
   narupilotMdpsFeedbackFault @7 :Bool;
+  narupilotMdpsMinusSasDeg @8 :Float32;
+  narupilotMdpsDeltaValid @9 :Bool;
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {

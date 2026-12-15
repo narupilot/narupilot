@@ -42,7 +42,7 @@ class ManeuverBlinkerRequest:
     self.last_time = now
 
     if (not engaged or not eligible or not valid or steering_pressed or hazards
-        or full_stalk or canceled or maneuver_finished or touch not in (-1, 0, 1)):
+        or full_stalk or canceled or maneuver_finished or type(touch) is not int or touch not in (-1, 0, 1)):
       return self._stop()
 
     if self.direction:
