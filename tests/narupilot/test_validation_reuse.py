@@ -41,6 +41,20 @@ class LinuxPreparationTests(unittest.TestCase):
     for label in ("Static analysis", "Verify pinned submodules and read-only LFS assets",
                   "Verify complete Linux checks for the identical merged tree", "Build Linux targets"):
       self.assertNotIn("steps.preparation", steps[label])
+    select = textwrap.dedent(steps["Select preparation for identical Linux trees"].split("        run: |\n", 1)[1])
+    with tempfile.NamedTemporaryFile() as output:
+      env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_OUTPUT=output.name, COMPARE_SHA=validation_reuse._git("HEAD"))
+      paths = ("tools/op.sh", "tools/setup_dependencies.sh", "tools/lfs.sh", "lfs.py")
+      import re
+      pins = dict(re.findall(r'HEAD:([a-z_./]+)\)" == ([a-f0-9]{40})', select))
+      self.assertEqual(set(pins), set(paths))
+      current = {name: validation_reuse._git("HEAD:" + name) for name in paths}
+      subprocess.run(["bash", "-c", select], cwd=ROOT, env=env, check=True)
+      self.assertEqual(output.read(), b"direct=true\n" if current == pins else b"")
+      for name in paths:
+        changed = select.replace(validation_reuse._git("HEAD:" + name), "0" * 40)
+        subprocess.run(["bash", "-c", changed], cwd=ROOT, env=env, check=True)
+        self.assertEqual(output.read(), b"")
     install = steps["Install Linux build dependencies"]
     script = textwrap.dedent(install[install.index('          if [[ "$DIRECT"'):])
     with tempfile.TemporaryDirectory() as directory:

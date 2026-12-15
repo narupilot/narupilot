@@ -123,7 +123,9 @@ jobs:
           fi
           if [[ "$ref" =~ ^[a-f0-9]{40}$ ]] && [[ "$(git rev-parse HEAD^{tree})" == "$(git rev-parse --verify "$ref^{tree}")" ]] &&
              [[ "$(git rev-parse HEAD:tools/op.sh)" == 1c2999adb7c12973a05352e393c632a483c8eab5 ]] &&
-             [[ "$(git rev-parse HEAD:tools/setup_dependencies.sh)" == 1b8a597dcdd943dc3d1913d8d39bd73b005deb65 ]]; then
+             [[ "$(git rev-parse HEAD:tools/setup_dependencies.sh)" == 1b8a597dcdd943dc3d1913d8d39bd73b005deb65 ]] &&
+             [[ "$(git rev-parse HEAD:tools/lfs.sh)" == cc95730fe2af9a91fc8d276c353f4573be1c5076 ]] &&
+             [[ "$(git rev-parse HEAD:lfs.py)" == 281ab81b9c77b900625c102cf47f55ea0a9707d2 ]]; then
             echo "direct=true" >> "$GITHUB_OUTPUT"
           fi
 
