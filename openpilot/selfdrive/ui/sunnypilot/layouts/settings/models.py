@@ -9,7 +9,8 @@ import time
 import raylib_nb as rl
 
 from openpilot.cereal import custom
-from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, resolve_bundle_by_ref
+from openpilot.sunnypilot.models.helpers import (ACTIVE_BUNDLE_KEYS, get_selected_bundle, get_ui_selected_bundle,
+                                                jetlink_big_catalog_active, resolve_bundle_by_ref)
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.sunnypilot.model_info import (big_model_state, bundles_for_source, carrying_model, default_model_name,
@@ -185,7 +186,7 @@ class ModelsLayout(Widget):
     for source, label in (("qcom", tr("small")), ("chestnut", tr("big"))):
       if segments:
         segments.append(("|", rl.GRAY, None, None))
-      bundle = get_selected_bundle(ui_state.params, source)
+      bundle = get_ui_selected_bundle(ui_state.params, source)
       name = bundle.internalName if bundle else default_model_name(source)
       color = ON_COLOR if (source == carry_source and name == carry_internal) else rl.LIGHTGRAY
       name = "● " + name
@@ -267,7 +268,9 @@ class ModelsLayout(Widget):
     selected_ref = self.model_dialog.selection_ref
     self.model_dialog = None
     if selected_ref == "Default":
-      if self._selection_source in ACTIVE_BUNDLE_KEYS:
+      if self._selection_source == "chestnut" and jetlink_big_catalog_active():
+        ui_state.params.remove("Jetlink_BigModel")
+      elif self._selection_source in ACTIVE_BUNDLE_KEYS:
         ui_state.params.remove(ACTIVE_BUNDLE_KEYS[self._selection_source])
       return
     if selected_bundle := self._resolve_selected_bundle(selected_ref):
@@ -319,7 +322,7 @@ class ModelsLayout(Widget):
 
   @staticmethod
   def _slot_active_ref(source: str) -> str:
-    bundle = get_selected_bundle(ui_state.params, source)
+    bundle = get_ui_selected_bundle(ui_state.params, source)
     return bundle.ref if bundle else "Default"
 
   def _update_state(self):
@@ -358,7 +361,7 @@ class ModelsLayout(Widget):
 
     carry_source, _, carry_display = carrying_model()
     for item, item_source in ((self.small_model_item, "qcom"), (self.big_model_item, "chestnut")):
-      bundle = get_selected_bundle(ui_state.params, item_source)
+      bundle = get_ui_selected_bundle(ui_state.params, item_source)
       name = bundle.displayName if bundle else default_model_name(item_source)
       color = ON_COLOR if (item_source == carry_source and name == carry_display) else style.ITEM_TEXT_VALUE_COLOR
       item.action_item.set_value(name, color)
