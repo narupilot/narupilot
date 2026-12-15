@@ -4,6 +4,7 @@ on:
   push:
     branches: [main-source]
     paths:
+      - narupilot/deployment/staging-baseline.json
       - narupilot/patches/catalog.json
       - narupilot/patches/dev.series
       - narupilot/patches/stable.series
@@ -139,6 +140,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
+      ledger_sha: ${{ steps.baseline.outputs.ledger_sha }}
+      review_changed: ${{ steps.baseline.outputs.review_changed }}
       staging_sha: ${{ steps.baseline.outputs.staging_sha }}
       source_sha: ${{ steps.baseline.outputs.source_sha }}
       staging_version: ${{ steps.baseline.outputs.staging_version }}
@@ -197,7 +200,11 @@ jobs:
             git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*' || fail "Could not read persistent staging ledger snapshots."
             python3 scripts/narupilot/staging_ledger.py load-latest-snapshot --path "$ledger_path" --repo "$GITHUB_WORKSPACE" || fail "Persistent ledger tag, append-only chain, or SHA-256 validation failed."
           fi
+          before=$(sha256sum "$ledger_path" | cut -d" " -f1)
           python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger_path" --review-file "$review_file" || fail "Reviewed staging rollback resolutions are invalid."
+          if [[ "$before" != "$(sha256sum "$ledger_path" | cut -d" " -f1)" ]]; then
+            echo "review_changed=true" >> "$GITHUB_OUTPUT"
+          fi
           accepted=$(python3 scripts/narupilot/staging_ledger.py latest-rebuild-baseline \
             --path "$ledger_path" --repo "$GITHUB_WORKSPACE" \
             --workflow-ref "$GITHUB_WORKFLOW_REF" --workflow-sha "$GITHUB_SHA" \
@@ -225,6 +232,7 @@ jobs:
           fi
           git fetch --no-tags origin +refs/heads/dev-source:refs/remotes/origin/dev-source || fail "Could not recheck origin/dev-source before selecting the dev patch set."
           [[ "$(git rev-parse refs/remotes/origin/dev-source)" == "$dev_patch_sha" ]] || fail "origin/dev-source moved while loading the accepted baseline; retry to rebuild the latest dev patch set."
+          echo "ledger_sha=$(sha256sum "$ledger_path" | cut -d" " -f1)" >> "$GITHUB_OUTPUT"
           echo "staging_sha=$accepted_staging" >> "$GITHUB_OUTPUT"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "staging_version=$staging_version" >> "$GITHUB_OUTPUT"
@@ -243,13 +251,13 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   record-rebuild-staging-regression:
-    name: Persist staging rollback observations found by rebuild preflight
+    name: Persist new staging observations and reviewed decisions
     needs: [load-baseline]
     if: >-
       always() &&
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
-      needs.load-baseline.result == 'failure'
+      (needs.load-baseline.result == 'failure' || needs.load-baseline.outputs.review_changed == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -268,6 +276,9 @@ jobs:
       - name: Record a common-policy staging observation without moving source refs
         shell: bash
         env:
+          PREFLIGHT_RESULT: ${{ needs.load-baseline.result }}
+          EXPECTED_LEDGER: ${{ needs.load-baseline.outputs.ledger_sha }}
+          EXPECTED_STAGE: ${{ needs.load-baseline.outputs.observed_staging_sha }}
           GH_TOKEN: ${{ secrets.NARUPILOT_AUTOMATION_TOKEN }}
           TRUSTED_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/narupilot-rebuild.yml@refs/heads/main-source
         run: |
@@ -289,8 +300,8 @@ jobs:
             git fetch --no-tags origin 'refs/tags/narupilot/staging-ledger/*:refs/tags/narupilot/staging-ledger/*'
             python3 scripts/narupilot/staging_ledger.py load-latest-snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" || fail "Ledger tag ancestry or integrity validation failed."
           fi
-          python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger" --review-file "$review_file" || fail "Reviewed safety dispositions are invalid."
           before=$(sha256sum "$ledger" | awk '{print $1}')
+          python3 scripts/narupilot/staging_ledger.py import-reviewed-resolutions --path "$ledger" --review-file "$review_file" || fail "Reviewed safety dispositions are invalid."
           python3 scripts/narupilot/staging_ledger.py observe-current \
             --path "$ledger" --repo "$GITHUB_WORKSPACE" \
             --workflow-ref "$GITHUB_WORKFLOW_REF" --workflow-sha "$GITHUB_SHA" \
@@ -298,22 +309,29 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --event "$GITHUB_EVENT_NAME" || fail "Shared staging observation policy failed."
           after=$(sha256sum "$ledger" | awk '{print $1}')
-          if [[ "$before" == "$after" ]]; then
-            echo "No new rollback/divergence observation was required."
-            exit 0
+          if [[ "$before" != "$after" ]]; then
+            [[ "$(git ls-remote origin refs/heads/main-source | cut -f1)" == "$GITHUB_SHA" ]] || fail "Trusted review source moved before ledger publication."
+            tag="narupilot/staging-ledger/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-rebuild-regression"
+            python3 scripts/narupilot/staging_ledger.py snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" --tag "$tag" >/dev/null
+            hooks="$RUNNER_TEMP/narupilot-ledger-no-hooks"; mkdir -p "$hooks"
+            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              -c core.hooksPath="$hooks" push origin "refs/tags/$tag:refs/tags/$tag" || fail "Could not persist the staging regression ledger tag."
+            { echo "## Staging ledger snapshot persisted"; echo; echo "- Tag: \`$tag\`"; echo "- State SHA-256: \`$after\`"; } >> "$GITHUB_STEP_SUMMARY"
           fi
-          tag="narupilot/staging-ledger/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-rebuild-regression"
-          python3 scripts/narupilot/staging_ledger.py snapshot --path "$ledger" --repo "$GITHUB_WORKSPACE" --tag "$tag" >/dev/null
-          hooks="$RUNNER_TEMP/narupilot-ledger-no-hooks"; mkdir -p "$hooks"
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-            -c core.hooksPath="$hooks" push origin "refs/tags/$tag:refs/tags/$tag" || fail "Could not persist the staging regression ledger tag."
-          { echo "## Staging rollback observation persisted"; echo; echo "- Tag: \`$tag\`"; echo "- State SHA-256: \`$after\`"; } >> "$GITHUB_STEP_SUMMARY"
+          # Persist new observations even if the preflight became stale.
+          if [[ "$PREFLIGHT_RESULT" == success ]]; then
+            [[ "$after" == "$EXPECTED_LEDGER" ]] || fail "Ledger changed after review preflight."
+            [[ "$(git rev-parse refs/remotes/sunnypilot/staging)" == "$EXPECTED_STAGE" ]] || fail "Official staging changed after review preflight."
+          fi
 
   dev-channel:
     name: Rebuild and validate dev from accepted baseline
-    needs: [load-baseline]
+    needs: [load-baseline, record-rebuild-staging-regression]
     if: >-
+      always() && !cancelled() &&
+      (needs.record-rebuild-staging-regression.result == 'success' ||
+       (needs.load-baseline.outputs.review_changed != 'true' && needs.record-rebuild-staging-regression.result == 'skipped')) &&
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
       needs.load-baseline.result == 'success'
@@ -335,8 +353,11 @@ jobs:
 
   stable-channel:
     name: Rebuild and validate stable from accepted baseline
-    needs: [classify-dev-push, load-baseline]
+    needs: [classify-dev-push, load-baseline, record-rebuild-staging-regression]
     if: >-
+      always() && !cancelled() &&
+      (needs.record-rebuild-staging-regression.result == 'success' ||
+       (needs.load-baseline.outputs.review_changed != 'true' && needs.record-rebuild-staging-regression.result == 'skipped')) &&
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       needs.classify-dev-push.outputs.stable_requested == 'true' &&
@@ -360,6 +381,7 @@ jobs:
     name: Merge validated dev candidate through protected PR
     needs: [load-baseline, dev-channel]
     if: >-
+      always() && !cancelled() &&
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
       needs.load-baseline.result == 'success' &&
@@ -494,6 +516,7 @@ jobs:
     name: Merge validated stable candidate through protected PR
     needs: [load-baseline, stable-channel]
     if: >-
+      always() && !cancelled() &&
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       needs.load-baseline.result == 'success' &&

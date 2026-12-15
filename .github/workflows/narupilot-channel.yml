@@ -1227,6 +1227,7 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           CANDIDATE_SHA: ${{ needs.candidate.outputs.candidate_sha }}
           SOURCE_SHA: ${{ inputs.source_sha }}
+          OBSERVED_STAGING_SHA: ${{ inputs.observed_staging_sha || inputs.staging_sha }}
           STAGING_SHA: ${{ inputs.staging_sha }}
         run: |
           set -euo pipefail
@@ -1237,7 +1238,14 @@ jobs:
           fi
           git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot \
             +refs/heads/staging:refs/remotes/sunnypilot/staging || { echo "::error::Could not fetch the official staging tree for model restoration."; exit 1; }
-          [[ "$(git rev-parse refs/remotes/sunnypilot/staging)" == "$STAGING_SHA" ]] || { echo "::error::Official staging moved or does not match the requested staging SHA; model restoration is blocked."; exit 1; }
+          [[ "$(git rev-parse refs/remotes/sunnypilot/staging)" == "$OBSERVED_STAGING_SHA" ]] || { echo "::error::Official staging moved after preflight."; exit 1; }
+          if [[ "$OBSERVED_STAGING_SHA" != "$STAGING_SHA" ]]; then
+            # Rebuild preflight already checked the ledger. Never mix the observed
+            # staging model bytes with the accepted source.
+            [[ "$STAGING_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            git -c core.hooksPath=/dev/null fetch --no-tags sunnypilot "$STAGING_SHA"
+            [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$STAGING_SHA" ]] || exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/prebuilt"
           python3 "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/model_artifact_restore.py" restore \
             --repo-root "$GITHUB_WORKSPACE" --build-root /data/openpilot --channel "$CHANNEL" \
