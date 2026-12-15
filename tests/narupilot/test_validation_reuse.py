@@ -599,6 +599,17 @@ class TargetCommitTests(unittest.TestCase):
       self.assertIn("reuse=true:", result.stdout)
       self.assertEqual(output_path.read_text(encoding="utf-8"), "reuse=true\n")
 
+      # A later green retry must not qualify evidence from a failed attempt.
+      run = "repos/narupilot/narupilot/actions/runs/101"
+      api[f"{run}/jobs?per_page=100"] = {"jobs": [full_job]}
+      api[f"{run}/attempts/1/jobs?per_page=100"] = {"jobs": [{**full_job, "conclusion": "failure"}]}
+      fixture_path.write_text(json.dumps(api), encoding="utf-8")
+      output_path.write_text("", encoding="utf-8")
+      result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/narupilot/validation_reuse.py"), "validate"],
+                              cwd=repo, env=env, text=True, capture_output=True, check=True)
+      self.assertIn("reuse=false: full Linux CI job is missing", result.stdout)
+      self.assertEqual(output_path.read_text(encoding="utf-8"), "reuse=false\n")
+
 
 if __name__ == "__main__":
   unittest.main()
