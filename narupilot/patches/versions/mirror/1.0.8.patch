@@ -1,6 +1,6 @@
-From 2ce7e96b8a69b5c442ce76df1fa228eb09603c2e Mon Sep 17 00:00:00 2001
+From b16f7de6bb432375bd52d7d19949fd5c3e8bf704 Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Wed, 16 Dec 2026 00:39:42 +0900
+Date: Wed, 16 Dec 2026 00:45:34 +0900
 Subject: [PATCH] narupilot mirror@1.0.8
 
 ---
@@ -37,7 +37,7 @@ Subject: [PATCH] narupilot mirror@1.0.8
  .../narupilot/mirror_sender/webrtc/viewer.js  |  136 ++
  .../ui/mici/layouts/settings/settings.py      |   14 +
  openpilot/selfdrive/ui/onroad/cameraview.py   |    2 +
- .../selfdrive/ui/tests/test_mirror_sender.py  |  246 ++
+ .../selfdrive/ui/tests/test_mirror_sender.py  |  248 ++
  openpilot/system/manager/process_config.py    |    4 +-
  openpilot/system/ui/lib/application.py        |    8 +
  openpilot/third_party/naru_mirror/README.md   |    6 +
@@ -57,7 +57,7 @@ Subject: [PATCH] narupilot mirror@1.0.8
  .../naru_mirror/zoompilot/road_source.py      |  780 +++++++
  .../naru_mirror/zoompilot/tls_identity.py     |   77 +
  .../naru_mirror/zoompilot/ui_source.py        |  600 +++++
- 53 files changed, 15106 insertions(+), 1 deletion(-)
+ 53 files changed, 15108 insertions(+), 1 deletion(-)
  create mode 100644 openpilot/narupilot/mirror_sender/__init__.py
  create mode 100644 openpilot/narupilot/mirror_sender/capture.py
  create mode 100644 openpilot/narupilot/mirror_sender/native/v4l2_encoder_helper.cc
@@ -8343,10 +8343,10 @@ index 6d295ae848b7b3478b70c83738515b7c6754b121..9de0da5334075d92b22f79fd0d7e1e23
      # Calculate scale
 diff --git a/openpilot/selfdrive/ui/tests/test_mirror_sender.py b/openpilot/selfdrive/ui/tests/test_mirror_sender.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ed03ee8816fbd9212ee7d659960709ed97ded0b
+index 0000000000000000000000000000000000000000..8b09707f203e615a35221f168131c81076247e95
 --- /dev/null
 +++ b/openpilot/selfdrive/ui/tests/test_mirror_sender.py
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,248 @@
 +import fcntl
 +import ipaddress
 +import subprocess
@@ -8398,7 +8398,9 @@ index 0000000000000000000000000000000000000000..7ed03ee8816fbd9212ee7d659960709e
 +      now += 50_000_000
 +      client.frame_id, client.timestamp_sof = i, now - 42_000_000
 +      self.assertTrue(source.poll())
-+      frame = source.get_latest().frame
++      sample = source.get_latest()
++      assert sample is not None
++      frame = sample.frame
 +      self.assertEqual((frame.frame_id, frame.captured_at_ns, len(frame.payload)), (i, client.timestamp_sof, size))
 +    now += 2_000_000_000
 +    self.assertFalse(source.poll())

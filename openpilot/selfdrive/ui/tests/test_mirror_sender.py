@@ -49,7 +49,9 @@ class TestMirrorSender(unittest.TestCase):
       now += 50_000_000
       client.frame_id, client.timestamp_sof = i, now - 42_000_000
       self.assertTrue(source.poll())
-      frame = source.get_latest().frame
+      sample = source.get_latest()
+      assert sample is not None
+      frame = sample.frame
       self.assertEqual((frame.frame_id, frame.captured_at_ns, len(frame.payload)), (i, client.timestamp_sof, size))
     now += 2_000_000_000
     self.assertFalse(source.poll())

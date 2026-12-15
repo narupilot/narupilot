@@ -241,5 +241,5 @@ Driver 영상은 순정 `RecordFront`와 각 기기의 cabin cam 동의가 모�
 ### 실제 패치 파일
 
 - [`1.0.8.patch`](../../narupilot/patches/versions/mirror/1.0.8.patch)
-- SHA-256: `b8a1e7228642096e1de3447b1372996383e40c193ba975926dc565f22b80c696`
-- 원본 커밋: `2ce7e96b8a69b5c442ce76df1fa228eb09603c2e`
+- SHA-256: `1017cbc433c1af71a346329b6b01d53fd7edfba5342336c24221f6a73f77d619`
+- 원본 커밋: `b16f7de6bb432375bd52d7d19949fd5c3e8bf704`
