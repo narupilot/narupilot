@@ -6,6 +6,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,7 +46,6 @@ class LinuxPreparationTests(unittest.TestCase):
     with tempfile.NamedTemporaryFile() as output:
       env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_OUTPUT=output.name, COMPARE_SHA=validation_reuse._git("HEAD"))
       paths = ("tools/op.sh", "tools/setup_dependencies.sh", "tools/lfs.sh", "lfs.py")
-      import re
       pins = dict(re.findall(r'HEAD:([a-z_./]+)\)" == ([a-f0-9]{40})', select))
       self.assertEqual(set(pins), set(paths))
       current = {name: validation_reuse._git("HEAD:" + name) for name in paths}
@@ -62,7 +62,7 @@ class LinuxPreparationTests(unittest.TestCase):
       (root / "tools").mkdir()
       (root / ".venv/bin").mkdir(parents=True)
       for name, body in {
-        "sleep": "exit 0", "git": "exit $MODULE",
+        "sleep": "exit 0", "git": "exit $MODULE", "sudo": "exit $SYSTEM",
         "tools/setup_dependencies.sh": "echo deps >> trace; exit $DEPS",
         "tools/lfs.sh": "echo lfs >> trace; exit $LFS",
         "tools/op.sh": 'echo "$1" >> trace; exit $CHECK',
@@ -70,13 +70,13 @@ class LinuxPreparationTests(unittest.TestCase):
       }.items():
         (root / name).write_text("#!/bin/bash\n" + body + "\n")
         (root / name).chmod(0o755)
-      for fail in ("", "MODULE", "LFS", "DEPS", "CHECK", "ordinary"):
+      for fail in ("", "SYSTEM", "MODULE", "LFS", "DEPS", "CHECK", "ordinary"):
         (root / "trace").write_text("")
-        env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
-                   DIRECT="false" if fail == "ordinary" else "true", MODULE="0", LFS="0", DEPS="0", CHECK="0")
-        if fail in {"MODULE", "LFS", "DEPS", "CHECK"}:
+        env = dict(os.environ, PATH=directory, DIRECT="false" if fail == "ordinary" else "true",
+                   SYSTEM="0", MODULE="0", LFS="0", DEPS="0", CHECK="0")
+        if fail in {"SYSTEM", "MODULE", "LFS", "DEPS", "CHECK"}:
           env[fail] = "17"
-        result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, capture_output=True)
+        result = subprocess.run(["/bin/bash", "-e", "-c", script], cwd=root, env=env, capture_output=True)
         self.assertEqual(result.returncode, 0 if fail in ("", "ordinary") else 17, (fail, result.stderr))
         trace = (root / "trace").read_text().splitlines()
         if not fail:
