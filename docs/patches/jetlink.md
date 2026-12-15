@@ -197,3 +197,28 @@ ADB 양쪽 초기값, 소유자 잠금, 실패·종료 복구, NCM 및 기존 �
 - [`1.1.0.patch`](../../narupilot/patches/versions/jetlink/1.1.0.patch)
 - SHA-256: `3f1f619f88697a6705f4c04ada77a4d671cfa783b9339d06e66d54a4ac6219e7`
 - 원본 커밋: `121b3bd906af3999bd7c5346ed086c3e954d34c0`
+
+<a id="version-1-1-1"></a>
+## 버전 1.1.1
+
+### 변경 사항
+
+새 선행 패치에 의존성을 고정했습니다. HUD와 추론 코드는 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.6`
+
+### 안전 영향
+
+기본값 Off, USB 소유권, 추론 전환·복구, 로컬 모델 폴백과 운전자 모니터링은 그대로입니다.
+
+### 검증 결과
+
+연결·준비·추론·스트림 중단 상태를 모의 시험했습니다. 실제 외부 추론 지연과 Chestnut 동시 구동은 측정하지 않았습니다. 실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.1.1.patch`](../../narupilot/patches/versions/jetlink/1.1.1.patch)
+- SHA-256: `ed9ebc9eaec30ff993186173ee9d39c0e545f7d8b902b4a2238f7245ecec4875`
+- 원본 커밋: `8e6d09b1b346b0a0e603714a8ed570daaa78e561`

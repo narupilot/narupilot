@@ -43,3 +43,28 @@ manager 프로세스, Mici 설정, UI 화면 캡처, 카메라 읽기, Go 전송
 - [`1.0.0.patch`](../../narupilot/patches/versions/mirror/1.0.0.patch)
 - SHA-256: `0cbb19a49e50f2a6f8e43dc95a2c2829c0f994bd71fa42d07c166b98f247abe5`
 - 원본 커밋: `fb90581144eb947fea967313d9b011c13c22e5e2`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+언어별 글꼴 누락을 방지하기 위해 Mici 기본 메뉴와 동일한 영문 레이블을 사용합니다. 동의 및 인증 계약은 그대로입니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.6`, `jetlink@1.1.1`
+
+### 안전 영향
+
+외부 뷰어에 차량 제어 권한을 주지 않습니다. 화면과 영상의 개인정보에 유의하고 주행 전 정차 상태에서 기기 권한을 확인하세요.
+
+### 검증 결과
+
+브라우저의 4피드 수명 주기와 Go 로컬 전송, Android 호스트 시험을 수행했습니다. 실제 인코더, 녹화·JetLink 동시 부하, 처리율과 지연은 미측정입니다. 실차 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/mirror/1.0.1.patch)
+- SHA-256: `81c4604010652bf46bb0f4650385acde77e8c21ef75234dd417c494f675ad4af`
+- 원본 커밋: `17aa843f42d22663a0cf64b6e22327348873571d`
