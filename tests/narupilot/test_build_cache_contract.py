@@ -86,8 +86,7 @@ class BuildCacheContractTests(unittest.TestCase):
       worker = root / "python3"
       worker.write_text("""#!/bin/bash
 case "$CACHE_KEY" in
-  lfs) exit 2 ;;
-  scons) echo cache-exact=false ;;
+  scons) exit 2 ;;
   *) echo cache-hit=true ;;
 esac >> "$GITHUB_OUTPUT"
 """)
@@ -98,10 +97,39 @@ esac >> "$GITHUB_OUTPUT"
           output.write_text("")
           env = dict(os.environ, RUNNER_TEMP=temp, PATH=temp + os.pathsep + os.environ["PATH"], GH_TOKEN="fixture",
                      RESTORE=restore, MODULE_STATUS=str(status), GITHUB_OUTPUT=str(output),
-                     LFS_KEY="lfs", UV_KEY="uv", SCONS_KEY="scons", AGNOS_KEY="agnos")
+                     UV_KEY="uv", SCONS_KEY="scons", AGNOS_KEY="agnos")
           proc = subprocess.run(["bash", "-c", script], env=env, cwd=root, capture_output=True, text=True)
           self.assertEqual(proc.returncode, status, proc.stderr)
           self.assertEqual(sorted(output.read_text().splitlines()), ["agnos=true", "uv=true"] if restore == "true" else [])
+
+  def test_arm_direct_lfs_fallback_never_overrides_pull_or_fsck_failure(self):
+    import os
+    import textwrap
+
+    channel = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
+    step = channel.split("      - name: Materialize pinned submodules and verify LFS objects", 1)[1].split("      - name:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    with tempfile.TemporaryDirectory() as temp:
+      root = Path(temp)
+      for name, body in {
+        "lfs.py": '[[ -z "$GH_TOKEN" && "$GIT_LFS_SKIP_PUSH" = 1 ]] || exit 77\necho pull >> trace\n'
+                  + '[[ "$FIRST" = 0 || ( -f restored && "$RETRY" = 0 ) ]]',
+        "python3": '[[ "$CACHE_SCOPE" = channel-dev-arm64 && "$CACHE_KEY" = "$LFS_KEY" ]] || exit 1\n'
+                   + 'touch restored\necho cache >> trace',
+        "git": 'if [[ "$1" == lfs && "$2" == fsck ]]; then echo fsck >> trace; exit "$FSCK"; fi',
+      }.items():
+        (root / name).write_text("#!/bin/bash\n" + body + "\n")
+        (root / name).chmod(0o755)
+      for first, retry, fsck, trace in ((0, 0, 0, "pull fsck"), (1, 0, 0, "pull cache pull fsck"),
+                                        (1, 1, 0, "pull cache pull"), (1, 0, 1, "pull cache pull fsck")):
+        with self.subTest(first=first, retry=retry, fsck=fsck):
+          (root / "restored").unlink(missing_ok=True)
+          (root / "trace").write_text("")
+          env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], GH_TOKEN="fixture",
+                     LFS_KEY="nrp-lfs-v2-" + "1" * 64, RUNNER_TEMP=temp, FIRST=str(first), RETRY=str(retry), FSCK=str(fsck))
+          proc = subprocess.run(["bash", "-c", script], env=env, cwd=root, capture_output=True, text=True)
+          self.assertEqual(proc.returncode, retry or fsck, proc.stderr)
+          self.assertEqual((root / "trace").read_text().split(), trace.split())
 
   def test_evidence_only_replaces_proven_equivalent_linux_steps(self):
     channel = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()

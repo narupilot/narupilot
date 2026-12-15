@@ -425,7 +425,7 @@ def _source_head_for_target(event_name: str, event: dict[str, Any], merge_sha: s
 
 
 def _find_source_run(repo: str, workflow_id: int, source_head: str, current_run_id: int) -> dict[str, Any] | None:
-  response = _gh_api(f"repos/{repo}/actions/workflows/{workflow_id}/runs?event=pull_request&per_page=100")
+  response = _gh_api(f"repos/{repo}/actions/workflows/{workflow_id}/runs?event=pull_request&head_sha={source_head}&per_page=100")
   runs = response.get("workflow_runs", [])
   matches = [run for run in runs if run.get("id") != current_run_id and run.get("event") == "pull_request"
              and run.get("head_sha") == source_head]
@@ -585,11 +585,12 @@ def _channel_source_run(repo: str, head_sha: str, event_name: str) -> dict[str, 
   branch = "&branch=dev-source" if event_name == "push" else ""
   query = f"event={event_name}&head_sha={head_sha}{branch}&per_page=10"
   runs = _gh_api(f"repos/{repo}/actions/workflows/{DEV_WORKFLOW_ID}/runs?{query}")["workflow_runs"]
-  matches = [run for run in runs if run.get("event") == event_name and run.get("head_sha") == head_sha
-             and run.get("status") == "completed" and run.get("conclusion") == "success"]
+  matches = [run for run in runs if run.get("event") == event_name and run.get("head_sha") == head_sha]
   if not matches:
     raise RuntimeError(f"no successful full dev CI {event_name} run for {head_sha}")
-  latest = max(matches, key=lambda run: run["created_at"])
+  latest = max(matches, key=lambda run: (run["created_at"], run["id"]))
+  if latest.get("status") != "completed" or latest.get("conclusion") != "success":
+    raise RuntimeError("latest dev CI run did not complete successfully")
   run = _gh_api(f"repos/{repo}/actions/runs/{int(latest['id'])}")
   if run.get("id") != latest["id"] or run.get("run_attempt") != latest.get("run_attempt"):
     raise RuntimeError("source dev CI run attempt changed")

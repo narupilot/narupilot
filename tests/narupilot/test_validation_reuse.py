@@ -197,6 +197,15 @@ class ChannelReuseTests(unittest.TestCase):
       "NARUPILOT_TOOLCHAIN": "toolchain-hash", "NARUPILOT_DEPS": "deps-hash", "NARUPILOT_RENDER": "false",
     }
 
+  def test_newer_pending_or_failed_attempt_cannot_resurrect_older_success(self):
+    previous = dict(id=1, created_at="2026-01-01", status="completed", conclusion="success",
+                    event="pull_request", head_sha=self.snapshot)
+    for status, conclusion in (("in_progress", None), ("completed", "failure")):
+      latest = dict(previous, id=2, status=status, conclusion=conclusion)
+      with mock.patch.object(validation_reuse, "_gh_api", return_value={"workflow_runs": [previous, latest]}):
+        with self.assertRaisesRegex(RuntimeError, "latest dev CI"):
+          validation_reuse._channel_source_run(self.repo, self.snapshot, "pull_request")
+
   def test_exact_channel_candidate_accepts_full_push_or_original_pr_proof(self):
     for event_name in ("push", "pull_request"):
       with self.subTest(event=event_name):
@@ -439,7 +448,7 @@ class TargetCommitTests(unittest.TestCase):
         "repos/narupilot/narupilot/actions/runs/202": {"id": 202, "workflow_id": 445609327,
           "path": workflow_path, "repository": {"full_name": "narupilot/narupilot"}},
         "repos/narupilot/narupilot/commits/" + merge_sha + "/pulls?per_page=100": [pr],
-        "repos/narupilot/narupilot/actions/workflows/445609327/runs?event=pull_request&per_page=100":
+        f"repos/narupilot/narupilot/actions/workflows/445609327/runs?event=pull_request&head_sha={head_sha}&per_page=100":
           {"workflow_runs": [source_run]},
         "repos/narupilot/narupilot/actions/runs/101/artifacts?per_page=100": {"artifacts": [artifact]},
         "repos/narupilot/narupilot/pulls/80": pr,

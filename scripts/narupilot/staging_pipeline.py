@@ -165,10 +165,10 @@ def merged_candidate_from_tip(tip_sha: str, cwd: Path) -> dict[str, str] | None:
   message = _git("show", "-s", "--format=%B", candidate_sha, cwd=cwd)
   values: dict[str, str] = {}
   for key in ("Source-SHA", "Staging-SHA", "Patchset-SHA", "Artifact-Built-At"):
-    matches = re.findall(rf"^Narupilot-{re.escape(key)}: (.+)$", message, re.MULTILINE)
-    if len(matches) != 1:
+    matches = re.findall(rf"^Narupilot-{re.escape(key)}:(.*)$", message, re.MULTILINE)
+    if len(matches) != 1 or not matches[0].startswith(" "):
       return None
-    values[key] = matches[0]
+    values[key] = matches[0][1:]
   if not SHA_RE.fullmatch(values["Source-SHA"]) or not SHA_RE.fullmatch(values["Staging-SHA"]):
     return None
   if not re.fullmatch(r"[0-9a-f]{64}", values["Patchset-SHA"]):
@@ -208,11 +208,11 @@ def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
   }
   matches = {}
   for key in required:
-    values = re.findall(rf"^Narupilot-{re.escape(key)}: (.+)$", parent_message, re.MULTILINE)
+    values = re.findall(rf"^Narupilot-{re.escape(key)}:(.*)$", parent_message, re.MULTILINE)
     if len(values) > 1:
       raise PipelineError(f"candidate metadata has duplicate Narupilot-{key} trailers")
-    if values:
-      matches[key] = values[0]
+    if values and values[0].startswith(" "):
+      matches[key] = values[0][1:]
   same_input = source_is_ancestor and matches == required
   if not same_input:
     return "rebuild"

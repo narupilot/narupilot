@@ -296,8 +296,9 @@ class ChannelPolicyTests(unittest.TestCase):
       "Narupilot-Patchset-SHA: superseded-patchset",
       f"Narupilot-Model-Build-Contract: {prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}",
     ))
-    with self.assertRaisesRegex(pipeline.PipelineError, "duplicate Narupilot-Patchset-SHA"):
-      pipeline.candidate_decision(message, "source", "staging", "patchset", True, True)
+    for value in (" superseded-patchset", "", " ", "no-space"):
+      with self.subTest(value=value), self.assertRaisesRegex(pipeline.PipelineError, "duplicate Narupilot-Patchset-SHA"):
+        pipeline.candidate_decision(message.replace(" superseded-patchset", value), "source", "staging", "patchset", True, True)
 
   def test_channels_fail_independently_and_common_source_failure_blocks_both(self) -> None:
     dev = pipeline.channel_publishable(True, {"linux": "failure", "agnos": "success"})

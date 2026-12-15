@@ -932,8 +932,14 @@ jobs:
         id: cache-policy
         run: |
           set -euo pipefail
+          # Atomic cache replacement requires a writable parent on this fresh runner.
+          for dir in /data /data/media/0/github/.cache; do
+            if [[ ! -e "$dir" ]]; then
+              sudo install -d -o "$(id -u)" -g "$(id -g)" "$dir"
+            fi
+          done
           sudo mkdir -p /data/scons_cache /data/media/0/github/.cache/uv
-          sudo chown -R "$(id -u):$(id -g)" /data/scons_cache /data/media/0/github/.cache/uv
+          sudo chown "$(id -u):$(id -g)" /data/scons_cache /data/media/0/github/.cache/uv
           workflow=$(git show "$GITHUB_SHA:.github/workflows/narupilot-channel.yml" | sha256sum | cut -d ' ' -f1)
           [[ "$workflow" =~ ^[0-9a-f]{64}$ ]]
           echo "workflow=$workflow" >> "$GITHUB_OUTPUT"
@@ -944,7 +950,6 @@ jobs:
         env:
           CACHE_SCOPE: channel-dev-arm64
           RESTORE: ${{ inputs.channel == 'dev' && steps.cache-inputs.outcome == 'success' }}
-          LFS_KEY: nrp-lfs-v2-${{ steps.cache-inputs.outputs.lfs }}
           UV_KEY: nrp-uv-v2-${{ runner.arch }}-${{ steps.cache-inputs.outputs.deps }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}
           SCONS_KEY: nrp-scons-v2-${{ runner.arch }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}-${{ steps.cache-policy.outputs.workflow }}-${{ steps.cache-inputs.outputs.build }}-${{ steps.cache-inputs.outputs.tree }}
           AGNOS_KEY: nrp-agnos-v1-${{ steps.agnos-input.outputs.system_compressed_sha256 }}-${{ steps.agnos-input.outputs.system_raw_sha256 }}
@@ -962,17 +967,19 @@ jobs:
           env -u GH_TOKEN git submodule update --init --recursive --jobs 4 &
           modules=$!
           if [[ "$RESTORE" == true ]]; then
-            restore_cache lfs "$LFS_KEY" .git/lfs/objects & lfs=$!
             restore_cache uv "$UV_KEY" /data/media/0/github/.cache/uv & uv=$!
             restore_cache scons "$SCONS_KEY" /data/scons_cache cache-exact & scons=$!
             restore_cache agnos "$AGNOS_KEY" "$RUNNER_TEMP/narupilot-agnos/system.img.xz" & agnos=$!
-            for pid in "$lfs" "$uv" "$scons" "$agnos"; do
+            for pid in "$uv" "$scons" "$agnos"; do
               wait "$pid" || echo "::warning::Cache worker failed; rebuilding from pinned inputs."
             done
           fi
           wait "$modules"
 
       - name: Materialize pinned submodules and verify LFS objects
+        env:
+          LFS_KEY: nrp-lfs-v2-${{ steps.cache-inputs.outputs.lfs }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if git submodule status --recursive | grep -E '^[-+U]'; then
@@ -980,7 +987,15 @@ jobs:
             exit 1
           fi
           export GIT_LFS_SKIP_PUSH=1
-          ./lfs.py pull --exclude=''
+          # On ARM the verified direct pull was faster than downloading the LFS ZIP.
+          # Keep the trusted cache as a fallback for a failed origin download.
+          if ! env -u GH_TOKEN ./lfs.py pull --exclude=''; then
+            [[ "$LFS_KEY" =~ ^nrp-lfs-v2-[0-9a-f]{64}$ ]] || exit 1
+            CACHE_KEY="$LFS_KEY" CACHE_SCOPE=channel-dev-arm64 CACHE_PATH=.git/lfs/objects \
+              python3 -I "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore ||
+              echo "::warning::No usable LFS fallback; retrying the verified pull."
+            env -u GH_TOKEN ./lfs.py pull --exclude=''
+          fi
           # Verify every fetched LFS object without rejecting upstream's five
           # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
           git lfs fsck --objects
@@ -996,6 +1011,17 @@ jobs:
             "$url" "$hash" "$hash_raw" >> "$GITHUB_OUTPUT"
           image_cache="$RUNNER_TEMP/narupilot-agnos/system.img.xz"
           mkdir -p "$(dirname "$image_cache")"
+          (
+            if ! command -v simg2img >/dev/null; then
+              apt_opts=()
+              if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+                apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+              fi
+              sudo apt-get "${apt_opts[@]}" -qq update
+              sudo apt-get "${apt_opts[@]}" -qq install -y --no-install-recommends android-sdk-libsparse-utils
+            fi
+          ) &
+          sparse_tools=$!
           verify_sparse() {
             xz -dc -T0 "$image_cache" > "$RUNNER_TEMP/system.sparse.img" &&
               echo "$hash  $RUNNER_TEMP/system.sparse.img" | sha256sum -c
@@ -1009,14 +1035,7 @@ jobs:
             mv "$image_cache.part" "$image_cache"
             verify_sparse
           fi
-          if ! command -v simg2img >/dev/null; then
-            apt_opts=()
-            if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
-              apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-            fi
-            sudo apt-get "${apt_opts[@]}" -qq update
-            sudo apt-get "${apt_opts[@]}" -qq install -y --no-install-recommends android-sdk-libsparse-utils
-          fi
+          wait "$sparse_tools"
           simg2img "$RUNNER_TEMP/system.sparse.img" "$RUNNER_TEMP/system.img"
           echo "$hash_raw  $RUNNER_TEMP/system.img" | sha256sum -c
           sudo mkdir -p /mnt/agnos
