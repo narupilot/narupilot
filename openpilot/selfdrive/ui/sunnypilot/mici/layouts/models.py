@@ -10,8 +10,9 @@ import raylib_nb as rl
 
 from openpilot.cereal import custom
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
-from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle
+from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_ui_selected_bundle, jetlink_big_catalog_active
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
+from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink import JetlinkLayoutMici
 from openpilot.selfdrive.ui.ui_state import ui_state, device
 from openpilot.selfdrive.ui.sunnypilot.model_info import (active_source, big_model_state, bundles_for_source, carrying_model,
                                                            default_model_name, model_cache_size_mb, model_info, queued_name,
@@ -30,13 +31,15 @@ def _model_info() -> tuple[str, str, str]:
   state = big_model_state()
   _, _, carry_display = carrying_model()
   if carry_display is None:
-    big = get_selected_bundle(ui_state.params, "chestnut")
+    big = get_ui_selected_bundle(ui_state.params, "chestnut")
     carry_display = big.displayName if big else default_model_name("chestnut")
   active_text = (carry_display or active_name).lower()
   if state == 'failed':
     return active_text, tr("big model"), tr("unavailable")
   if state == 'loading':
     return active_text, tr("big model"), tr("getting ready")
+  if source == "qcom" and jetlink_big_catalog_active():
+    return active_text, tr("Jetlink selection"), other_name
   header = tr("small model") if source == "chestnut" else tr("big model")
   return active_text, header, other_name.lower()
 
@@ -84,6 +87,9 @@ class ModelsLayoutMici(NavScroller):
     self.select_model_btn = BigButton(tr("select model"))
     self.select_model_btn.set_click_callback(self._show_folders)
 
+    self.jetlink_btn = BigButton(tr("JetLink"))
+    self.jetlink_btn.set_click_callback(lambda: gui_app.push_widget(JetlinkLayoutMici()))
+
     self.refresh_btn = BigButton(tr("refresh models"))
     self.refresh_btn.set_click_callback(self._refresh_models)
     self._refresh_start: float | None = None
@@ -99,8 +105,8 @@ class ModelsLayoutMici(NavScroller):
                                            description=tr("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when " +
                                                           "lane lines are clear. Yields around obstacles. Not available with the Default model."))
 
-    self.main_items = [self.current_model_info, self.select_model_btn, self.cancel_download_btn, self.refresh_btn, self.clear_cache_btn,
-                       self.blendful_toggle]
+    self.main_items = [self.current_model_info, self.select_model_btn, self.cancel_download_btn, self.jetlink_btn,
+                       self.refresh_btn, self.clear_cache_btn, self.blendful_toggle]
     self._scroller.add_widgets(self.main_items)
 
   @property
@@ -130,7 +136,7 @@ class ModelsLayoutMici(NavScroller):
     hardware_btns = []
     active = active_source()
     for source, label in (("qcom", tr("small models")), ("chestnut", tr("big models"))):
-      bundle = get_selected_bundle(ui_state.params, source)
+      bundle = get_ui_selected_bundle(ui_state.params, source)
       value = (bundle.internalName if bundle else default_model_name(source)).lower()
       if source == active:
         value += f" ({tr('active')})"
@@ -175,7 +181,10 @@ class ModelsLayoutMici(NavScroller):
     self._pop_to_main()
 
   def _select_default(self, source):
-    ui_state.params.remove(ACTIVE_BUNDLE_KEYS[source])
+    if source == "chestnut" and jetlink_big_catalog_active():
+      ui_state.params.remove("Jetlink_BigModel")
+    else:
+      ui_state.params.remove(ACTIVE_BUNDLE_KEYS[source])
     self._pop_to_main()
 
   def _confirm_clear_cache(self):
