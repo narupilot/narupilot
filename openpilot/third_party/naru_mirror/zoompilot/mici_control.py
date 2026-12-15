@@ -217,6 +217,25 @@ def _exchange(action: str, enabled: bool | None = None, device_id: str | None = 
         connection.close()
 
 
+def sender_status(state: dict) -> str:
+    """Local ingress only. A CMIP connection does not prove any pixels arrived."""
+    if state.get("service_ready") is not True:
+        return "Unavailable"
+    if state.get("enabled") is False:
+        return "Sharing off"
+    if not state.get("interface") or not state.get("bind_address"):
+        return "Wi-Fi needed"
+    if not state.get("active_viewers"):
+        return "Ready"
+    if state.get("enabled") is True and state.get("publisher_connected") is True:
+        for row in state.get("feed_ingress", []):
+            for profile in ("primary", "secondary"):
+                age = row.get(profile + "_frame_age_ms")
+                if type(age) is int and 0 <= age <= 2000:
+                    return "Frames in"
+    return "Waiting"
+
+
 class MiciControlClient:
     """At most one bounded IPC operation; UI callers never wait for the socket."""
 
