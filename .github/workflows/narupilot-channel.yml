@@ -1041,7 +1041,7 @@ jobs:
               echo "$type=true" >> "$GITHUB_OUTPUT"
             fi
           }
-          env -u GH_TOKEN git submodule update --init --recursive --jobs 4 &
+          env -u GH_TOKEN git submodule update --init --recursive --jobs 8 --filter=blob:none &
           modules=$!
           if [[ "$RESTORE" == true ]]; then
             restore_cache uv "$UV_KEY" /data/media/0/github/.cache/uv & uv=$!
@@ -1053,30 +1053,6 @@ jobs:
           fi
           wait "$modules"
 
-      - name: Materialize pinned submodules and verify LFS objects
-        env:
-          LFS_KEY: nrp-lfs-v2-${{ steps.cache-inputs.outputs.lfs }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if git submodule status --recursive | grep -E '^[-+U]'; then
-            echo "::error::Pinned recursive submodule is missing or mismatched."
-            exit 1
-          fi
-          export GIT_LFS_SKIP_PUSH=1
-          # On ARM the verified direct pull was faster than downloading the LFS ZIP.
-          # Keep the trusted cache as a fallback for a failed origin download.
-          if ! env -u GH_TOKEN ./lfs.py pull --exclude=''; then
-            [[ "$LFS_KEY" =~ ^nrp-lfs-v2-[0-9a-f]{64}$ ]] || exit 1
-            CACHE_KEY="$LFS_KEY" CACHE_SCOPE=channel-dev-arm64 CACHE_PATH=.git/lfs/objects \
-              python3 -I "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore ||
-              echo "::warning::No usable LFS fallback; retrying the verified pull."
-            env -u GH_TOKEN ./lfs.py pull --exclude=''
-          fi
-          # Verify every fetched LFS object without rejecting upstream's five
-          # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
-          git lfs fsck --objects
-
       - name: Import the pinned AGNOS system image
         id: agnos-image
         shell: bash
@@ -1086,6 +1062,14 @@ jobs:
           [[ "$hash" =~ ^[0-9a-f]{64}$ && "$hash_raw" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::AGNOS system image hashes are missing or malformed."; exit 1; }
           printf 'system_url=%s\nsystem_compressed_sha256=%s\nsystem_raw_sha256=%s\n' \
             "$url" "$hash" "$hash_raw" >> "$GITHUB_OUTPUT"
+          if git submodule status --recursive | grep -E '^[-+U]'; then
+            echo "::error::Pinned recursive submodule is missing or mismatched."
+            exit 1
+          fi
+          # This step has no GH_TOKEN. Pull only after pinned image inputs
+          # and gitlinks are checked, concurrently with image provisioning.
+          GIT_LFS_SKIP_PUSH=1 ./lfs.py pull --exclude='' &
+          lfs=$!
           image_cache="$RUNNER_TEMP/narupilot-agnos/system.img.xz"
           mkdir -p "$(dirname "$image_cache")"
           (
@@ -1115,11 +1099,38 @@ jobs:
           wait "$sparse_tools"
           simg2img "$RUNNER_TEMP/system.sparse.img" "$RUNNER_TEMP/system.img"
           echo "$hash_raw  $RUNNER_TEMP/system.img" | sha256sum -c
+          if wait "$lfs"; then
+            echo "pull_result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "pull_result=retry" >> "$GITHUB_OUTPUT"
+          fi
           sudo mkdir -p /mnt/agnos
           sudo mount -o loop,ro "$RUNNER_TEMP/system.img" /mnt/agnos
           sudo tar -C /mnt/agnos --exclude=./etc/resolv.conf -c . | docker import - agnos
           sudo umount /mnt/agnos
           rm -f "$RUNNER_TEMP/system.sparse.img" "$RUNNER_TEMP/system.img"
+
+      - name: Materialize pinned submodules and verify LFS objects
+        env:
+          PULL_RESULT: ${{ steps.agnos-image.outputs.pull_result }}
+          LFS_KEY: nrp-lfs-v2-${{ steps.cache-inputs.outputs.lfs }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export GIT_LFS_SKIP_PUSH=1
+          # On ARM the verified direct pull was faster than downloading the LFS ZIP.
+          # Keep the trusted cache as a fallback for a failed origin download.
+          [[ "$PULL_RESULT" == passed || "$PULL_RESULT" == retry ]] || exit 1
+          if [[ "$PULL_RESULT" == retry ]]; then
+            [[ "$LFS_KEY" =~ ^nrp-lfs-v2-[0-9a-f]{64}$ ]] || exit 1
+            CACHE_KEY="$LFS_KEY" CACHE_SCOPE=channel-dev-arm64 CACHE_PATH=.git/lfs/objects \
+              python3 -I "$RUNNER_TEMP/narupilot-build-tools/scripts/narupilot/artifact_cache.py" restore ||
+              echo "::warning::No usable LFS fallback; retrying the verified pull."
+            env -u GH_TOKEN ./lfs.py pull --exclude=''
+          fi
+          # Verify every fetched LFS object without rejecting upstream's five
+          # legacy .npz fixtures stored as regular Git blobs despite LFS attrs.
+          git lfs fsck --objects
 
       - name: Pack agnos build cache
         id: pack-agnos

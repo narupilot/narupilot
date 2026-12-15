@@ -140,6 +140,13 @@ esac >> "$GITHUB_OUTPUT"
     channel = (ROOT / ".github/workflows/narupilot-channel.yml").read_text()
     step = channel.split("      - name: Materialize pinned submodules and verify LFS objects", 1)[1].split("      - name:", 1)[0]
     script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    image = channel.split("      - name: Import the pinned AGNOS system image", 1)[1].split("      - name:", 1)[0]
+    self.assertNotIn("GH_TOKEN:", image)
+    start = image[image.index("          GIT_LFS_SKIP_PUSH=1"):image.index("          image_cache=")]
+    join = image[image.index('          if wait "$lfs"'):image.index("          sudo mkdir -p /mnt/agnos")]
+    direct = textwrap.dedent(start + join)
+    self.assertLess(image.index('lfs=$!'), image.index('wait "$sparse_tools"'))
+    self.assertLess(image.index('wait "$sparse_tools"'), image.index('wait "$lfs"'))
     with tempfile.TemporaryDirectory() as temp:
       root = Path(temp)
       for name, body in {
@@ -158,6 +165,12 @@ esac >> "$GITHUB_OUTPUT"
           (root / "trace").write_text("")
           env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], GH_TOKEN="fixture",
                      LFS_KEY="nrp-lfs-v2-" + "1" * 64, RUNNER_TEMP=temp, FIRST=str(first), RETRY=str(retry), FSCK=str(fsck))
+          output = root / "output"
+          output.write_text("")
+          image_env = dict(env, GITHUB_OUTPUT=str(output))
+          del image_env["GH_TOKEN"]
+          subprocess.run(["bash", "-ec", direct], env=image_env, cwd=root, check=True)
+          env["PULL_RESULT"] = output.read_text().strip().split("=")[1]
           proc = subprocess.run(["bash", "-c", script], env=env, cwd=root, capture_output=True, text=True)
           self.assertEqual(proc.returncode, retry or fsck, proc.stderr)
           self.assertEqual((root / "trace").read_text().split(), trace.split())
