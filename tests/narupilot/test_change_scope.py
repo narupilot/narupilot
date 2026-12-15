@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "narupilot"))
 from change_scope import (  # noqa: E402
+  classify_path,
   classify_scope,
   docs_patch_ownership_only,
   is_operational_path,
@@ -17,6 +18,24 @@ from change_scope import (  # noqa: E402
 
 
 class ChangeScopeTests(unittest.TestCase):
+  def test_channel_build_inputs(self):
+    for path, category, target in (
+      ("openpilot/sunnypilot/ui/mici/settings.py", "ui", "ui-render"),
+      ("openpilot/sunnypilot/selfdrive/controls/vehicle.py", "safety", "vehicle-safety"),
+      ("openpilot/sunnypilot/selfdrive/modeld/consumer.py", "model", "model-inference"),
+      ("openpilot/models/driving.onnx", "model", "model-inference"),
+      ("openpilot/common/hardware/comma/agnos.json", "build-automation", "agnos-system"),
+      ("openpilot/common/SConscript", "build-automation", "ci-and-build"),
+      ("openpilot/common/util.cc", "native", "native-code"),
+    ):
+      with self.subTest(path=path):
+        categories, targets, render = classify_path(path)
+        self.assertTrue(product_change([path]))
+        self.assertIn(category, categories)
+        self.assertIn(target, targets)
+        if category in {"ui", "build-automation"}:
+          self.assertTrue(render)
+
   def setUp(self) -> None:
     self.temp_dir = tempfile.TemporaryDirectory()
     self.repo = Path(self.temp_dir.name)
