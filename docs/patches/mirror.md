@@ -191,5 +191,5 @@ MICI 재생에서 글꼴이 물음표로 그린 가운데점을 슬래시로 바
 ### 실제 패치 파일
 
 - [`1.0.6.patch`](../../narupilot/patches/versions/mirror/1.0.6.patch)
-- SHA-256: `762d0c4ef67163617a5f0d148a9e505356ee198c87111d3c94233b0f17d440ae`
-- 원본 커밋: `5164166ce9725cd0cd76fc2d7bbd059c71f38a61`
+- SHA-256: `3b7999043bb867b5960f7cd1ce121f4164e68b0db60a9bba14f0f7af8e9d7af7`
+- 원본 커밋: `817d7335de30600eb75a2442816fef5b35248ca3`

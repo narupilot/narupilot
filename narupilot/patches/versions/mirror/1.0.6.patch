@@ -1,6 +1,6 @@
-From 5164166ce9725cd0cd76fc2d7bbd059c71f38a61 Mon Sep 17 00:00:00 2001
+From 817d7335de30600eb75a2442816fef5b35248ca3 Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Tue, 15 Dec 2026 23:09:39 +0900
+Date: Tue, 15 Dec 2026 23:15:03 +0900
 Subject: [PATCH] narupilot mirror@1.0.6
 
 ---
@@ -37,7 +37,7 @@ Subject: [PATCH] narupilot mirror@1.0.6
  .../narupilot/mirror_sender/webrtc/viewer.js  |  136 ++
  .../ui/mici/layouts/settings/settings.py      |   14 +
  openpilot/selfdrive/ui/onroad/cameraview.py   |    2 +
- .../selfdrive/ui/tests/test_mirror_sender.py  |  214 ++
+ .../selfdrive/ui/tests/test_mirror_sender.py  |  216 ++
  openpilot/system/manager/process_config.py    |    4 +-
  openpilot/system/ui/lib/application.py        |    8 +
  openpilot/third_party/naru_mirror/README.md   |    6 +
@@ -57,7 +57,7 @@ Subject: [PATCH] narupilot mirror@1.0.6
  .../naru_mirror/zoompilot/road_source.py      |  780 +++++++
  .../naru_mirror/zoompilot/tls_identity.py     |   77 +
  .../naru_mirror/zoompilot/ui_source.py        |  599 +++++
- 53 files changed, 14820 insertions(+), 1 deletion(-)
+ 53 files changed, 14822 insertions(+), 1 deletion(-)
  create mode 100644 openpilot/narupilot/mirror_sender/__init__.py
  create mode 100644 openpilot/narupilot/mirror_sender/capture.py
  create mode 100644 openpilot/narupilot/mirror_sender/native/v4l2_encoder_helper.cc
@@ -8109,10 +8109,10 @@ index 6d295ae848b7b3478b70c83738515b7c6754b121..9de0da5334075d92b22f79fd0d7e1e23
      # Calculate scale
 diff --git a/openpilot/selfdrive/ui/tests/test_mirror_sender.py b/openpilot/selfdrive/ui/tests/test_mirror_sender.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a6170f94a80033cc7e1a955e2af966761699a3f
+index 0000000000000000000000000000000000000000..bcc41864b3eceecc4548a8daf4dc469026114c77
 --- /dev/null
 +++ b/openpilot/selfdrive/ui/tests/test_mirror_sender.py
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,216 @@
 +import fcntl
 +import ipaddress
 +import subprocess
@@ -8307,9 +8307,11 @@ index 0000000000000000000000000000000000000000..1a6170f94a80033cc7e1a955e2af9667
 +
 +    coordinator.read.side_effect = sample
 +    with patch("openpilot.third_party.naru_mirror.zoompilot.feed_dispatcher.NativeV4L2Session", side_effect=encoder) as sessions, \
-+         patch("time.monotonic", side_effect=lambda: 100 + tick * 0.0105), patch("time.monotonic_ns", side_effect=lambda: 100_000_000_000 + tick * 10_500_000):
++         patch("time.monotonic") as clock, patch("time.monotonic_ns") as clock_ns:
 +      # 10 ms polling plus 0.5 ms dispatch overhead over one simulated second.
 +      for tick in range(96):
++        clock_ns.return_value = 100_000_000_000 + tick * 10_500_000
++        clock.return_value = clock_ns.return_value / 1e9
 +        dispatcher.dispatch_once()
 +      self.assertEqual(sessions.call_count, 4)
 +      frames = [EncodedEnvelope.decode(call.args[0]) for call in publisher.publish.call_args_list]

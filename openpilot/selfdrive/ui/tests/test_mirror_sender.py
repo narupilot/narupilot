@@ -192,9 +192,11 @@ class TestMirrorSender(unittest.TestCase):
 
     coordinator.read.side_effect = sample
     with patch("openpilot.third_party.naru_mirror.zoompilot.feed_dispatcher.NativeV4L2Session", side_effect=encoder) as sessions, \
-         patch("time.monotonic", side_effect=lambda: 100 + tick * 0.0105), patch("time.monotonic_ns", side_effect=lambda: 100_000_000_000 + tick * 10_500_000):
+         patch("time.monotonic") as clock, patch("time.monotonic_ns") as clock_ns:
       # 10 ms polling plus 0.5 ms dispatch overhead over one simulated second.
       for tick in range(96):
+        clock_ns.return_value = 100_000_000_000 + tick * 10_500_000
+        clock.return_value = clock_ns.return_value / 1e9
         dispatcher.dispatch_once()
       self.assertEqual(sessions.call_count, 4)
       frames = [EncodedEnvelope.decode(call.args[0]) for call in publisher.publish.call_args_list]
