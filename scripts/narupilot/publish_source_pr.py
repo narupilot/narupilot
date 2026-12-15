@@ -581,6 +581,11 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
     f"- Patch set SHA-256: `{args.patchset_sha}`",
   ])
   prerelease = args.channel == "dev"
+  if prerelease and _git("ls-tree", "--name-only", args.candidate_sha, "--", "openpilot/jetlink_adapter.py", cwd=Path.cwd()):
+    notes += ("\n\n### JetLink 개발 시험 안내\n"
+              "기본값은 Off입니다. comma four 실기기 설치, 실제 외부 추론과 지연·연결 장애 시 복귀, "
+              "Mirror 동시 부하, HIL 및 차량 주행은 미검증입니다. "
+              "실제 차량 시험은 일반 도로와 분리된 통제된 시험 환경에서만 진행하세요.")
   directory = Path(args.artifact_dir).resolve()
   files = [directory / name for name in ("prebuilt.tar.gz", "SHA256SUMS", "provenance.json")]
   expected = {}
