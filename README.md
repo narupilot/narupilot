@@ -38,6 +38,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `steering-angle-engagement` | [횡방향 제어 세션별 조향각 선택](docs/patches/steering-angle-engagement.md) | [이전 분리 패치] 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
 | `jetlink` | [Jetlink 외부 연산기](docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.1.1](docs/patches/jetlink.md#version-1-1-1) |
 | `mirror` | [narupilot Mirror](docs/patches/mirror.md) | 허용한 기기에 로컬 네트워크로 차량 화면과 카메라 영상을 전송합니다. | — | [1.0.2](docs/patches/mirror.md#version-1-0-2) |
+| `maneuver-linked-turn-signals` | [메뉴버 연동 방향지시등 요청 상태 머신](docs/patches/maneuver-linked-turn-signals.md) | 원터치 요청과 운전자 조향 취소를 독립 모듈에서 검증합니다. 실제 차량 제어는 연결하지 않습니다. | — | [1.0.1](docs/patches/maneuver-linked-turn-signals.md#version-1-0-1) |
 
 ### 내부 인프라·운영 정책 패치
 
