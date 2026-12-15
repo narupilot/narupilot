@@ -36,6 +36,28 @@ class DevBranchMigrationTests(unittest.TestCase):
                  "Fetch narupilot source mirror and verify patch tree"):
       self.assertNotIn("steps.evidence.outputs.reuse", steps[names.index(name)])
 
+  def test_protected_push_evidence_matches_channel_contract(self):
+    workflow = (ROOT / validation_reuse.WORKFLOW_PATH).read_text(encoding="utf-8")
+    blocks = workflow.split("\n      - name: ")[1:]
+    steps = {block.splitlines()[0]: block for block in blocks}
+    self.assertEqual(len(steps), len(blocks))
+    record = steps["Record full Linux verification inputs"]
+    self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/dev-source'", record)
+    self.assertIn("steps.evidence.outputs.reuse != 'true'", record)
+    self.assertIn("linux-evidence-${{ github.run_id }}-${{ github.run_attempt }}", steps["Store Linux verification inputs"])
+    for name in (*validation_reuse.CHANNEL_SOURCE_STEPS, *(dev for dev, _ in validation_reuse.CHANNEL_STEP_PAIRS)):
+      with self.subTest(step=name):
+        self.assertIn(name, steps)
+        if name not in {"Record full Linux verification inputs", "Store Linux verification inputs"}:
+          self.assertNotIn("continue-on-error: true", steps[name])
+    for name in ("Build Linux targets", "Run unit and integration tests", "Install pinned pytest for safety regressions",
+                 "Run safety and vehicle regression tests", validation_reuse.RENDER_STEP):
+      self.assertIn("steps.evidence.outputs.reuse != 'true'", steps[name])
+    for name in ("Install Linux build dependencies", "Verify pinned submodules and read-only LFS assets",
+                 "Static analysis", "Fetch narupilot source mirror and verify patch tree",
+                 "Run narupilot documentation and automation regression checks"):
+      self.assertNotIn("steps.evidence", steps[name])
+
 
 if __name__ == "__main__":
   unittest.main()
