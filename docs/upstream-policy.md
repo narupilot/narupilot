@@ -50,7 +50,7 @@
 
 ### CI 준비, 캐시와 동시 실행
 
-dev CI와 channel Linux 후보는 checkout에서 자동 submodule/LFS smudge를 끄고, LFS 캐시를 먼저 복원한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 한 번 실행합니다. 이 명령이 고정 gitlink의 recursive submodule 업데이트, Linux 의존성 설치와 LFS pull을 수행합니다. 그 뒤 `git submodule status --recursive`로 고정 SHA를 확인하고 `git lfs fsck --objects`를 실행한 후에만 준비 결과를 캐시에 저장합니다. 캐시가 없거나 복원에 실패해도 setup은 필요한 객체를 가져오므로 동일한 검증 경로로 진행합니다. 별도 준비 step에서 다시 `git submodule update`와 LFS pull을 수행하지 않습니다. 중복을 막기 위한 별도 setup helper나 cache-hit-only setup skip을 두지 않고, 기존 `op.sh setup`을 Linux initializer의 기준으로 사용합니다. ARM64/AGNOS job은 이 setup 명령을 사용하지 않는 별도 runner·container 경로이므로 자체 pinned submodule/LFS materialization을 유지합니다. 이 변경은 setup 자체를 생략하거나 설치 의존성을 줄이지 않습니다.
+Linux 전체 빌드의 기본 준비 경로는 자동 submodule/LFS checkout을 끄고 LFS·uv 캐시를 병렬 복원한 뒤 `GIT_LFS_SKIP_PUSH=1 ./tools/op.sh setup`을 실행합니다. 동일 트리의 dev 병합·게시 PR·후보에 한해 검토한 초기화 스크립트 버전이 일치하면 대용량 준비 캐시를 전송하지 않습니다. 고정 서브모듈을 받은 뒤 업스트림 의존성 설치와 LFS pull을 병렬 실행하고 `./tools/op.sh check`를 수행합니다. 양쪽 모두 실제 서브모듈 SHA, LFS 객체 fsck, 가상환경의 전체 의존성, 정적 분석과 회귀 검사를 유지합니다. 증거가 없거나 다르면 전체 컴파일과 모든 해당 시험을 수행합니다. Stable과 ARM64에는 동일 트리 준비 경로를 사용하지 않습니다.
 
 캐시는 검증 대상 트리나 release 산출물이 아니라 재생성 가능한 입력·중간물입니다. LFS 객체, uv 다운로드, SCons 중간 결과, Linux tinygrad pickle 빌드 전용 SCons 노드와 ARM64 고정 AGNOS 시스템 이미지를 타입별로 구분합니다. 캐시 호환 키는 객체 해시, Python 의존성/아키텍처, 빌드 도구·모델 입력, AGNOS raw SHA 및 필요한 workflow identity에 연결합니다. PR에서 캐시를 복원할 수는 있지만 캐시를 쓸 수 없으며, stable 채널도 dev 캐시를 소비하지 않습니다. cache restore/pack 오류는 최적화 miss로 처리하고 정상 setup/build로 계속하지만, 실제 빌드·안전 회귀·archive/provenance 검증 실패는 계속 차단합니다. 캐시 적중은 검증 성공을 의미하지 않고 기본 Linux 검증을 대체하지 않습니다.
 
@@ -60,7 +60,7 @@ dev CI와 channel Linux 후보는 checkout에서 자동 submodule/LFS smudge를 
 
 dev 후보는 보호된 dev-source 최신 스냅샷의 전체 검사 push 또는 해당 병합의 원본 PR 검증 기록만 허용합니다. 게시 병합을 따라갈 때는 전체 트리가 동일한 한 단계만 허용합니다. 후보·스냅샷·검사 대상의 Git 트리, 필수 명령과 실행 환경, 보호된 공통 검사 도구가 일치해야 합니다. 검사를 재사용한 실행은 새 증거가 될 수 없습니다. stable 후보에는 이 경로를 적용하지 않습니다.
 
-Staging intake와 accepted-baseline rebuild는 비취소 `queue: max` lifecycle lock으로 직렬 처리합니다. `workflow_run`은 동일 저장소 `dev-source`의 성공한 push에만 입력을 허용하고, 관련 없는 완료 이벤트는 공유 lifecycle lock과 구별되는 run 전용 group으로 분리합니다. source publisher의 대기열도 실행을 취소하지 않습니다. PR 상태는 5초부터 최대 15초 간격으로 확인하며, 한 번 읽은 PR metadata를 같은 poll의 check/merge 판정에 재사용합니다. 다음 대기는 전체 deadline을 넘지 않도록 제한합니다. 재조회 빈도는 낮추되 merge 직전의 현재 source/target 상태 재검증과 GitHub 필수 check는 유지합니다.
+Staging intake와 accepted-baseline rebuild는 비취소 `queue: max` lifecycle lock으로 직렬 처리합니다. `workflow_run`은 동일 저장소 `dev-source`의 성공한 push에만 입력을 허용하고, 관련 없는 완료 이벤트는 공유 lifecycle lock과 구별되는 run 전용 group으로 분리합니다. source publisher의 대기열도 실행을 취소하지 않습니다. PR 상태는 5초부터 최대 10초 간격으로 확인하며, 한 번 읽은 PR metadata를 같은 poll의 check/merge 판정에 재사용합니다. 다음 대기는 전체 deadline을 넘지 않도록 제한합니다. merge 직전의 현재 source/target 상태 재검증과 GitHub 필수 check는 유지합니다.
 
 캐시와 API 절감은 성능 최적화이며 안전·제품 검증 게이트가 아닙니다. 복원·저장 크기, cache hit/exact 여부, setup/build 단계 시간 및 PR poll/run 시간은 workflow 로그에서 비교합니다. 이 변경을 처음 실행하는 시점에는 Actions 기준선 대비 절감량을 측정했다고 간주하지 않습니다. 같은 입력에서 성공한 원격 실행이 충분히 쌓인 뒤에만 실제 hit rate와 wall time을 보고합니다. 로컬 YAML/unit 검사는 GitHub queue 동작, cache artifact 교환, API quota 변화 또는 wall-time 개선을 증명하지 않습니다. 캐시 identity를 확인할 수 없거나 근거가 부족하면 cache를 사용하지 않고 기존 pull/build 경로를 실행합니다.
 
