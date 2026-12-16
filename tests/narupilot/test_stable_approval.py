@@ -201,6 +201,19 @@ class StableApprovalTests(unittest.TestCase):
     )
     self.assertEqual(refs, [f"{CORE}@1.0.0", f"{FEATURE}@1.0.0"])
 
+  def test_only_imported_patch_documentation_may_accompany_new_approval(self) -> None:
+    paths = {"narupilot/patches/catalog.json", "narupilot/patches/stable.series", self.feature_v1[2],
+             "README.md", "docs/patches/README.md", f"docs/patches/{FEATURE}.md"}
+    def validate(changed):
+      return self.validate(
+        new_records={CORE: [self.core[0]], FEATURE: [self.approved_v1[0]]},
+        new_series=f"{CORE}@1.0.0\n{FEATURE}@1.0.0\n".encode(),
+        new_artifacts={**self.old_artifacts, self.feature_v1[2]: self.feature_v1[1]}, changed=changed)
+    self.assertEqual(validate(paths), [f"{CORE}@1.0.0", f"{FEATURE}@1.0.0"])
+    for extra in (f"docs/patches/{CORE}.md", "docs/operations.md", "docs/patches/unrelated.md"):
+      with self.subTest(extra=extra), self.assertRaisesRegex(ApprovalError, "unauthorized"):
+        validate(paths | {extra})
+
   def test_version_update_restore_upstream_independent_selection_and_removal(self) -> None:
     # v1.0.0 is approved first.
     approved_catalog = {CORE: [self.core[0]], FEATURE: [self.approved_v1[0]]}
