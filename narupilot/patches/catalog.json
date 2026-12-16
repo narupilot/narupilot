@@ -812,6 +812,21 @@
           }
         }
       ]
+    },
+    {
+      "id": "hyundai-lead-display",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/hyundai-lead-display/1.0.0.patch",
+          "sha256": "6cd09db9eff4e0164ab1deb2c798dfbd32156830ffe5970ad574ff66720f5662",
+          "source_commit": "aece4f66fc502f3e57376e9ea8a6e97f8914d50b",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {

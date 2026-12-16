@@ -1,0 +1,171 @@
+from dataclasses import replace
+from math import inf, nan
+from unittest import TestCase
+
+from openpilot.selfdrive.car.hyundai_lead_display import MAX_AGE_NS, NO_TARGET_BITS, POSITION_MASK, Display, Lead, LeadDisplayProcessor, inspect_scc
+
+BASE = Lead(True, 12.37, 0.2, -2.0, 10)
+
+
+class TestLeadDisplay(TestCase):
+  def setUp(self):
+    self.proc = LeadDisplayProcessor()
+    self.proc.observe(0, BASE)
+
+  def test_prediction_and_resolution(self):
+    self.assertEqual(self.proc.sample(0), Display(124, -20, -2))
+    self.assertEqual(self.proc.sample(100_000_000), Display(122, -20, -2))
+    self.assertIsNone(self.proc.sample(MAX_AGE_NS + 1))
+    self.assertIsNone(self.proc.sample(-1))
+    self.assertIsNone(self.proc.sample(0, conflicting_target=True))
+
+  def test_loss_invalid_and_reacquisition(self):
+    for invalid in (replace(BASE, present=False), replace(BASE, speed=inf), replace(BASE, distance=nan),
+                    replace(BASE, lateral_left=-inf), replace(BASE, distance=0), replace(BASE, distance=204.6),
+                    replace(BASE, speed=239.4), replace(BASE, speed=-171), replace(BASE, lateral_left=-5.6)):
+      proc = LeadDisplayProcessor()
+      proc.observe(0, BASE)
+      proc.observe(1, invalid)
+      self.assertIsNone(proc.sample(1))
+      proc.observe(2, replace(BASE, lateral_left=0.5))
+      self.assertEqual(proc.sample(2), Display(124, -20, -5))
+      proc.observe(3, BASE, valid=False)
+      self.assertIsNone(proc.sample(3))
+
+  def test_out_of_order_and_prediction_overflow(self):
+    self.proc.observe(5, BASE)
+    self.proc.observe(4, BASE)
+    self.assertIsNone(self.proc.sample(5))
+    for d, v in [(204.5, 1), (0.1, -1)]:
+      proc = LeadDisplayProcessor()
+      proc.observe(0, replace(BASE, distance=d, speed=v))
+      self.assertIsNone(proc.sample(100_000_000))
+
+  def test_smoothing_and_switch(self):
+    self.proc.observe(50_000_000, replace(BASE, distance=12.27, lateral_left=0.26))
+    self.assertEqual(self.proc.sample(50_000_000), Display(123, -20, -2))
+    self.proc.observe(100_000_000, replace(BASE, lateral_left=0.5, track=11))
+    self.assertEqual(self.proc.sample(100_000_000), Display(124, -20, -5))
+    self.proc.observe(150_000_000, replace(BASE, lateral_left=-1.2, track=11, distance=7.31))
+    self.assertEqual(self.proc.sample(150_000_000), Display(73, -20, 12))
+
+  def test_rx_vectors_and_legacy_aliases(self):
+    # Original bytes 3..6, no checksum or vehicle identifiers.
+    for raw, expected in [('fef77f64', (2046, 2394, 0, 0)), ('1d203564', (29, 0, 0, 0))]:
+      data = bytes(3) + bytes.fromhex(raw) + bytes(25)
+      self.assertEqual(inspect_scc(data), expected)
+      self.assertEqual(data[6], 0x64)
+      self.assertEqual((data[5] >> 4) & 3, 3)
+    self.assertEqual(NO_TARGET_BITS, int.from_bytes(bytes.fromhex('fef77f64'), 'little') << 24)
+    with self.assertRaises(ValueError):
+      inspect_scc(bytes(8))
+
+  def test_field_boundaries_and_control_bits(self):
+    for d in (1, 2045):
+      for v in (-1700, -1, 0, 2393):
+        for y in (-456, -201, -200, -1, 0, 55):
+          bits = Display(d, v, y).position_bits
+          for raw in (bytes(range(32)), bytes([255]) * 32, bytes(32)):
+            data = bytearray(raw)
+            data[3:7] = (bits >> 24).to_bytes(4, "little")
+            self.assertEqual(inspect_scc(bytes(data)), (d, v, y, raw[13] >> 4 & 7))
+            self.assertEqual((int.from_bytes(raw, "little") ^ int.from_bytes(data, "little")) & ~POSITION_MASK, 0)
+    for bad in (Display(2046, 0, 0), Display(1, 2394, 0), Display(1, 0, 56), Display(0, 0, 0)):
+      with self.assertRaises(ValueError):
+        _ = bad.position_bits
+
+  def test_synthetic_replay_bus_isolation(self):
+    from types import SimpleNamespace as NS
+
+    from openpilot.tools.replay.hyundai_lead_display import replay
+
+    def event(t, kind, value):
+      return NS(logMonoTime=t, valid=True, which=lambda: kind, **{kind: value})
+
+    lead = NS(present=True, dRel=3.71, yRel=0.18, vRel=0.0, radarTrackId=5)
+    radar = NS(leadOne=lead, leadTwo=NS(**(vars(lead) | {"radarTrackId": 6, "dRel": 2.0})))
+    for bus in (0, 1, 2):
+      for state in range(8):
+        payload = bytearray(range(32))
+        payload[13] = state << 4
+        frame = NS(address=416, dat=bytes(payload), src=bus)
+        events = [event(0, "radarState", radar),
+                  event(1, "can", [frame, NS(address=416, dat=frame.dat, src=bus + 128)]),
+                  event(2, "sendcan", [frame]),
+                  event(3, "longitudinalPlan", NS(longitudinalPlanSource="lead1")),
+                  event(4, "sendcan", [frame]),
+                  event(5, "radarState", NS(leadOne=NS(**(vars(lead) | {"present": False})), leadTwo=lead)),
+                  event(6, "sendcan", [frame])]
+        counts, _ = replay(events, bus)
+        self.assertEqual((counts["rx"], counts["tx"], counts["mask_checks"], counts["preview"]), (1, 3, 3, 1))
+        self.assertEqual(frame.dat, bytes(payload))
+
+  def test_frame_comparison(self):
+    from types import SimpleNamespace as NS
+
+    from openpilot.tools.replay.hyundai_lead_display import path_y
+
+    self.assertEqual(path_y(NS(x=[0, 10, 20], y=[0, 1, 3]), 15), 2)
+    for xs in ([0, 0], [0, nan], [0, 1]):
+      self.assertIsNone(path_y(NS(x=xs, y=[0, 1]), 2))
+
+  def test_camera_cancel_and_ccnc_are_unchanged(self):
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+
+    from opendbc.car.hyundai.hyundaicanfd import create_acc_cancel
+    from opendbc.car.hyundai.values import HyundaiFlags
+    from opendbc.sunnypilot.car.hyundai.ccnc import create_ccnc_0x162
+
+    packer = Mock()
+    bus = NS(ECAN=1)
+    fields = dict.fromkeys(("COUNTER", "CHECKSUM", "NEW_SIGNAL_1", "MainMode_ACC", "ACCMode", "ZEROS_9",
+                            "CRUISE_STANDSTILL", "ZEROS_5", "DISTANCE_SETTING", "VSetDis"), 1)
+    for camera in (False, True):
+      flags = HyundaiFlags.CANFD_CAMERA_SCC.value if camera else HyundaiFlags.CANFD_LKA_STEER_MSG.value
+      create_acc_cancel(packer, NS(flags=flags), bus, fields)
+      name, _, values = packer.make_can_msg.call_args.args
+      self.assertEqual(name, "SCC_CONTROL")
+      self.assertEqual("NEW_SIGNAL_1" in values, camera)
+      self.assertEqual((values["ACCMode"], values["aReqRaw"], values["aReqValue"]), (4, 0, 0))
+      self.assertNotIn("ACC_ObjDist", values)
+    create_ccnc_0x162(packer, bus, {}, True, True, True, False, True, 12.3)
+    name, _, values = packer.make_can_msg.call_args.args
+    self.assertEqual(name, "CCNC_0x162")
+    self.assertEqual((values["LEAD"], values["LEAD_DISTANCE"], values["LEAD_LATERAL"]), (2, 12.3, 0))
+
+  def test_prediction_compensates_constant_motion_in_all_modes(self):
+    for mode in ("raw", "fixed", "adaptive"):
+      proc = LeadDisplayProcessor(mode)
+      for i in range(20):
+        proc.observe(i * 50_000_000, replace(BASE, distance=20 - i / 10))
+        self.assertEqual(proc.sample(i * 50_000_000 + 50_000_000), Display(199 - i, -20, -2))
+
+  def test_adaptive_response_and_loss(self):
+    positions = {}
+    for mode in ("raw", "fixed", "adaptive"):
+      proc = LeadDisplayProcessor(mode)
+      proc.observe(0, Lead(True, 10, 0, 0, -1))
+      proc.observe(50_000_000, Lead(True, 11, 0.6, 0, -1))
+      positions[mode] = proc.sample(50_000_000)
+      proc.observe(100_000_000, Lead(False, 204.6, 0, 239.4, -1))
+      self.assertIsNone(proc.sample(100_000_000))
+      proc.observe(150_000_000, Lead(True, 10.5, 0.1, 0, -1))
+      self.assertEqual(proc.sample(150_000_000), Display(105, 0, -1))
+    fixed, adaptive, raw = positions["fixed"], positions["adaptive"], positions["raw"]
+    assert fixed and adaptive and raw
+    self.assertTrue(fixed.distance_dm < adaptive.distance_dm <= raw.distance_dm)
+    self.assertTrue(fixed.right_dm > adaptive.right_dm >= raw.right_dm)
+
+  def test_display_rejects_quiet_jitter_but_follows_motion(self):
+    proc = LeadDisplayProcessor()
+    proc.observe(0, Lead(True, 15, 0, 0, 4))
+    for i in range(1, 11):
+      sign = (-1) ** i
+      proc.observe(i * 50_000_000, Lead(True, 15 + sign * 0.06, sign * 0.06, 0, 4))
+      self.assertEqual(proc.sample(i * 50_000_000), Display(150, 0, 0))
+    proc.observe(550_000_000, Lead(True, 16, 0.5, 0, 4))
+    moved = proc.sample(550_000_000)
+    assert moved is not None
+    self.assertGreaterEqual(moved.distance_dm, 156)
+    self.assertLessEqual(moved.right_dm, -4)

@@ -6,6 +6,8 @@
 
 ## 제품 패치
 
+- [hyundai-lead-display — 현대·기아 선행차 표시 오프라인 검증](hyundai-lead-display.md)
+
 - [mirror — 인증된 로컬 영상 송출](mirror.md)
 - [jetlink — 외부 주행 모델 연동](jetlink.md)
 - [0001-branding — narupilot UI 워드마크](0001-branding.md)
