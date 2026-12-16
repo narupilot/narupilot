@@ -90,7 +90,7 @@ Staging intake와 accepted-baseline rebuild는 비취소 `queue: max` lifecycle 
 
 ## 통합과 채널 배포
 
-새 staging 기준선을 받은 뒤 upstream, dev-source, stable 후보를 검증합니다. dev-source 후보는 해당 staging 기준에서 최신 검증된 `dev.series`와 그 정확한 카탈로그·패치 바이트를 사용합니다. main-source 변경이나 자체 재빌드가 dev-source의 패치 선택을 이전 상태로 되돌리거나 dev-source 전용 패치를 잃게 해서는 안 됩니다. stable 후보는 `main-source`의 `stable.series`와 승인된 버전만 사용하며 dev-source 전용 변경을 가져오지 않습니다. 두 채널은 각자의 패치 집합, 제품 후보, Linux CI, ARM64/AGNOS 빌드, 회귀 검사, 산출물 provenance와 체크섬을 독립적으로 검증합니다.
+새 staging 기준선을 받을 때 upstream과 선택된 채널의 후보를 검증합니다. 보호된 staging 워크플로의 `intake_channels`는 현재 `dev`입니다. 예약·수동 수용 모두 같은 원장과 검증 절차를 거치며 Stable 후보 생성과 게시를 중단합니다. Stable 수용 재개는 별도 승인과 운영 PR로 `both`를 명시해야 합니다. 실행자가 채널을 선택하거나 검사를 생략할 수 없습니다. dev-source 후보는 해당 staging 기준에서 최신 검증된 `dev.series`와 그 정확한 카탈로그·패치 바이트를 사용합니다. main-source 변경이나 자체 재빌드가 dev-source의 패치 선택을 이전 상태로 되돌리거나 dev-source 전용 패치를 잃게 해서는 안 됩니다. stable 후보는 `main-source`의 `stable.series`와 승인된 버전만 사용하며 dev-source 전용 변경을 가져오지 않습니다. 두 채널은 각자의 패치 집합, 제품 후보, Linux CI, ARM64/AGNOS 빌드, 회귀 검사, 산출물 provenance와 체크섬을 독립적으로 검증합니다.
 
 - 공통 staging 메타데이터·원본 계보·원장 검증이 실패하면 두 채널을 막습니다.
 - 공통 검증 후 한 채널의 패치·빌드·테스트 실패가 다른 채널의 독립 성공을 막지 않습니다.

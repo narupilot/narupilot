@@ -63,6 +63,24 @@
       "adapter_sha256": "e93e68f5f9957334a25efa744a99f3edc697f4a02b366f2b9d590d34e0167b8d",
       "official_sha256": "a8e2cd77c0bc76580c6f9c01f24ccadf8494ef6706d968aaa8e06be0f1808aaf",
       "integrated_sha256": "33d4d8d7f146e656569d4e4758ecae620474ada64df7841399baac5ad365609b"
+    },
+    {
+      "patch": "jetlink@1.1.3",
+      "patch_sha256": "a0f1b580f639bd17bc3c9858f27aaa528c38b9430b25346cf29c2ba71bcd20eb",
+      "sdk_commit": "2a7b0bac4e38672a962ccd1644d4932ef8b732ee",
+      "package_sha256": "11d40ac6d98b39c68e0bdc9c04fe8f15da0938e49d1c75b31b97d223575b4d86",
+      "adapter_sha256": "e93e68f5f9957334a25efa744a99f3edc697f4a02b366f2b9d590d34e0167b8d",
+      "official_sha256": "a8e2cd77c0bc76580c6f9c01f24ccadf8494ef6706d968aaa8e06be0f1808aaf",
+      "integrated_sha256": "33d4d8d7f146e656569d4e4758ecae620474ada64df7841399baac5ad365609b"
+    },
+    {
+      "patch": "jetlink@1.1.3",
+      "patch_sha256": "a0f1b580f639bd17bc3c9858f27aaa528c38b9430b25346cf29c2ba71bcd20eb",
+      "sdk_commit": "2a7b0bac4e38672a962ccd1644d4932ef8b732ee",
+      "package_sha256": "11d40ac6d98b39c68e0bdc9c04fe8f15da0938e49d1c75b31b97d223575b4d86",
+      "adapter_sha256": "e93e68f5f9957334a25efa744a99f3edc697f4a02b366f2b9d590d34e0167b8d",
+      "official_sha256": "1f25399caa2b96726e0f1edd3787235d591a5c6380865d2fa937c7421b6f243c",
+      "integrated_sha256": "dd1b0185966d8a201583cd9f59fa8eec78b069771bcba4f9210efbb707378252"
     }
   ]
 }

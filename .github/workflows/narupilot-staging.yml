@@ -36,6 +36,9 @@ jobs:
       source_sha: ${{ steps.intake.outputs.source_sha }}
       staging_version: ${{ steps.intake.outputs.staging_version }}
       dev_patch_sha: ${{ steps.intake.outputs.dev_patch_sha }}
+      # Protected policy for both scheduled and manual intake. Only an explicit
+      # "both" permits Stable. Dispatch and candidate inputs cannot override it.
+      intake_channels: dev
       do_publish: ${{ steps.intake.outputs.do_publish }}
       needs_push: ${{ steps.intake.outputs.needs_push }}
     steps:
@@ -130,7 +133,7 @@ jobs:
             echo "- origin/upstream before intake: \`$mirror_before\`"
             echo "- Upstream mirror update required: \`$([[ "$source_sha" != "$mirror_before" ]] && echo true || echo false)\`"
             echo "- comma four real-device validation: not performed; no device-test claim is made."
-            echo "- Channel candidates: enabled (dev/stable jobs are independent)"
+            echo "- Channel candidates follow the protected intake_channels policy"
             echo "- Hugging Face: no access or writes"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -368,6 +371,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.outputs.intake_channels == 'both' &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
       needs.record-accepted-staging-baseline.result == 'success' &&
@@ -520,6 +524,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main-source' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.accept-staging-source.outputs.intake_channels == 'both' &&
       needs.accept-staging-source.result == 'success' &&
       needs.update-upstream-source.result == 'success' &&
       needs.stable-channel.result == 'success' &&
