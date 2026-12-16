@@ -439,6 +439,18 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.3.7",
+          "file": "versions/steering-angle-source/1.3.7.patch",
+          "sha256": "b5691619119f9092d78ccc7eeb6ebeeac946e1bf3c31137d6b8d12f58dccaebe",
+          "source_commit": "dbd17645b994d446c8977c2b809a69cbf1258fe7",
+          "depends_on": [
+            "vehicle-ui@1.3.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -665,6 +677,19 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.1.2",
+          "file": "versions/jetlink/1.1.2.patch",
+          "sha256": "b1d5daae756393cbbb1aa84b4a8c33be7a83e635c90d68c3b6bcb9a4b1ebbc9d",
+          "source_commit": "26cc60ecc523eef38a0a270ce756a6bd7d04f7da",
+          "depends_on": [
+            "vehicle-ui@1.3.1",
+            "steering-angle-source@1.3.7"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -806,6 +831,20 @@
             "vehicle-ui@1.3.1",
             "steering-angle-source@1.3.6",
             "jetlink@1.1.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.10",
+          "file": "versions/mirror/1.0.10.patch",
+          "sha256": "6fefdd6d7fc112a483d4f13cd1abfd8feb136b4b34cb993399f1a8e826962c6e",
+          "source_commit": "df7ede606a6ffa8b1d0202c7cc557395e06533a4",
+          "depends_on": [
+            "vehicle-ui@1.3.1",
+            "steering-angle-source@1.3.7",
+            "jetlink@1.1.2"
           ],
           "approval": {
             "status": "experimental"

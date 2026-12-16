@@ -21,6 +21,11 @@ def is_hyundai_steering_angle_car(car_params) -> bool:
           and car_params.steerControlType == car.CarParams.SteerControlType.torque)
 
 
+def _valid_mdps_angle(angle: float) -> bool:
+  # Signed 0.1 degree signal. Positive 0x7ffe/0x7fff are not measurements.
+  return math.isfinite(angle) and -3276.8 <= angle <= 3276.5
+
+
 def read_mdps_angle(car_interface, now_nanos: int) -> tuple[float | None, int]:
   """Read the already checksum/counter-checked MDPS frame without adding a CAN check."""
   parser = car_interface.can_parsers.get(Bus.pt)
@@ -30,7 +35,7 @@ def read_mdps_angle(car_interface, now_nanos: int) -> tuple[float | None, int]:
   stamp = parser.ts_nanos.get("MDPS", {}).get(signal, 0)
   angle = parser.vl.get("MDPS", {}).get(signal)
   if (not stamp or not 0 <= now_nanos - stamp <= MAX_SAMPLE_AGE_NS
-      or angle is None or not math.isfinite(angle) or not -3276.8 <= angle <= 3276.5):
+      or angle is None or not _valid_mdps_angle(angle)):
     return None, 0
   return float(angle), stamp
 
@@ -66,9 +71,11 @@ class MdpsAngleSelector:
       self._fail()
       return None
 
-    valid = (angle is not None and math.isfinite(angle) and -3276.8 <= angle <= 3276.5
-             and stamp > 0 and state.canValid and not state.steerFaultTemporary and not state.steerFaultPermanent)
-    if not valid or (not self.ready and state.steeringPressed):
+    # EPS faults already inhibit lateral control in controlsd. They do not by
+    # themselves make an independently valid angle stale or corrupt.
+    blocked = state.steerFaultTemporary or state.steerFaultPermanent or state.steeringPressed
+    if (angle is None or not _valid_mdps_angle(angle) or stamp <= 0 or not state.canValid
+        or (not self.ready and blocked)):
       if self.ready:
         self._fail()
       else:
@@ -108,7 +115,7 @@ class EngagementMdpsSelector:
   """Prepare MDPS in the background; commit preferences only while lateral is inactive.
 
   The stationary MDPS stability check, sensor bounds and fault checks are retained.
-  A failed selected source during lateral control remains a route fault.
+  Only independent feedback failure during active or unknown control latches.
   """
   def __init__(self):
     self.candidate = MdpsAngleSelector(True)
@@ -150,7 +157,7 @@ class EngagementMdpsSelector:
     if inactive:
       if not requested:
         self.selected = False
-      elif measurement is not None:
+      elif measurement is not None and not state.steerFaultTemporary and not state.steerFaultPermanent:
         self.selected = True
         self.ever_selected = True
 
