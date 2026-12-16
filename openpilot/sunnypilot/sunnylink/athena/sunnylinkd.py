@@ -66,6 +66,7 @@ BLOCKED_PARAMS = {
   "IsOffroad",  # Manager-owned state, not a remote setting
   "IsEngaged",  # Manager-owned state, not a remote setting
   "NarupilotMdpsRoute",  # Route-owned state, not a remote setting
+  "LiveParametersMdpsV1",  # Local sensor learning, not a remote setting
   "OnroadCycleRequested",      # Prevent remote cycle trigger
   "ParamsVersion",         # Device-managed version counter
 }

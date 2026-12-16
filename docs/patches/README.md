@@ -6,6 +6,7 @@
 
 ## 제품 패치
 
+- [steering-delay — 조향 지연 선택](steering-delay.md)
 - [mirror — 인증된 로컬 영상 송출](mirror.md)
 - [jetlink — 외부 주행 모델 연동](jetlink.md)
 - [0001-branding — narupilot UI 워드마크](0001-branding.md)

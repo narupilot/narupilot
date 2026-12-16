@@ -451,6 +451,18 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.3.8",
+          "file": "versions/steering-angle-source/1.3.8.patch",
+          "sha256": "a10f556453c3dc242b73082c238b5711913333aaad9ef8dce7d9ea35e8739ac0",
+          "source_commit": "ca1233c166c082a1fa89f40560f225f3942062f7",
+          "depends_on": [
+            "vehicle-ui@1.3.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -703,6 +715,19 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.1.4",
+          "file": "versions/jetlink/1.1.4.patch",
+          "sha256": "e965f88301bb57f273d453211bd29ff6f0bc67837ad23536cc89ba66074ab3f5",
+          "source_commit": "aa4c936f11f7a7d9453420012c6665884763d93d",
+          "depends_on": [
+            "vehicle-ui@1.3.1",
+            "steering-angle-source@1.3.8"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -873,6 +898,35 @@
             "steering-angle-source@1.3.7",
             "jetlink@1.1.3"
           ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.12",
+          "file": "versions/mirror/1.0.12.patch",
+          "sha256": "c9001d7e201fc46293bc46b58d34db873b9821ed6f2e4138a8142ac623a39875",
+          "source_commit": "42b888d3cff0f9bf35b2caca8fd4604f446408b3",
+          "depends_on": [
+            "vehicle-ui@1.3.1",
+            "steering-angle-source@1.3.8",
+            "jetlink@1.1.4"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "steering-delay",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/steering-delay/1.0.0.patch",
+          "sha256": "959a5db06adb5e184b443e1ce3cf2916c9006a8efbba381280f67dab58c0fc75",
+          "source_commit": "cf7948922abd12d2937620abec04b9ed7e650005",
+          "depends_on": [],
           "approval": {
             "status": "experimental"
           }

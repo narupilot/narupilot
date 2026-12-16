@@ -1,0 +1,261 @@
+From cf7948922abd12d2937620abec04b9ed7e650005 Mon Sep 17 00:00:00 2001
+From: SangUk Lee <dltkddnr04@icloud.com>
+Date: Thu, 17 Dec 2026 02:55:51 +0900
+Subject: [PATCH] narupilot steering-delay@1.0.0
+
+---
+ openpilot/selfdrive/controls/controlsd.py     |  2 +-
+ openpilot/selfdrive/locationd/lagd.py         |  8 +-
+ .../selfdrive/locationd/test/test_lagd.py     | 12 +++
+ openpilot/sunnypilot/livedelay/helpers.py     |  9 +--
+ openpilot/sunnypilot/livedelay/lagd_toggle.py | 24 +++---
+ .../livedelay/tests/test_lagd_toggle.py       | 79 +++++++++++++++++++
+ openpilot/sunnypilot/modeld_v2/modeld.py      |  2 +-
+ .../selfdrive/controls/controlsd_ext.py       |  4 -
+ 8 files changed, 114 insertions(+), 26 deletions(-)
+ create mode 100644 openpilot/sunnypilot/livedelay/tests/test_lagd_toggle.py
+
+diff --git a/openpilot/selfdrive/controls/controlsd.py b/openpilot/selfdrive/controls/controlsd.py
+index 3936aad5f2ac8fb28e7a6f226b8a1cbac0fe1fa5..ec65607008e838017841e121eb0128d84a8de332 100755
+--- a/openpilot/selfdrive/controls/controlsd.py
++++ b/openpilot/selfdrive/controls/controlsd.py
+@@ -102,7 +102,7 @@ class Controls(ControlsExt):
+ 
+       self.LaC.extension.update_model_v2(self.sm['modelV2'])
+ 
+-      self.LaC.extension.update_lateral_lag(self.lat_delay)
++      self.LaC.extension.update_lateral_lag(self.sm["lateralDelay"].lateralDelay)
+ 
+     long_plan = self.sm['longitudinalPlan']
+     model_v2 = self.sm['modelV2']
+diff --git a/openpilot/selfdrive/locationd/lagd.py b/openpilot/selfdrive/locationd/lagd.py
+index c80a18db16a380883618d92826dc19f08c21f9bf..602498ddf45d3c02ba4b6a750a91104de728fa4f 100755
+--- a/openpilot/selfdrive/locationd/lagd.py
++++ b/openpilot/selfdrive/locationd/lagd.py
+@@ -416,11 +416,13 @@ def main():
+     if sm.frame % 5 == 0:
+       lag_learner.update_estimate()
+       lag_msg = lag_learner.get_msg(sm.all_checks(), DEBUG)
+-      lag_msg_dat = lag_msg.to_bytes()
+-      pm.send('lateralDelay', lag_msg_dat)
+ 
+       if sm.frame % 1200 == 0: # cache every 60 seconds
+-        params.put("LiveDelay", lag_msg_dat)
++        params.put("LiveDelay", lag_msg.as_reader().as_builder().to_bytes())
+ 
+       if sm.frame % 60 == 0:  # read from and write to params every 3 seconds
+         lagd_toggle.update(lag_msg)
++
++      # Keep the estimator result in LiveDelay; publish the selected delay to consumers.
++      lag_msg.lateralDelay.lateralDelay = lagd_toggle.selected_delay(lag_msg)
++      pm.send('lateralDelay', lag_msg.to_bytes())
+diff --git a/openpilot/selfdrive/locationd/test/test_lagd.py b/openpilot/selfdrive/locationd/test/test_lagd.py
+index 4201dfd572aa64d4057c2c3491400f9e39181a98..e8a2be70e2fdd2bbdcc8cef8585c8b0f03d6a20b 100644
+--- a/openpilot/selfdrive/locationd/test/test_lagd.py
++++ b/openpilot/selfdrive/locationd/test/test_lagd.py
+@@ -2,6 +2,7 @@ import random
+ import numpy as np
+ import time
+ import unittest
++from unittest.mock import patch
+ 
+ from openpilot.common.test import OpenpilotTestCase
+ from openpilot.common.parameterized import parameterized
+@@ -115,6 +116,17 @@ class TestLagd(OpenpilotTestCase):
+     assert msg.lateralDelay.validBlocks == 0
+     assert msg.lateralDelay.calPerc == 0
+ 
++  def test_invalid_estimates_publish_initial_delay(self):
++    estimator = LateralLagEstimator(get_test_car_params(), DT)
++    estimator.block_avg.valid_blocks = estimator.min_valid_block_count
++    for mean, std, status in [(0.4, 0.2, 'invalid'), (float('nan'), 0.0, 'unestimated'),
++                              (0.4, float('nan'), 'unestimated')]:
++      with patch.object(estimator.block_avg, 'get', return_value=(mean, std, mean, std)):
++        msg = estimator.get_msg(False)
++      assert not msg.valid
++      assert msg.lateralDelay.status == status
++      assert np.isclose(msg.lateralDelay.lateralDelay, estimator.initial_lag)
++
+   @parameterized.expand([LAGD_MIN_LAG_FRAMES, (LAGD_MIN_LAG_FRAMES + LAGD_MAX_LAG_FRAMES) // 2, LAGD_MAX_LAG_FRAMES - 2],
+                         ids=lambda lag_frames: f"lag_frames_{lag_frames}")
+   def test_estimator_basics(self, lag_frames):
+diff --git a/openpilot/sunnypilot/livedelay/helpers.py b/openpilot/sunnypilot/livedelay/helpers.py
+index 7b36b57af1d4414f81529940dc042eef80e3a9fc..c050c3420d434355253ab627beb290c88c6c651b 100644
+--- a/openpilot/sunnypilot/livedelay/helpers.py
++++ b/openpilot/sunnypilot/livedelay/helpers.py
+@@ -8,10 +8,5 @@ from openpilot.common.params import Params
+ 
+ 
+ def get_lat_delay(params: Params, stock_lat_delay: float) -> float:
+-# live learning on: use what lagd publishes.
+-# off: use the fixed steerActuatorDelay + software delay sum that LagdToggle caches.
+-
+-  if params.get_bool("LagdToggle"):
+-    return stock_lat_delay
+-
+-  return float(params.get("LagdValueCache", return_default=True))
++  # lagd publishes the selected delay for all consumers.
++  return stock_lat_delay
+diff --git a/openpilot/sunnypilot/livedelay/lagd_toggle.py b/openpilot/sunnypilot/livedelay/lagd_toggle.py
+index a617aaa4c66a735917e329aeb6b7f0ba72d31fa1..81d4df2e4fce8517470f291c12de1a5f47fefbe8 100644
+--- a/openpilot/sunnypilot/livedelay/lagd_toggle.py
++++ b/openpilot/sunnypilot/livedelay/lagd_toggle.py
+@@ -4,6 +4,8 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
+ This file is part of sunnypilot and is licensed under the MIT License.
+ See the LICENSE.md file in the root directory for more details.
+ """
++import math
++
+ from openpilot.cereal import log
+ 
+ from opendbc.car import structs
+@@ -23,16 +25,18 @@ class LagdToggle:
+     self.lagd_toggle = self.params.get_bool("LagdToggle")
+     self.software_delay = self.params.get("LagdToggleDelay", return_default=True)
+ 
++  def selected_delay(self, lag_msg: log.LateralDelay) -> float:
++    if self.lagd_toggle:
++      # get_msg has already applied the estimator's status and bounds.
++      lag = lag_msg.lateralDelay.lateralDelay
++      return lag if lag_msg.valid and math.isfinite(lag) else self.CP.steerActuatorDelay + 0.2
++    # Match the existing settings range and default if a stored value is corrupt.
++    delay = self.software_delay
++    if not isinstance(delay, (float, int)) or not 0.05 <= delay <= 0.5:
++      delay = 0.2
++    return self.CP.steerActuatorDelay + delay
++
+   def update(self, lag_msg: log.LateralDelay) -> None:
+     self.read_params()
+-
+-    if not self.lagd_toggle:
+-      steer_actuator_delay = self.CP.steerActuatorDelay
+-      delay = self.software_delay
+-      self.lag = (steer_actuator_delay + delay)
+-      self.params.put("LagdValueCache", self.lag)
+-      return
+-
+-    lateral_delay = lag_msg.lateralDelay.lateralDelay
+-    self.lag = lateral_delay
++    self.lag = self.selected_delay(lag_msg)
+     self.params.put("LagdValueCache", self.lag)
+diff --git a/openpilot/sunnypilot/livedelay/tests/test_lagd_toggle.py b/openpilot/sunnypilot/livedelay/tests/test_lagd_toggle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c150fe663ad03aa827d0d93e871f16e28b89df64
+--- /dev/null
++++ b/openpilot/sunnypilot/livedelay/tests/test_lagd_toggle.py
+@@ -0,0 +1,79 @@
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
++from openpilot.sunnypilot.livedelay.lagd_toggle import LagdToggle
++
++
++def test_selected_delay_and_cache_follow_toggle():
++  params = Mock()
++  params.get_bool.return_value = True
++  params.get.return_value = 0.25
++  cp = SimpleNamespace(steerActuatorDelay=0.15)
++  msg = SimpleNamespace(valid=True, lateralDelay=SimpleNamespace(lateralDelay=0.33))
++
++  with patch('openpilot.sunnypilot.livedelay.lagd_toggle.Params', return_value=params):
++    toggle = LagdToggle(cp)
++    assert toggle.selected_delay(msg) == 0.33
++    toggle.update(msg)
++    params.put.assert_called_with('LagdValueCache', 0.33)
++
++    params.get_bool.return_value = False
++    toggle.update(msg)
++    assert abs(toggle.selected_delay(msg) - 0.40) < 1e-9
++    params.put.assert_called_with('LagdValueCache', toggle.selected_delay(msg))
++    assert msg.lateralDelay.lateralDelay == 0.33
++
++    params.get.return_value = 0.30
++    toggle.update(msg)
++    assert abs(toggle.selected_delay(msg) - 0.45) < 1e-9
++
++    params.get_bool.return_value = True
++    toggle.update(msg)
++    assert toggle.selected_delay(msg) == 0.33
++
++
++def test_consumer_uses_published_delay_without_reading_cache():
++  params = Mock()
++  assert get_lat_delay(params, 0.31) == 0.31
++  params.assert_not_called()
++  params.get.assert_not_called()
++  params.get_bool.assert_not_called()
++
++
++def test_manual_initialization_ignores_stale_learned_cache():
++  params = Mock()
++  params.get_bool.return_value = False
++  params.get.return_value = 0.2
++  cp = SimpleNamespace(steerActuatorDelay=0.12)
++  msg = SimpleNamespace(valid=True, lateralDelay=SimpleNamespace(lateralDelay=0.55))
++
++  with patch('openpilot.sunnypilot.livedelay.lagd_toggle.Params', return_value=params):
++    toggle = LagdToggle(cp)
++    assert abs(toggle.selected_delay(msg) - 0.32) < 1e-9
++    params.get.assert_called_once_with('LagdToggleDelay', return_default=True)
++    params.get_bool.return_value = True
++    toggle.update(msg)
++    assert toggle.selected_delay(msg) == 0.55
++
++
++def test_invalid_manual_setting_uses_existing_software_default():
++  params = Mock()
++  params.get_bool.return_value = False
++  msg = SimpleNamespace(valid=True, lateralDelay=SimpleNamespace(lateralDelay=0.55))
++  with patch('openpilot.sunnypilot.livedelay.lagd_toggle.Params', return_value=params):
++    for delay in (None, float("nan"), float("inf"), -1.0):
++      params.get.return_value = delay
++      toggle = LagdToggle(SimpleNamespace(steerActuatorDelay=0.12))
++      assert toggle.selected_delay(msg) == 0.32
++
++
++def test_invalid_event_keeps_its_validity_and_uses_the_estimator_default():
++  params = Mock()
++  params.get_bool.return_value = True
++  with patch('openpilot.sunnypilot.livedelay.lagd_toggle.Params', return_value=params):
++    toggle = LagdToggle(SimpleNamespace(steerActuatorDelay=0.12))
++    for valid, lag in ((False, 0.4), (True, float("nan"))):
++      msg = SimpleNamespace(valid=valid, lateralDelay=SimpleNamespace(lateralDelay=lag))
++      assert toggle.selected_delay(msg) == 0.32
++      assert msg.valid == valid
+diff --git a/openpilot/sunnypilot/modeld_v2/modeld.py b/openpilot/sunnypilot/modeld_v2/modeld.py
+index 6897033de31e7b662ed129295bb7da072f1b17da..88517a680c999de29c356cb72281fc7de28613b7 100755
+--- a/openpilot/sunnypilot/modeld_v2/modeld.py
++++ b/openpilot/sunnypilot/modeld_v2/modeld.py
+@@ -426,8 +426,8 @@ def main(demo=False):
+     is_rhd = sm["driverMonitoringState"].isRHD
+     frame_id = sm["narrowRoadCameraState"].frameId
+     v_ego = max(sm["carState"].vEgo, 0.)
++    model.lat_delay = get_lat_delay(params, sm["lateralDelay"].lateralDelay)
+     if sm.frame % 60 == 0:
+-      model.lat_delay = get_lat_delay(params, sm["lateralDelay"].lateralDelay)
+       model.PLANPLUS_CONTROL = params.get("PlanplusControl", return_default=True)
+       camera_offset_helper.load_offset(params)
+       blendful_enabled = params.get_bool("Blendful")
+diff --git a/openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py b/openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py
+index d60766a6731b58c8105b4dd4e2caa81652d7925a..e1606b19cb5042a0ed33207f4f7d1c9713f8cb27 100644
+--- a/openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py
++++ b/openpilot/sunnypilot/selfdrive/controls/controlsd_ext.py
+@@ -13,7 +13,6 @@ from opendbc.car import structs
+ from openpilot.common.params import Params
+ from openpilot.common.swaglog import cloudlog
+ from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
+-from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
+ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
+ from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import BlinkerPauseLateral
+ from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
+@@ -46,9 +45,6 @@ class ControlsExt(ModelStateBase):
+     if time.monotonic() - self._param_update_time > PARAMS_UPDATE_PERIOD:
+       self.blinker_pause_lateral.get_params()
+ 
+-      if self.CP.lateralTuning.which() == 'torque':
+-        self.lat_delay = get_lat_delay(self.params, sm["lateralDelay"].lateralDelay)
+-
+       self._param_update_time = time.monotonic()
+ 
+   def get_lat_active(self, sm: messaging.SubMaster) -> bool:
