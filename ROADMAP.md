@@ -6,6 +6,8 @@
 
 ## 제품 개발
 
+- [x] 2026-12-16 [Stable 승인 #146](https://github.com/narupilot/narupilot/pull/146) 및 [게시 #148](https://github.com/narupilot/narupilot/pull/148). `0001-branding@1.1.0`, `vehicle-ui@1.3.1`, `software-update-ui@1.0.2`를 [일반 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-stable-a1a85a5588002f4f264bc52ef393242148cd92ff)와 [설치용 main](https://github.com/narupilot/narupilot/commit/6f877a41ad64113b9943c077253b92d64f411022)에 반영했습니다. MDPS 선택·JetLink·Mirror는 Dev에 유지했습니다. 실기기 검증은 수행하지 않았습니다.
+
 - [x] [Gen5W 82357fb](https://github.com/narupilot/mirror/commit/82357fb2a6ee5198c0346a8efe0b0f9384a76987) ARMv7 preview.2의 [보호 서명](https://github.com/narupilot/mirror/actions/runs/49514588705), APK·Manager·USB 동일성 및 [API 19 x86 합성 영상 전환·복구](https://github.com/narupilot/mirror/actions/runs/49510291750/attempts/2) 확인
 - [x] [Mirror 송신기 1.0.3 Dev 소스 병합](https://github.com/narupilot/narupilot/pull/124) 및 [Linux CI](https://github.com/narupilot/narupilot/actions/runs/49521002578) 통과. [공식 staging 역행 3건 조사](docs/operations.md#2026-12-15-staging-역행-검토)
 - [x] [검토 결정 #127](https://github.com/narupilot/narupilot/pull/127)과 [게시 PR #128](https://github.com/narupilot/narupilot/pull/128) 병합. [Mirror 1.0.3 Dev 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-dev-139722508770ea3b2982940abb919e57cc0c78c0)와 [설치 ref 86210562](https://github.com/narupilot/narupilot/commit/8621056248a8acf5f659ab0cdb5e196c861f5762) 트리 검증 완료. 실기기 시험은 미수행

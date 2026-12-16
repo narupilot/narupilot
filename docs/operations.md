@@ -128,6 +128,15 @@ ARM64 산출물에는 기본 주행·운전자 모니터링과 해상도별 영�
 
 이번 cutover 전에 저장소 소유자가 구형 `dev-prebuilt`/`main-prebuilt`를 대상으로 하는 설치 기기가 없음을 확인했습니다. 이에 따라 구형 ref 호환성을 남기지 않고 `dev`/`main`을 새 배포 ref로 사용합니다. 이후 구형 ref를 다시 사용하는 배포가 생기면 기기 보유 여부와 대상 전환을 확인하기 전에는 ref를 제거하지 않습니다. 공식 설치 서비스의 HTTP 응답 및 바이너리 설정 확인은 실제 기기 설치·업데이트·롤백 검증과 구분하며, 이번 작업에서는 실기기 검증을 수행하지 않습니다.
 
+### 2026-12-16 Stable UI 게시 기록
+
+[승인 #146](https://github.com/narupilot/narupilot/pull/146) 이후 [Dev 목록 동기화 #147](https://github.com/narupilot/narupilot/pull/147)로 문서 참조가 이동해 첫 실행이 중단됐습니다. 이때 승인 목록과 게시 전 제품 트리가 달라 복구 검사도 실패했습니다. 두 참조가 확정된 뒤 [승인 기준선 재빌드](https://github.com/narupilot/narupilot/actions/runs/49694003139)로 Linux와 ARM64/AGNOS 검증을 통과하고 [#148](https://github.com/narupilot/narupilot/pull/148)을 일반 병합했습니다.
+
+- 원본 `3c60e59e` → 후보 `a1a85a55` → 소스 병합 `2cdce190` → 설치용 `main`의 `6f877a41`
+- [Release 484141943](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-stable-a1a85a5588002f4f264bc52ef393242148cd92ff)의 `prebuilt.tar.gz` SHA-256은 `30776742a333ff4e5aadf2ad83f7ca8aa73124287e2c8e592ffc4ee69968def4`입니다. 실기기 상태는 `not_performed`입니다.
+
+공개 파일 3개의 SHA-256 및 출처 증명과 설치 트리를 대조했습니다. [게시 후 복구 검사](https://github.com/narupilot/narupilot/actions/runs/49696101886)도 추가 게시 없이 성공했습니다.
+
 ## 장애 대응
 
 | 실패 | 대응 |
