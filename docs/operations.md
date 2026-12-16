@@ -5,7 +5,7 @@
 ## 신뢰 경계와 현재 차단
 
 - staging 수용, 기준선 재빌드와 쓰기 권한을 가진 workflow는 GitHub의 `main-source`에서만 실행합니다. `narupilot-automation` environment의 `NARUPILOT_AUTOMATION_TOKEN`은 신뢰된 main-source job에서 필요한 ref/tag 쓰기에만 사용합니다.
-- 예약·수동 staging intake는 같은 workflow 경로를 사용합니다. 수동 실행은 현재 staging SHA 일치만 확인합니다. 임의 source SHA, 패치 집합, 채널·대상 ref 또는 검증 생략 값을 입력할 수 없습니다.
+- 예약·수동 staging intake는 같은 workflow 경로를 사용합니다. [채널 선택 정책](upstream-policy.md)에 따라 현재 Dev만 게시합니다. 동결 중에는 별도 Stable 재빌드·승인 작업을 실행하지 않습니다. 수동 실행은 현재 staging SHA 일치만 확인합니다. 임의 source SHA, 패치 집합, 채널·대상 ref 또는 검증 생략 값을 입력할 수 없습니다.
 - 실패, 취소, 필수 검증 누락, 입력 경쟁 변경은 게시 실패로 처리합니다. 기존 정상 source ref와 artifact를 유지하고, 보호 규칙 완화나 force push를 사용하지 않습니다.
 - 채널별 자동 검증이 통과하면 해당 `dev` 또는 `main` 배포 ref와 공개 릴리스를 갱신합니다. provenance는 실기기 검증을 수행하지 않았음을 `device_validation_status: not_performed`로 표시하며, CI 성공을 실기기 시험으로 표현하지 않습니다.
 

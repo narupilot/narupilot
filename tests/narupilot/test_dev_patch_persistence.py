@@ -26,6 +26,18 @@ class DevPatchPersistenceTests(unittest.TestCase):
     self.assertIn(r"grep -Eq '^narupilot/patches/(catalog\.json|stable\.series|versions/)'", workflow)
     self.assertNotIn("grep -q '^narupilot/patches/'", workflow)
 
+  def test_staging_stable_requires_trusted_opt_in(self) -> None:
+    workflow = (ROOT / ".github/workflows/narupilot-staging.yml").read_text(encoding="utf-8")
+    intake = job_block("narupilot-staging.yml", "accept-staging-source", "update-upstream-source")
+    self.assertRegex(intake, r"(?m)^      intake_channels: (dev|both)$")
+    self.assertNotIn("intake_channels", workflow.split("jobs:", 1)[0])
+    guard = "needs.accept-staging-source.outputs.intake_channels == 'both' &&"
+    for name in ("stable-channel", "publish-stable-source", "dev-channel", "publish-dev-source"):
+      condition = workflow.split(f"\n  {name}:\n", 1)[1].split("    if: >-\n", 1)[1]
+      condition = re.split(r"\n    \S", condition, maxsplit=1)[0]
+      self.assertEqual(guard in condition, "stable" in name)
+      self.assertIn("needs.accept-staging-source.result == 'success'", condition)
+
   def test_staging_intake_captures_and_passes_exact_dev_commit(self) -> None:
     workflow = (ROOT / ".github/workflows/narupilot-staging.yml").read_text(encoding="utf-8")
     intake = job_block("narupilot-staging.yml", "accept-staging-source", "update-upstream-source")
