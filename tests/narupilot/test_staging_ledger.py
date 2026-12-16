@@ -16,6 +16,24 @@ def git(repo, *args):
   return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
 
 
+class LedgerSummaryTests(unittest.TestCase):
+  def test_shell_prints_literal_ledger_identity(self):
+    root = Path(__file__).resolve().parents[2] / ".github/workflows"
+    for name in ("staging", "rebuild"):
+      text = (root / f"narupilot-{name}.yml").read_text()
+      summaries = [line for line in text.splitlines() if "- State SHA-256:" in line]
+      self.assertTrue(summaries)
+      for line in summaries:
+        with tempfile.NamedTemporaryFile() as summary:
+          result = subprocess.run(["bash", "-eu", "-c", line], check=True, text=True, capture_output=True,
+                                  env={"tag": "narupilot/staging-ledger/123-1-regression", "after": "a" * 64,
+                                       "GITHUB_STEP_SUMMARY": summary.name})
+          self.assertEqual(result.stderr, "")
+          output = summary.read().decode()
+          self.assertIn("`narupilot/staging-ledger/123-1-regression`", output)
+          self.assertIn("`" + "a" * 64 + "`", output)
+
+
 class LedgerTests(unittest.TestCase):
   def setUp(self):
     td = tempfile.TemporaryDirectory()
@@ -215,6 +233,47 @@ class LedgerTests(unittest.TestCase):
     baseline = m.latest_rebuild_baseline(self.path, self.repo, PROV)
     self.assertEqual(baseline["source_sha"], accepted["source_sha"])
     self.assertEqual(git(self.repo, "rev-parse", m.STAGING_REF), old_stage)
+
+  def test_review_only_snapshot_blocks_partial_review_and_pins_model_tree(self):
+    accepted = m.accept_current_staging(self.path, self.repo, PROV, T0)
+    self.ref(m.UPSTREAM_REF, self.b)
+    ledger = self.repo / "narupilot/deployment/staging-baseline.json"
+    ledger.parent.mkdir(parents=True)
+    observations = []
+    for version in ("v2026.001.000", "v2026.002.000"):
+      stage = self.staging(self.a, version)
+      observations.append(m.observe_current_staging(self.path, self.repo, PROV, T1))
+    ledger.write_bytes(self.path.read_bytes())
+    m.create_ledger_snapshot(ledger, self.repo, "narupilot/staging-ledger/before")
+    for index, observation in enumerate(observations):
+      evidence = "review " + observation["observation_id"]
+      m.resolve_regression(self.path, observation["observation_id"], "fixture",
+                           "https://example.invalid/review", hashlib.sha256(evidence.encode()).hexdigest(),
+                           m.SAFE_REVIEW, T2, evidence)
+      self.assertEqual(m.import_reviewed_resolutions(ledger, self.path), 1)
+      if not index:
+        with self.assertRaises(m.LedgerError):
+          m.latest_rebuild_baseline(ledger, self.repo, PROV)
+    m.create_ledger_snapshot(ledger, self.repo, "narupilot/staging-ledger/after")
+    m.load_latest_ledger_snapshot(ledger, self.repo)
+    self.assertEqual(m.import_reviewed_resolutions(ledger, self.path), 0)
+    self.assertEqual(m.latest_rebuild_baseline(ledger, self.repo, PROV), accepted)
+    self.assertNotEqual(stage, accepted["staging_sha"])
+
+    # Run the actual model fetch against local Git refs. No GitHub token or network.
+    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/narupilot-channel.yml").read_text()
+    start = workflow.index('[[ "$(git rev-parse refs/remotes/sunnypilot/staging)" == "$OBSERVED_STAGING_SHA"')
+    commands = workflow[start:workflow.index('mkdir -p "$RUNNER_TEMP/prebuilt"', start)]
+    git(self.repo, "remote", "add", "sunnypilot", str(self.repo))
+    def fetch(observed):
+      return subprocess.run(["bash", "-euo", "pipefail", "-c", commands], cwd=self.repo, capture_output=True,
+                            env={"STAGING_SHA": accepted["staging_sha"], "OBSERVED_STAGING_SHA": observed})
+    self.assertEqual(fetch(stage).returncode, 0)
+    self.assertEqual(git(self.repo, "rev-parse", "FETCH_HEAD"), accepted["staging_sha"])
+    self.assertNotEqual(fetch(self.c).returncode, 0)
+    self.staging(self.a, "v2026.002.001")
+    with self.assertRaises(m.LedgerError):
+      m.latest_rebuild_baseline(ledger, self.repo, PROV)
 
   def test_strict_schema_rejects_mutation_and_duplicate_records(self):
     accepted = m.accept_current_staging(self.path, self.repo, PROV, T0)

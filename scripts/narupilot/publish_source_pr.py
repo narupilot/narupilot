@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -39,6 +40,9 @@ REQUIRED_CHECKS = {
   ),
 }
 GITHUB_ACTIONS_APP_ID = 15368
+MAX_POLL_SECONDS = 10
+WAITING_SOURCE_CHECK_SECONDS = 120
+READ_TIMEOUT_SECONDS = 45
 
 
 class PublishError(RuntimeError):
@@ -46,8 +50,11 @@ class PublishError(RuntimeError):
 
 
 def _run(argv: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None,
-         check: bool = True) -> subprocess.CompletedProcess[str]:
-  result = subprocess.run(argv, cwd=cwd, env=env, text=True, capture_output=True)
+         check: bool = True, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+  try:
+    result = subprocess.run(argv, cwd=cwd, env=env, text=True, capture_output=True, timeout=timeout)
+  except subprocess.TimeoutExpired as exc:
+    raise PublishError(f"{' '.join(argv[:2])} timed out") from exc
   if check and result.returncode:
     detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
     raise PublishError(f"{' '.join(argv[:3])} failed: {detail}")
@@ -63,7 +70,7 @@ def _gh_api_json(endpoint: str, *, fields: tuple[tuple[str, str], ...] = (),
   argv = ["gh", "api", endpoint]
   for name, value in fields:
     argv.extend(["-f", f"{name}={value}"])
-  result = _run(argv, check=False)
+  result = _run(argv, check=False, timeout=READ_TIMEOUT_SECONDS) if check else _run(argv, check=False)
   if result.returncode:
     if check:
       detail = result.stderr.strip() or f"exit {result.returncode}"
@@ -92,11 +99,18 @@ def classify_required_checks(check_runs: list[dict[str, object]], channel: str) 
       and (run.get("app") or {}).get("id") == GITHUB_ACTIONS_APP_ID
     ]
     if not matching:
-      pending.append(context)
+      pending.append(f"{context} (not reported)")
       continue
-    latest = max(matching, key=lambda run: str(run.get("completed_at") or run.get("started_at") or ""))
-    if latest.get("status") != "completed":
-      pending.append(context)
+    if len(matching) > 1:
+      if any(type(run.get("id")) is not int for run in matching):
+        raise PublishError(f"could not order required check attempts for {context!r}")
+      latest = max(matching, key=lambda run: int(run["id"]))
+    else:
+      latest = matching[0]
+    status = latest.get("status")
+    if status != "completed":
+      phase = status if status in ("queued", "in_progress", "waiting", "requested", "pending") else "pending"
+      pending.append(f"{context} ({phase})")
       continue
     conclusion = latest.get("conclusion")
     if conclusion != "success":
@@ -148,9 +162,6 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
     raise PublishError("candidate base differs from the captured protected-branch head")
   if _git("rev-parse", f"{args.candidate_sha}^2", cwd=workspace) == "":
     raise PublishError("candidate is missing the patched upstream parent")
-  if _git("merge-base", "--is-ancestor", args.source_sha, args.candidate_sha, cwd=workspace, check=False) == "":
-    # --is-ancestor has no stdout on success, so inspect its exit code separately below.
-    pass
   ancestor = _run(["git", "merge-base", "--is-ancestor", args.source_sha, args.candidate_sha],
                   cwd=workspace, check=False)
   if ancestor.returncode:
@@ -166,11 +177,14 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
     "--candidate-sha", args.candidate_sha, "--parent-sha", args.candidate_base_sha,
     "--patched-sha", patched_sha, "--source-sha", args.source_sha,
   ], cwd=workspace)
-  patch_env = dict(os.environ)
-  if args.patch_snapshot:
+  if args.channel == "dev":
+    if not args.patch_snapshot or args.dev_patch_sha != args.parent_sha:
+      raise PublishError("dev publication requires the exact captured parent and its patch snapshot")
     snapshot = Path(args.patch_snapshot)
     if not snapshot.is_dir():
       raise PublishError("validated dev patch snapshot is missing")
+    # This command verifies the snapshot, fingerprint and canonical tree, with
+    # fresh origin/dev-source checks on both sides of the replay.
     _run([
       sys.executable, "scripts/narupilot/staging_pipeline.py", "validate-dev-publish",
       "--repo", str(workspace), "--candidate-sha", args.candidate_sha,
@@ -178,20 +192,15 @@ def _verified_candidate(workspace: Path, args: argparse.Namespace) -> None:
       "--source-sha", args.source_sha, "--patchset-sha", args.patchset_sha,
       "--snapshot", str(snapshot),
     ], cwd=workspace)
-    patch_env["NARUPILOT_PATCH_ROOT"] = str(snapshot / "narupilot/patches")
-    operational_files = snapshot / "narupilot/patches/operational-files.txt"
-    actual_patchset = patchset_fingerprint(
-      workspace, args.channel, patch_root_override=snapshot / "narupilot/patches",
-      operational_files_override=operational_files,
-    )
   else:
-    actual_patchset = patchset_fingerprint(workspace, args.channel)
-  if actual_patchset != args.patchset_sha:
-    raise PublishError("candidate patch-set fingerprint differs from the authoritative operational manifest and patch snapshot")
-  _run([
-    sys.executable, "scripts/narupilot/patch_stack.py", "verify",
-    "--channel", args.channel, "--base", args.source_sha, "--expected", args.candidate_sha,
-  ], cwd=workspace, env=patch_env)
+    if args.patch_snapshot or args.dev_patch_sha:
+      raise PublishError("stable publication cannot use dev patch inputs")
+    if patchset_fingerprint(workspace, args.channel) != args.patchset_sha:
+      raise PublishError("candidate patch-set fingerprint differs from the authoritative operational manifest")
+    _run([
+      sys.executable, "scripts/narupilot/patch_stack.py", "verify",
+      "--channel", args.channel, "--base", args.source_sha, "--expected", args.candidate_sha,
+    ], cwd=workspace)
 
   artifact_dir = Path(args.artifact_dir)
   if not artifact_dir.is_dir():
@@ -268,54 +277,84 @@ def _pull(repo: str, number: int) -> dict[str, object]:
   return payload
 
 
-def _create_pr(repo: str, target: str, branch: str, args: argparse.Namespace) -> int:
+def _find_candidate_pr(repo: str, target: str, branch: str) -> tuple[int, dict[str, object]] | None:
   owner = repo.split("/", 1)[0]
   existing = _pull_requests(repo, target, owner, branch)
   if len(existing) > 1:
     raise PublishError("multiple PRs exist for the same immutable candidate branch")
-  if existing:
-    pr = existing[0]
-    if pr.get("state") != "open" and pr.get("merged") is not True:
-      raise PublishError(f"candidate PR #{pr.get('number')} is closed; refusing to reopen it automatically")
-    if pr.get("state") == "open":
-      _ensure_candidate_branch(Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(),
-                               repo, branch, args.candidate_sha)
-    number = int(pr["number"])
-  else:
-    _ensure_candidate_branch(Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(),
-                             repo, branch, args.candidate_sha)
-    title = f"chore: publish validated {args.channel} source candidate"
-    body = "\n".join([
-      "This PR was generated by a trusted main channel publisher after candidate replay, Linux and ARM64/AGNOS validation.",
-      "",
-      f"- Channel: `{args.channel}`",
-      f"- Candidate commit: `{args.candidate_sha}`",
-      f"- Captured target parent: `{args.parent_sha}`",
-      f"- Accepted source: `{args.source_sha}`",
-      f"- Staging commit: `{args.staging_sha}`",
-      f"- Patch-set SHA-256: `{args.patchset_sha}`",
-      f"- Publisher run: `{os.environ.get('GITHUB_RUN_ID', 'unknown')}/{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}`",
-      "",
-      "The required target-branch checks must pass on this exact candidate. The publisher rechecks staging, upstream, target parent, patch inputs and artifact provenance immediately before requesting a normal merge commit. It does not bypass branch rules or write the protected branch directly.",
-    ])
+  if not existing:
+    return None
+  number = existing[0].get("number")
+  if type(number) is not int or number < 1:
+    raise PublishError("GitHub PR lookup returned an invalid pull request number")
+  # The list endpoint supplies merged_at. Always read the detail endpoint
+  # before deciding whether a closed PR represents a successful retry.
+  return number, _pull(repo, number)
+
+
+def _create_pr(workspace: Path, repo: str, target: str, branch: str,
+               args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+  _ensure_candidate_branch(workspace, repo, branch, args.candidate_sha)
+  title = f"chore: publish validated {args.channel} source candidate"
+  body = "\n".join([
+    "This PR was generated by a trusted main channel publisher after candidate replay, Linux and ARM64/AGNOS validation.",
+    "",
+    f"- Channel: `{args.channel}`",
+    f"- Candidate commit: `{args.candidate_sha}`",
+    f"- Captured target parent: `{args.parent_sha}`",
+    f"- Accepted source: `{args.source_sha}`",
+    f"- Staging commit: `{args.staging_sha}`",
+    f"- Patch-set SHA-256: `{args.patchset_sha}`",
+    f"- Publisher run: `{os.environ.get('GITHUB_RUN_ID', 'unknown')}/{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}`",
+    "",
+    "The required target-branch checks must pass on this exact candidate.",
+    "The publisher verifies patch inputs and artifact provenance and rechecks staging, upstream, and target before requesting a normal merge.",
+  ])
+  try:
     result = _run([
       "gh", "pr", "create", "--repo", repo, "--base", target, "--head", branch,
       "--title", title, "--body", body,
-    ])
-    match = re.search(r"/pull/(\d+)", result.stdout)
-    if not match:
-      raise PublishError(f"GitHub created a candidate PR but returned no PR number: {result.stdout.strip()}")
-    number = int(match.group(1))
-  pr = _pull(repo, number)
-  head = pr.get("head") or {}
-  base = pr.get("base") or {}
-  if pr.get("state") != "open":
-    raise PublishError(f"candidate PR #{number} is no longer open")
-  if (head.get("repo") or {}).get("full_name") != repo or head.get("sha") != args.candidate_sha:
-    raise PublishError(f"candidate PR #{number} does not point to the validated candidate in this repository")
-  if base.get("ref") != target or base.get("sha") != args.parent_sha:
-    raise PublishError(f"candidate PR #{number} target moved from captured parent {args.parent_sha}")
-  return number
+    ], timeout=READ_TIMEOUT_SECONDS)
+  except PublishError:
+    # A competing retry can create the same immutable PR between lookup and
+    # creation. Reuse it only if GitHub returns that exact branch and target.
+    found = _find_candidate_pr(repo, target, branch)
+    if found is not None:
+      return found
+    raise
+  match = re.search(r"/pull/(\d+)", result.stdout)
+  if not match:
+    raise PublishError(f"GitHub created a candidate PR but returned no PR number: {result.stdout.strip()}")
+  number = int(match.group(1))
+  return number, _pull(repo, number)
+
+
+def _required_check_runs(repo: str, candidate_sha: str, channel: str) -> list[dict[str, object]]:
+  def fetch(context: str | None = None) -> tuple[list[dict[str, object]], bool]:
+    params = {"app_id": str(GITHUB_ACTIONS_APP_ID), "filter": "all", "per_page": "100"}
+    if context is not None:
+      params["check_name"] = context
+    payload, _ = _gh_api_json(f"repos/{repo}/commits/{candidate_sha}/check-runs?{urlencode(params)}")
+    if not isinstance(payload, dict) or not isinstance(payload.get("check_runs"), list):
+      raise PublishError("GitHub returned invalid check-run data")
+    rows = payload["check_runs"]
+    count = payload.get("total_count")
+    if type(count) is not int or count < len(rows) or not all(isinstance(row, dict) for row in rows):
+      raise PublishError("GitHub returned incomplete or malformed check-run data")
+    return rows, count > len(rows)
+
+  rows, may_be_truncated = fetch()
+  if not may_be_truncated:
+    return rows
+  # Unrelated checks may occupy the first page. In that case query only the
+  # exact required names and fail closed if one still has omitted attempts.
+  required = []
+  for context in required_contexts(channel):
+    rows, may_be_truncated = fetch(context)
+    if may_be_truncated:
+      raise PublishError(f"too many check attempts to verify {context!r}")
+    required.extend(rows)
+  return required
 
 
 def _evaluate_pr_checks(repo: str, number: int, args: argparse.Namespace,
@@ -324,7 +363,7 @@ def _evaluate_pr_checks(repo: str, number: int, args: argparse.Namespace,
     pr = _pull(repo, number)
   head = pr.get("head") or {}
   base = pr.get("base") or {}
-  if pr.get("state") == "closed":
+  if pr.get("state") != "open":
     if pr.get("merged") is True:
       return "merged", "candidate PR was already merged"
     raise PublishError(f"candidate PR #{number} was closed without merging")
@@ -334,10 +373,18 @@ def _evaluate_pr_checks(repo: str, number: int, args: argparse.Namespace,
     raise PublishError("protected target moved after candidate creation; candidate is stale")
   if (head.get("repo") or {}).get("full_name") != repo:
     raise PublishError("candidate PR head is no longer in the trusted repository")
-  checks, _ = _gh_api_json(f"repos/{repo}/commits/{args.candidate_sha}/check-runs?per_page=100")
-  if not isinstance(checks, dict) or not isinstance(checks.get("check_runs"), list):
-    raise PublishError("GitHub returned invalid check-run data")
-  return classify_required_checks(checks["check_runs"], args.channel)
+  return classify_required_checks(_required_check_runs(repo, args.candidate_sha, args.channel), args.channel)
+
+
+def _verify_waiting_source(workspace: Path, repo: str, args: argparse.Namespace) -> None:
+  """Stop waiting for a candidate whose observed staging or accepted source moved."""
+  if _remote_sha(repo, "upstream") != args.source_sha:
+    raise PublishError("accepted origin/upstream changed while waiting for candidate checks")
+  rows = _run([
+    "git", "-c", "core.hooksPath=/dev/null", "ls-remote", "--exit-code", "--refs", args.upstream_url, "refs/heads/staging",
+  ], cwd=workspace, timeout=READ_TIMEOUT_SECONDS).stdout.splitlines()
+  if rows != [f"{args.observed_staging_sha}\trefs/heads/staging"]:
+    raise PublishError("official staging changed while waiting for candidate checks")
 
 
 def _verify_deployment_upstream_state(workspace: Path, args: argparse.Namespace, merge_sha: str) -> None:
@@ -404,7 +451,8 @@ def _verify_merged_pr(workspace: Path, repo: str, number: int, args: argparse.Na
     return None
   head = pr.get("head") or {}
   base = pr.get("base") or {}
-  if head.get("sha") != args.candidate_sha or base.get("ref") != args.target:
+  if (head.get("sha") != args.candidate_sha or base.get("ref") != args.target
+      or (head.get("repo") or {}).get("full_name") != repo):
     raise PublishError("merged PR does not identify the exact validated candidate and channel")
   merge_sha = str(pr.get("merge_commit_sha") or "")
   if not SHA_RE.fullmatch(merge_sha):
@@ -453,8 +501,8 @@ def _write_outputs(args: argparse.Namespace, number: int, merge_sha: str, artifa
 
 
 def publish(args: argparse.Namespace) -> tuple[int, str, str]:
-  if args.poll_seconds < 1:
-    raise PublishError("poll interval must be at least one second")
+  if args.poll_seconds < 1 or args.timeout_seconds < 1:
+    raise PublishError("poll interval and timeout must be at least one second")
   repo = os.environ.get("GITHUB_REPOSITORY", "")
   workspace = Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve()
   if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -466,72 +514,84 @@ def publish(args: argparse.Namespace) -> tuple[int, str, str]:
   provenance = json.loads((artifact_dir / "provenance.json").read_text(encoding="utf-8"))
   artifact_sha = str(provenance["artifact_sha256"])
   branch = f"narupilot-publish-{args.channel}-{args.candidate_sha}"
-  owner = repo.split("/", 1)[0]
-  existing = _pull_requests(repo, args.target, owner, branch)
-  if len(existing) > 1:
-    raise PublishError("multiple PRs exist for the same immutable candidate branch")
-  if existing and existing[0].get("merged") is True:
-    number = int(existing[0]["number"])
-    merged_sha = _verify_merged_pr(workspace, repo, number, args)
-    if not merged_sha:
-      raise PublishError("GitHub reports a merged candidate PR without a valid merge commit")
-    _write_outputs(args, number, merged_sha, artifact_sha)
-    return number, merged_sha, artifact_sha
+  existing = _find_candidate_pr(repo, args.target, branch)
+
+  def complete(number: int, pr: dict[str, object] | None = None) -> tuple[int, str, str]:
+    merged = _verify_merged_pr(workspace, repo, number, args, pr=pr)
+    if not merged:
+      raise PublishError("GitHub merge did not produce a verifiable candidate merge commit")
+    _write_outputs(args, number, merged, artifact_sha)
+    return number, merged, artifact_sha
+
+  if existing is not None:
+    number, pr = existing
+    if pr.get("merged") is True:
+      return complete(number, pr)
+    if pr.get("state") != "open":
+      raise PublishError(f"candidate PR #{number} is closed; refusing to reopen it automatically")
 
   _verify_official_state(workspace, repo, args)
-  number = _create_pr(repo, args.target, branch, args)
+  number, pr = existing or _create_pr(workspace, repo, args.target, branch, args)
 
-  deadline = time.monotonic() + args.timeout_seconds
+  started_waiting = time.monotonic()
+  deadline = started_waiting + args.timeout_seconds
+  next_source_check = started_waiting + WAITING_SOURCE_CHECK_SECONDS
+  delay = args.poll_seconds
+  previous_detail = None
   while True:
-    pr = _pull(repo, number)
     if pr.get("merged") is True:
-      already_merged = _verify_merged_pr(workspace, repo, number, args, pr=pr)
-      if already_merged:
-        _write_outputs(args, number, already_merged, artifact_sha)
-        return number, already_merged, artifact_sha
+      return complete(number, pr)
     state, detail = _evaluate_pr_checks(repo, number, args, pr=pr)
-    if state == "success":
-      break
     if state == "failure":
       raise PublishError(detail)
-    if time.monotonic() >= deadline:
+    now = time.monotonic()
+    if now >= deadline:
       raise PublishError(f"timed out waiting for protected PR checks: {detail}")
-    print(detail, file=sys.stderr)
-    remaining = deadline - time.monotonic()
+    if state == "success":
+      print(f"Required PR checks succeeded after {now - started_waiting:.1f}s", file=sys.stderr)
+      break
+    if now >= next_source_check:
+      _verify_waiting_source(workspace, repo, args)
+      next_source_check = now + WAITING_SOURCE_CHECK_SECONDS
+    if detail != previous_detail:
+      print(detail, file=sys.stderr)
+      previous_detail = detail
+      delay = args.poll_seconds
+    now = time.monotonic()
+    remaining = deadline - now
     if remaining <= 0:
       raise PublishError(f"timed out waiting for protected PR checks: {detail}")
-    time.sleep(min(args.poll_seconds, remaining))
+    time.sleep(min(delay, remaining, max(0, next_source_check - now)))
+    delay = max(args.poll_seconds, min(delay * 2, MAX_POLL_SECONDS))
+    if time.monotonic() >= deadline:
+      raise PublishError(f"timed out waiting for protected PR checks: {detail}")
+    pr = _pull(repo, number)
 
-  # Re-read every mutable input after required checks and immediately before
-  # asking GitHub to merge the protected PR.
-  _verify_official_state(workspace, repo, args)
+  # Re-read mutable inputs after CI. The fresh PR snapshot is shared by the
+  # final gate and the merge request is locked to the verified head SHA.
+  try:
+    _verify_official_state(workspace, repo, args)
+  except PublishError:
+    pr = _pull(repo, number)
+    if pr.get("merged") is True:
+      return complete(number, pr)
+    raise
   pr = _pull(repo, number)
-  head = pr.get("head") or {}
-  base = pr.get("base") or {}
-  if pr.get("state") != "open" or head.get("sha") != args.candidate_sha:
-    raise PublishError("candidate PR changed after required checks; merge was not requested")
-  if base.get("ref") != args.target or base.get("sha") != args.parent_sha:
-    raise PublishError("protected target changed after required checks; merge was not requested")
-  state, detail = _evaluate_pr_checks(repo, number, args)
+  if pr.get("merged") is True:
+    return complete(number, pr)
+  state, detail = _evaluate_pr_checks(repo, number, args, pr=pr)
   if state != "success":
     raise PublishError(f"required check state changed before merge: {detail}")
 
   try:
-    _run(["gh", "pr", "merge", str(number), "--repo", repo, "--merge"])
+    _run(["gh", "pr", "merge", str(number), "--repo", repo, "--merge", "--match-head-commit", args.candidate_sha])
   except PublishError:
-    # A retry after a concurrent successful merge is idempotent. All other
-    # errors remain fatal; no direct ref update is attempted.
-    merged = _verify_merged_pr(workspace, repo, number, args)
-    if not merged:
+    # Another publisher may have merged this exact candidate concurrently.
+    pr = _pull(repo, number)
+    if pr.get("merged") is not True:
       raise
-    _write_outputs(args, number, merged, artifact_sha)
-    return number, merged, artifact_sha
-
-  merge_sha = _verify_merged_pr(workspace, repo, number, args)
-  if not merge_sha:
-    raise PublishError("GitHub merge command returned before the candidate PR reached merged state")
-  _write_outputs(args, number, merge_sha, artifact_sha)
-  return number, merge_sha, artifact_sha
+    return complete(number, pr)
+  return complete(number)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -552,7 +612,7 @@ def _parser() -> argparse.ArgumentParser:
   parser.add_argument("--artifact-dir", required=True)
   parser.add_argument("--dev-patch-sha", default="")
   parser.add_argument("--patch-snapshot", default="")
-  parser.add_argument("--poll-seconds", type=int, default=15)
+  parser.add_argument("--poll-seconds", type=int, default=5)
   parser.add_argument("--timeout-seconds", type=int, default=21600)
   return parser
 
@@ -705,9 +765,9 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
 
   assets = verified_assets(release)
   if release["draft"]:
-    for path in files:
-      if path.name not in assets:
-        _run(["gh", "release", "upload", tag, "--repo", repo, str(path)])
+    missing = [str(path) for path in files if path.name not in assets]
+    if missing:
+      _run(["gh", "release", "upload", tag, "--repo", repo, *missing])
     if set(verified_assets(lookup_by_id(int(release["id"])))) != set(expected):
       raise PublishError("release draft is missing verified attachments")
     _run(["gh", "release", "edit", tag, "--repo", repo, "--draft=false", "--latest=false"])
@@ -718,7 +778,7 @@ def publish_release(repo: str, args: argparse.Namespace, number: int, merge_sha:
       "release publication could not be verified"
       + (f"; metadata fields: {', '.join(mismatches)}" if mismatches else "")
     )
-  print(f"Verified GitHub Release: {release['html_url']}")
+  print(f"Verified GitHub Release: {release['html_url']}", flush=True)
 
 
 def main() -> int:
@@ -726,16 +786,27 @@ def main() -> int:
     args = _parser().parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     number, merge_sha, _ = publish(args)
-    publish_release(repo, args, number, merge_sha)
+    workspace = Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve()
+    _verify_deployment_upstream_state(workspace, args, merge_sha)
     _run(["gh", "auth", "setup-git"])
-    provenance = json.loads((Path(args.artifact_dir) / "provenance.json").read_text(encoding="utf-8"))
-    deployment = prebuilt_ref.publish_distribution_ref(
-      Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(),
-      Path(args.artifact_dir) / "prebuilt.tar.gz", provenance, args.channel, merge_sha,
-      before_push=lambda: _verify_deployment_upstream_state(
-        Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(), args, merge_sha
-      ),
-    )
+    artifact_dir = Path(args.artifact_dir)
+    provenance = json.loads((artifact_dir / "provenance.json").read_text(encoding="utf-8"))
+
+    with ThreadPoolExecutor(max_workers=1) as publisher:
+      release = publisher.submit(publish_release, repo, args, number, merge_sha)
+
+      def before_push() -> None:
+        # Tree preparation can overlap the upload. The ref may advance only
+        # after Release verification and a fresh source/staging check.
+        release.result()
+        _verify_deployment_upstream_state(workspace, args, merge_sha)
+
+      deployment = prebuilt_ref.publish_distribution_ref(
+        workspace, artifact_dir / "prebuilt.tar.gz", provenance, args.channel, merge_sha,
+        before_push=before_push,
+      )
+      # An already-current deployment may return without invoking before_push.
+      release.result()
     print(f"Published {args.channel} candidate through PR #{number} as merge commit {merge_sha}")
     print(f"Verified distribution ref {deployment['branch']} at {deployment['commit_sha']} ({deployment['status']})")
     return 0

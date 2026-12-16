@@ -289,10 +289,19 @@ class ModelArtifactRestoreTests(unittest.TestCase):
       with tarfile.open(archive, "w:gz") as stream:
         stream.add(payload, arcname=".")
       model_hashes = {path: expected[path] for path in prebuilt_ref.REQUIRED_MODEL_ARTIFACTS}
-      contract = restore.build_contract(archive, {
+      restored = {
         "schema_version": 1,
         "restored_model_artifact_sha256": {path: expected[path] for path in restore.RESTORED_MODELS},
-      })
+      }
+      contract = restore.build_contract(archive, restored)
+      package = root / "package"
+      self.assertEqual(restore.build_contract(archive, restored, package), contract)
+      self.assertEqual(prebuilt_ref.required_payload_contract(package), contract["required_payload_contract"])
+      with self.assertRaises(FileExistsError):
+        restore.build_contract(archive, restored, package)
+      with self.assertRaisesRegex(restore.RestoreError, "differ from the verified official"):
+        restore.build_contract(archive, dict(restored, restored_model_artifact_sha256={restore.RESTORED_MODELS[0]: "0" * 64}),
+                               root / "mismatch")
       self.assertEqual(contract["required_payload_contract"]["model_artifact_sha256"], model_hashes)
       self.assertEqual(contract["required_payload_contract"]["runtime_elf_sha256"], {
         path: expected[path] for path in prebuilt_ref.REQUIRED_RUNTIME_ELF_FILES

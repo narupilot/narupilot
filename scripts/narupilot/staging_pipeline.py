@@ -19,10 +19,8 @@ from typing import Any
 
 try:
   from .prebuilt_ref import MODEL_BUILD_CONTRACT_SCHEMA
-  from .runtime_channel import channel_from_archive
 except ImportError:  # direct script execution from scripts/narupilot
   from prebuilt_ref import MODEL_BUILD_CONTRACT_SCHEMA
-  from runtime_channel import channel_from_archive
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SOURCE_LINE = re.compile(r"^master commit: ([0-9a-f]{40})$", re.MULTILINE)
@@ -165,15 +163,20 @@ def merged_candidate_from_tip(tip_sha: str, cwd: Path) -> dict[str, str] | None:
   message = _git("show", "-s", "--format=%B", candidate_sha, cwd=cwd)
   values: dict[str, str] = {}
   for key in ("Source-SHA", "Staging-SHA", "Patchset-SHA", "Artifact-Built-At"):
-    matches = re.findall(rf"^Narupilot-{re.escape(key)}: (.+)$", message, re.MULTILINE)
-    if len(matches) != 1:
+    matches = re.findall(rf"^Narupilot-{re.escape(key)}:(.*)$", message, re.MULTILINE)
+    if len(matches) != 1 or not matches[0].startswith(" "):
       return None
-    values[key] = matches[0]
+    values[key] = matches[0][1:]
   if not SHA_RE.fullmatch(values["Source-SHA"]) or not SHA_RE.fullmatch(values["Staging-SHA"]):
     return None
   if not re.fullmatch(r"[0-9a-f]{64}", values["Patchset-SHA"]):
     return None
   if not values["Artifact-Built-At"].isdigit():
+    return None
+  candidate_parents = _git("rev-list", "--parents", "-n", "1", candidate_sha, cwd=cwd).split()[1:]
+  if len(candidate_parents) != 2 or candidate_parents[0] != parents[0]:
+    return None
+  if not _is_ancestor(values["Source-SHA"], candidate_parents[1], cwd):
     return None
   return {
     "candidate_sha": candidate_sha,
@@ -195,14 +198,20 @@ def candidate_decision(parent_message: str, source_sha: str, staging_sha: str,
                        patchset_sha: str, source_is_ancestor: bool,
                        product_tree_matches: bool, deployment_ref_matches: bool = True,
                        artifact_exists: bool = True) -> str:
-  required = (
-    f"Narupilot-Source-SHA: {source_sha}",
-    f"Narupilot-Staging-SHA: {staging_sha}",
-    f"Narupilot-Patchset-SHA: {patchset_sha}",
-    f"Narupilot-Model-Build-Contract: {MODEL_BUILD_CONTRACT_SCHEMA}",
-  )
-  lines = set(parent_message.splitlines())
-  same_input = source_is_ancestor and all(line in lines for line in required)
+  required = {
+    "Source-SHA": source_sha,
+    "Staging-SHA": staging_sha,
+    "Patchset-SHA": patchset_sha,
+    "Model-Build-Contract": str(MODEL_BUILD_CONTRACT_SCHEMA),
+  }
+  matches = {}
+  for key in required:
+    values = re.findall(rf"^Narupilot-{re.escape(key)}:(.*)$", parent_message, re.MULTILINE)
+    if len(values) > 1:
+      raise PipelineError(f"candidate metadata has duplicate Narupilot-{key} trailers")
+    if values and values[0].startswith(" "):
+      matches[key] = values[0][1:]
+  same_input = source_is_ancestor and matches == required
   if not same_input:
     return "rebuild"
   if not product_tree_matches:
@@ -359,11 +368,8 @@ def verify_build_provenance(artifact_dir: Path, expected: dict[str, str]) -> dic
   checksum_line = checksum_file.read_text(encoding="ascii").strip().split()
   if len(checksum_line) != 2 or checksum_line[0] != expected_checksum or checksum_line[1] != "prebuilt.tar.gz":
     raise PipelineError("candidate prebuilt checksum does not match the archive bytes")
-  try:
-    runtime_channel = channel_from_archive(archive)
-  except ValueError as exc:
-    raise PipelineError(str(exc)) from exc
-  if runtime_channel != actual.get("channel") or runtime_channel != expected.get("channel"):
+  # validate_archive checks the unique runtime marker against this channel.
+  if actual.get("channel") != expected.get("channel"):
     raise PipelineError("prebuilt runtime channel marker does not match the verified channel provenance")
   try:
     try:

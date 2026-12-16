@@ -460,7 +460,7 @@ def validate_archive(archive: Path, channel: str, payload_contract: object | Non
     validate_runtime_payload(content, _require_payload_contract(payload_contract))
   actual_channel = channel_from_archive(archive)
   if actual_channel != channel:
-    raise ValueError(f"archive runtime channel {actual_channel!r} does not match expected channel {channel!r}")
+    raise ValueError(f"archive runtime channel marker {actual_channel!r} does not match expected channel {channel!r}")
 
 
 def deployment_ref_matches(repo: Path, archive: Path, provenance: dict[str, str],
@@ -473,10 +473,13 @@ def deployment_ref_matches(repo: Path, archive: Path, provenance: dict[str, str]
   branch = deployment_branch(channel)
   if provenance.get("channel") != channel:
     raise ValueError("archive provenance channel does not match deployment ref")
-  archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+  archive_digest = _sha256_file(archive)
   if provenance.get("artifact_sha256") != archive_digest:
     raise ValueError("archive bytes do not match their verified provenance SHA-256")
-  validate_archive(archive, channel, provenance.get("required_payload_contract"))
+  # prepare_tree below extracts and verifies the runtime/model contract and
+  # compares every entry with the Git index. Check the archive marker separately.
+  if channel_from_archive(archive) != channel:
+    raise ValueError("archive runtime channel marker does not match deployment ref")
   with tempfile.TemporaryDirectory(prefix="narupilot-check-deployment-") as td:
     tree = prepare_tree(repo, archive, {**provenance, "published_merge_sha": published_merge_sha,
                                        "deployment_branch": branch}, Path(td))
@@ -553,7 +556,7 @@ def publish_distribution_ref(repo: Path, archive: Path, provenance: dict[str, st
     if not re.fullmatch(pattern, str(provenance.get(key, ""))):
       raise ValueError(f"verified provenance {key} is missing or malformed")
   branch = deployment_branch(channel)
-  archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+  archive_digest = _sha256_file(archive)
   if provenance["artifact_sha256"] != archive_digest:
     raise ValueError("artifact archive bytes do not match the provenance SHA-256")
   runtime_channel = channel_from_archive(archive)
