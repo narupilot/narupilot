@@ -812,6 +812,31 @@
           }
         }
       ]
+    },
+    {
+      "id": "hyundai-lead-display",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/hyundai-lead-display/1.0.0.patch",
+          "sha256": "6cd09db9eff4e0164ab1deb2c798dfbd32156830ffe5970ad574ff66720f5662",
+          "source_commit": "aece4f66fc502f3e57376e9ea8a6e97f8914d50b",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/hyundai-lead-display/1.0.1.patch",
+          "sha256": "2397e880f3d4b11c8916221fa7ba84b73ebf12d31c2002d4e8805a6a075382ce",
+          "source_commit": "a244f4bdd4cddf6d98f4b25cc6b70b3e3c15b655",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {
