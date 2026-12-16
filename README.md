@@ -36,8 +36,8 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `steering-angle-sunnylink` | [SunnyLink 조향각 소스 설정](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-sunnylink.md) | [이전 분리 패치] SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
 | `vehicle-settings-completion` | [Mici Vehicle 설정 보완](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/vehicle-settings-completion.md) | [이전 분리 패치] SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가합니다. vehicle-ui@1.1.0에 통합되었습니다. | — | — |
 | `steering-angle-engagement` | [횡방향 제어 세션별 조향각 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-angle-engagement.md) | [이전 분리 패치] 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
-| `jetlink` | [Jetlink 외부 연산기](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.1.2](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/jetlink.md#version-1-1-2) |
-| `mirror` | [narupilot Mirror](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md) | 허용한 기기에 로컬 네트워크로 차량 화면과 카메라 영상을 전송합니다. | — | [1.0.10](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md#version-1-0-10) |
+| `jetlink` | [Jetlink 외부 연산기](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.1.3](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/jetlink.md#version-1-1-3) |
+| `mirror` | [narupilot Mirror](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md) | 허용한 기기에 로컬 네트워크로 차량 화면과 카메라 영상을 전송합니다. | — | [1.0.11](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md#version-1-0-11) |
 
 ### 내부 인프라·운영 정책 패치
 
