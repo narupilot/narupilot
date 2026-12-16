@@ -825,6 +825,16 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/hyundai-lead-display/1.0.1.patch",
+          "sha256": "2397e880f3d4b11c8916221fa7ba84b73ebf12d31c2002d4e8805a6a075382ce",
+          "source_commit": "a244f4bdd4cddf6d98f4b25cc6b70b3e3c15b655",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     }

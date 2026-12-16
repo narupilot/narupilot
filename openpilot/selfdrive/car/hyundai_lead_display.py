@@ -1,6 +1,6 @@
 """Offline SCC_CONTROL display hypothesis. No CAN sender, control or radar input hooks."""
 from dataclasses import dataclass
-from math import expm1, isfinite
+from math import expm1, floor, isfinite
 
 MAX_AGE_NS = 150_000_000
 # Candidate layout only. Bits 108..110 are not safe to change as display data.
@@ -14,6 +14,7 @@ class Lead:
   lateral_left: float
   speed: float
   track: int
+  radar: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,10 @@ class LeadDisplayProcessor:
     self._lead: Lead | None = None
     self._right = 0.0
 
+  def clear(self) -> None:
+    self._lead = None
+    self.reset = True
+
   def _gain(self, dt: float, innovation: float, scale: float) -> float:
     if self.mode == "raw":
       return 1.0
@@ -73,7 +78,7 @@ class LeadDisplayProcessor:
     if not (0.1 <= lead.distance <= 204.5 and -170 <= lead.speed <= 239.3 and -45.6 <= right <= 5.5):
       return
     # Reset on gaps, reassociation or a discontinuity, including anonymous vision tracks.
-    if (old is not None and dt <= MAX_AGE_NS / 1e9 and old.track == lead.track
+    if (old is not None and dt <= MAX_AGE_NS / 1e9 and old.track == lead.track and old.radar == lead.radar
         and abs(lead.distance - old.distance - old.speed * dt) < 2.0 and abs(lead.speed - old.speed) < 4.0
         and abs(lead.lateral_left - old.lateral_left) < 0.8):
       self.reset = False
@@ -95,4 +100,6 @@ class LeadDisplayProcessor:
     distance = self._distance + lead.speed * (age / 1e9)
     if not 0.1 <= distance <= 204.5:
       return None
-    return Display(round(distance * 10), round(lead.speed * 10), round(self._right * 10))
+    # Round like the DBC packer, including half steps after applying the physical offset.
+    return Display(floor(distance / 0.1 + 0.5), floor((lead.speed + 170) / 0.1 + 0.5) - 1700,
+                   floor((self._right + 20) / 0.1 + 0.5) - 200)
