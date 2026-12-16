@@ -13,13 +13,13 @@ summary: 기록된 CAN FD와 선행차 관측으로 예측·적응형 필터를 
 
 ## 작동 원리
 
-[처리기](../../openpilot/selfdrive/car/hyundai_lead_display.py)는 유효한 radarState.leadOne의 차체 기준 거리와 좌측 양수 yRel, 상대속도를 한 표본으로 받습니다. 매 관측 시 이전 거리에서 이전 상대속도 × 경과시간만큼 예측하고 새 거리의 잔차를 저역통과 보정합니다. 표시 시점까지 최신 상대속도로 한 번 더 외삽합니다. 횡방향은 오른쪽 양수로 변환합니다. 두 축 모두 히스테리시스 없이 이득 1−exp(−dt/τ)를 사용합니다. τ는 0.025 + 0.155 / (1 + (잔차/기준폭)²)초이며 기준폭은 종 0.35m, 횡 0.035m입니다. 마지막에만 0.1m 단위로 반올림합니다.
+[처리기](https://github.com/narupilot/narupilot/blob/8764b42f45e212eb09856cb0ee0fd7e2b3938df0/openpilot/selfdrive/car/hyundai_lead_display.py)는 유효한 radarState.leadOne의 차체 기준 거리와 좌측 양수 yRel, 상대속도를 한 표본으로 받습니다. 매 관측 시 이전 거리에서 이전 상대속도 × 경과시간만큼 예측하고 새 거리의 잔차를 저역통과 보정합니다. 표시 시점까지 최신 상대속도로 한 번 더 외삽합니다. 횡방향은 오른쪽 양수로 변환합니다. 두 축 모두 히스테리시스 없이 이득 1−exp(−dt/τ)를 사용합니다. τ는 0.025 + 0.155 / (1 + (잔차/기준폭)²)초이며 기준폭은 종 0.35m, 횡 0.035m입니다. 마지막에만 0.1m 단위로 반올림합니다.
 
 검출 상실·비정상 값·역순 입력·표현 범위 초과 시 표시를 비웁니다. 150ms를 넘긴 관측은 표시하지 않습니다. 새 트랙, 단절, 거리 예측 잔차 2m 이상, 속도 변화 4m/s 이상 또는 횡변화 0.8m 이상이면 두 축을 함께 초기화합니다. 미검출 코드는 필터에 넣지 않습니다. 익명 트랙 간 미세한 대상 교체는 이 기준만으로 구분할 수 없습니다.
 
 ## 변경 범위
 
-표시 처리기, [로컬 재생 도구](../../openpilot/tools/replay/hyundai_lead_display.py), [시험](../../openpilot/selfdrive/car/tests/test_hyundai_lead_display.py)만 추가합니다. DBC, 제어기, 운전자 모니터링, 안전 훅, 차량 송신 코드는 그대로입니다.
+표시 처리기, [로컬 재생 도구](https://github.com/narupilot/narupilot/blob/8764b42f45e212eb09856cb0ee0fd7e2b3938df0/openpilot/tools/replay/hyundai_lead_display.py), [시험](https://github.com/narupilot/narupilot/blob/8764b42f45e212eb09856cb0ee0fd7e2b3938df0/openpilot/selfdrive/car/tests/test_hyundai_lead_display.py)만 추가합니다. DBC, 제어기, 운전자 모니터링, 안전 훅, 차량 송신 코드는 그대로입니다.
 
 <a id="version-1-0-0"></a>
 ## 버전 1.0.0
@@ -69,7 +69,7 @@ python -m openpilot.tools.replay.hyundai_lead_display --bus 1 /path/to/segments/
 
 입력 나이 p95는 47.0ms, 거리 급변 373건 중 다음 후보를 관측한 367건의 반응 p95는 19.7ms입니다. 급변은 실제 차량 전환의 대리 지표입니다. 화면 지연이나 독립 측량 오차를 측정한 수치가 아닙니다.
 
-로컬 신규 시험 12건, 고정 opendbc의 sunnypilot 현대차 시험 21건 및 현대차 기본 시험 11건 통과, 기본 시험 2건 건너뜀. 합성 버스·취소 경로·ccNC 0x162 시험은 실제 타 차종 수신 시험을 대체하지 않습니다.
+기존 CAN 패커의 두 인스턴스로 640개 조건을 대조해 표시 처리기 실행 전후 256비트 전체가 같음을 확인했습니다. 변경된 비트를 실제로 전송한 시험은 아닙니다. 로컬 신규 시험 12건, 고정 opendbc의 sunnypilot 현대차 시험 21건 및 현대차 기본 시험 11건 통과, 기본 시험 2건 건너뜀. 합성 버스·취소 경로·ccNC 0x162 시험은 실제 타 차종 수신 시험을 대체하지 않습니다.
 
 #### 벤치와 HUD 영상 인수 절차
 
