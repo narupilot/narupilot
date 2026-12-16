@@ -343,3 +343,28 @@ Gen5W preview.5(10)의 신규 등록은 cabin cam을 기본 허용하고 브라�
 - [`1.0.12.patch`](../../narupilot/patches/versions/mirror/1.0.12.patch)
 - SHA-256: `c9001d7e201fc46293bc46b58d34db873b9821ed6f2e4138a8142ac623a39875`
 - 원본 커밋: `42b888d3cff0f9bf35b2caca8fd4604f446408b3`
+
+<a id="version-1-0-13"></a>
+## 버전 1.0.13
+
+### 변경 사항
+
+고정된 조향 소스 의존성을 갱신했습니다. 기능 패치 본문은 이전 버전과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.9`, `jetlink@1.1.5`
+
+### 안전 영향
+
+제어 알고리즘 및 안전 정책 변경 없음.
+
+### 검증 결과
+
+이전 버전과 diff 본문 바이트 일치. 실차 시험 미수행.
+
+### 실제 패치 파일
+
+- [`1.0.13.patch`](../../narupilot/patches/versions/mirror/1.0.13.patch)
+- SHA-256: `ee44a8ae05758a4acc974981d2f79ae040254477ea0da3316bcb7584cbfdaff7`
+- 원본 커밋: `c52bd8d890d49f4c59ec923114280b3bbcf7ab5f`

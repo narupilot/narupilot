@@ -377,3 +377,28 @@ SAS는 원본 상태를 사용하고 MDPS는 조향각과 시간차로 계산한
 - [`1.3.8.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.8.patch)
 - SHA-256: `a10f556453c3dc242b73082c238b5711913333aaad9ef8dce7d9ea35e8739ac0`
 - 원본 커밋: `ca1233c166c082a1fa89f40560f225f3942062f7`
+
+<a id="version-1-3-9"></a>
+## 버전 1.3.9
+
+### 변경 사항
+
+횡제어 중 조향 소스 변경 금지 원칙을 학습 응답까지 적용합니다. MDPS 전환 이후 carState와 vehicleParameters의 출처가 일치하고 응답이 전환 시각보다 이르지 않아야 전환이 완료됩니다. SAS 전용 차량과 출처 표식이 없는 과거 로그의 동작은 유지합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`
+
+### 안전 영향
+
+새 학습 응답 전에는 횡제어 재활성화를 허용하지 않습니다. 기존 활성 조건을 모두 적용하며 새 영점 추정이나 토크 보정을 도입하지 않습니다. 소스 일치는 영점 수렴을 보장하지 않습니다.
+
+### 검증 결과
+
+비동기 응답, 연속 전환, 무효 응답과 복귀 시험을 추가했습니다. 합성 시험에서 첫 MDPS 영점과 실제 편차가 다르면 재활성 토크 차이가 남을 수 있습니다. 실제 차량 및 폐루프 미검증.
+
+### 실제 패치 파일
+
+- [`1.3.9.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.9.patch)
+- SHA-256: `33f6bc65ec2a0857dc559cecec3f86f6f5b6506d3e3dc5129b0609b8fe3978a7`
+- 원본 커밋: `f2c074eef5e569a70ea73effb7c0380e9cecece8`
