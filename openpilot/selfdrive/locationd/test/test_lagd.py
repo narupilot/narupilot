@@ -2,6 +2,7 @@ import random
 import numpy as np
 import time
 import unittest
+from unittest.mock import patch
 
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.common.parameterized import parameterized
@@ -114,6 +115,17 @@ class TestLagd(OpenpilotTestCase):
     assert np.allclose(msg.lateralDelay.lateralDelayEstimate, estimator.initial_lag)
     assert msg.lateralDelay.validBlocks == 0
     assert msg.lateralDelay.calPerc == 0
+
+  def test_invalid_estimates_publish_initial_delay(self):
+    estimator = LateralLagEstimator(get_test_car_params(), DT)
+    estimator.block_avg.valid_blocks = estimator.min_valid_block_count
+    for mean, std, status in [(0.4, 0.2, 'invalid'), (float('nan'), 0.0, 'unestimated'),
+                              (0.4, float('nan'), 'unestimated')]:
+      with patch.object(estimator.block_avg, 'get', return_value=(mean, std, mean, std)):
+        msg = estimator.get_msg(False)
+      assert not msg.valid
+      assert msg.lateralDelay.status == status
+      assert np.isclose(msg.lateralDelay.lateralDelay, estimator.initial_lag)
 
   @parameterized.expand([LAGD_MIN_LAG_FRAMES, (LAGD_MIN_LAG_FRAMES + LAGD_MAX_LAG_FRAMES) // 2, LAGD_MAX_LAG_FRAMES - 2],
                         ids=lambda lag_frames: f"lag_frames_{lag_frames}")
