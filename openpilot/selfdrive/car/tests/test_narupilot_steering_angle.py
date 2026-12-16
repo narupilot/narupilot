@@ -80,13 +80,10 @@ def test_mdps_rejects_nonfinite_values_and_bad_source_state():
       selector.update(0.0, i * 10_000_000, state(), False)
     assert selector.update(bad_angle, ALIGNMENT_SAMPLES * 10_000_000, state(), False) is None
 
-  for bad_state in (state(canValid=False), state(steerFaultTemporary=True),
-                    state(steerFaultPermanent=True)):
-    selector = MdpsAngleSelector(True)
-    assert prime_selector(selector, angle=1.0) == 1.0
-    assert selector.update(1.0, (ALIGNMENT_SAMPLES + 1) * 10_000_000,
-                           bad_state, True) is None
-    assert selector.feedback_fault
+  selector = MdpsAngleSelector(True)
+  assert prime_selector(selector, angle=1.0) == 1.0
+  assert selector.update(1.0, (ALIGNMENT_SAMPLES + 1) * 10_000_000, state(canValid=False), True) is None
+  assert selector.feedback_fault
 
 
 def test_mdps_rejects_repeated_or_discontinuous_timestamps_and_excessive_rate():
@@ -268,3 +265,106 @@ def test_unselected_mdps_loss_never_changes_native_sas_state():
     value = selector.update(None, 0, raw, True, True, False)
     assert value is None and not selector.feedback_fault and not selector.ever_selected
     assert publish_steering_state(raw, value, selector.rate, selector.feedback_fault) is raw
+
+
+def qualified_source(requested=True):
+  selector = EngagementMdpsSelector()
+  for i in range(1, ALIGNMENT_SAMPLES + 1):
+    selector.update(1.0, i * 10_000_000, state(), False, True, requested)
+  return selector
+
+
+def test_native_fault_sequence_is_not_a_second_sensor_fault():
+  for temporary, permanent in ((True, False), (False, True), (True, True)):
+    selector = qualified_source()
+    for i in range(1, 101):
+      fault = 2 <= i < 18
+      raw = car.CarState.new_message(canValid=True, steeringAngleDeg=0.5, steeringRateDeg=4.0,
+                                     steerFaultTemporary=temporary and fault, steerFaultPermanent=permanent and fault)
+      stamp = (ALIGNMENT_SAMPLES + i) * 10_000_000
+      value = selector.update(1.0, stamp, raw, i <= 2, True, True)
+      assert value == 1.0 and not selector.feedback_fault
+      out = publish_steering_state(raw, value, selector.rate, selector.feedback_fault)
+      assert (out.steerFaultTemporary, out.steerFaultPermanent) == (temporary and fault, permanent and fault)
+      # All fields other than the selected measurement pair are native.
+      out.steeringAngleDeg, out.steeringRateDeg = raw.steeringAngleDeg, raw.steeringRateDeg
+      assert out.to_dict() == raw.to_dict()
+
+
+def test_native_fault_cannot_authorize_qualification_or_selection():
+  for raw in (state(steerFaultTemporary=True), state(steerFaultPermanent=True)):
+    background = qualified_source(False)
+    cold = EngagementMdpsSelector()
+    for i in range(1, 60):
+      for selector in (cold, background):
+        assert selector.update(1.0, (ALIGNMENT_SAMPLES + i) * 10_000_000, raw, False, True, True) is None
+        assert not selector.selected
+    assert not cold.candidate.ready
+
+
+def test_simultaneous_eps_and_input_failure_preserves_independent_interlock():
+  stamp = ALIGNMENT_SAMPLES * 10_000_000
+  for angle, dt, valid in ((None, 0, True), (3276.6, 10, True), (3276.7, 10, True), (float("nan"), 10, True),
+                           (1.0, 51, True), (2.0, 0, True), (1.0, -1, True), (15.0, 10, True), (1.0, 10, False)):
+    for active, known in ((True, True), (False, False)):
+      selector = qualified_source()
+      assert selector.update(angle, stamp + dt * 1_000_000, state(canValid=valid, steerFaultTemporary=True), active, known, True) is None
+      assert selector.feedback_fault
+      assert selector.update(1.0, stamp + 60_000_000, state(), False, True, True) is None
+      assert selector.feedback_fault
+      assert selector.update(1.0, stamp + 70_000_000, state(), False, True, False) is None
+      assert not selector.feedback_fault and selector.route_fault
+
+
+def test_ioniq5_closed_loop_native_eps_recovery():
+  """Identical selected inputs must give identical torque despite an offset on the unused SAS.
+
+  Feed controller output back through a simple lagged steering plant. This is
+  a deterministic software regression, not a vehicle dynamics qualification.
+  """
+  import math
+
+  from opendbc.car.car_helpers import interfaces
+  from opendbc.car.hyundai.values import CAR
+  from opendbc.car.vehicle_model import VehicleModel
+  from openpilot.cereal import log
+  from openpilot.selfdrive.car.helpers import convert_to_capnp
+  from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+
+  def run(source):
+    interface = interfaces[CAR.HYUNDAI_IONIQ_5]
+    cp = interface.get_non_essential_params(CAR.HYUNDAI_IONIQ_5)
+    sp = interface.get_non_essential_params_sp(cp, CAR.HYUNDAI_IONIQ_5)
+    ci = interface(cp, sp)
+    ctrl = LatControlTorque(cp.as_reader(), convert_to_capnp(sp).as_reader(), ci, 0.01)
+    vm = VehicleModel(cp)
+    params = log.VehicleParameters.new_message(angleOffsetDeg=0.4)
+    selector = qualified_source(source == "mdps")
+    angle = 1.0
+    previous = angle
+    active = True
+    commands = []
+    for i in range(600):
+      fault = 200 <= i < 216
+      raw = car.CarState.new_message(vEgo=18.0, canValid=True, steerFaultTemporary=fault,
+                                     steeringAngleDeg=angle + (3.0 if source == "mdps" else 0.0),
+                                     steeringRateDeg=(angle - previous) * 100)
+      cs = raw
+      if source != "native":
+        stamp = (ALIGNMENT_SAMPLES + 1 + i) * 10_000_000
+        value = selector.update(angle, stamp, raw, active, True, source == "mdps")
+        assert selector.selected == (source == "mdps")
+        cs = publish_steering_state(raw, value, selector.rate, selector.feedback_fault)
+      active = not cs.steerFaultTemporary and not cs.steerFaultPermanent
+      if not active:
+        ctrl.reset()
+      torque, _, _ = ctrl.update(active, cs, vm, params, False, 0.001 * math.sin(i / 50), None, False, 0.2)
+      assert math.isfinite(torque) and abs(torque) <= 1.0
+      commands.append(torque)
+      previous, angle = angle, float(angle + 0.05 * (10.0 * torque - angle))
+    return commands
+
+  baseline = run("native")
+  assert any(baseline[:200]) and not any(baseline[200:216]) and any(baseline[216:])
+  assert run("sas") == baseline
+  assert run("mdps") == baseline

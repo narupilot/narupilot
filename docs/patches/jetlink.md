@@ -222,3 +222,28 @@ ADB 양쪽 초기값, 소유자 잠금, 실패·종료 복구, NCM 및 기존 �
 - [`1.1.1.patch`](../../narupilot/patches/versions/jetlink/1.1.1.patch)
 - SHA-256: `ed9ebc9eaec30ff993186173ee9d39c0e545f7d8b902b4a2238f7245ecec4875`
 - 원본 커밋: `8e6d09b1b346b0a0e603714a8ed570daaa78e561`
+
+<a id="version-1-1-2"></a>
+## 버전 1.1.2
+
+### 변경 사항
+
+고정 의존성을 새 조향 입력 버전에 맞췄습니다. 이전 버전과 diff 본문은 바이트 단위로 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.7`
+
+### 안전 영향
+
+기능 및 안전 로직 변경은 없습니다.
+
+### 검증 결과
+
+이전 버전의 패치 본문과 대조했습니다. 실기기 검증은 수행하지 않았습니다. Dev 배포에는 별도의 신뢰된 JetLink 호환성 계약 등록이 필요합니다.
+
+### 실제 패치 파일
+
+- [`1.1.2.patch`](../../narupilot/patches/versions/jetlink/1.1.2.patch)
+- SHA-256: `b1d5daae756393cbbb1aa84b4a8c33be7a83e635c90d68c3b6bcb9a4b1ebbc9d`
+- 원본 커밋: `26cc60ecc523eef38a0a270ce756a6bd7d04f7da`
