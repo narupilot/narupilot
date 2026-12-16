@@ -262,8 +262,13 @@ def validate_transition(
     raise ApprovalError("stable approval PR contains no changes")
 
   # Only approval catalog state, stable channel membership, and newly imported
-  # immutable patch files may change in a stable approval PR.
-  allowed = ALLOWED_CHANGED | {
+  # immutable patch files and their mandatory documentation may change.
+  # The separate required operations check validates links, versions and hashes.
+  imported_ids = {new[ref].patch_id for ref in new.keys() - old.keys()}
+  docs = {f"docs/patches/{patch_id}.md" for patch_id in imported_ids}
+  if imported_ids - {record.patch_id for record in old.values()}:
+    docs.add("docs/patches/README.md")
+  allowed = ALLOWED_CHANGED | docs | {
     path for path in changed_files
     if path.startswith(VERSIONS_ROOT) and PATCH_FILE.fullmatch(path)
   }
@@ -400,6 +405,9 @@ def validate_git_transition(base_sha: str, head_sha: str, dev_sha: str, approver
     return result.stdout
 
   changed = set(git_at("diff", "--name-only", f"{base_sha}...{head_sha}").decode().splitlines())
+  for path in changed:
+    if path.startswith("docs/patches/") and not git_at("ls-tree", head_sha, "--", path).startswith(b"100644 blob "):
+      raise ApprovalError(f"stable patch documentation must be a regular file: {path}")
   old_catalog, old_series, old_artifacts = _snapshot(base_sha, STABLE_SERIES)
   new_catalog, new_series, new_artifacts = _snapshot(head_sha, STABLE_SERIES)
   dev_catalog, dev_series, dev_artifacts = _snapshot(dev_sha, DEV_SERIES)
