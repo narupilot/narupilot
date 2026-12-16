@@ -416,11 +416,13 @@ def main():
     if sm.frame % 5 == 0:
       lag_learner.update_estimate()
       lag_msg = lag_learner.get_msg(sm.all_checks(), DEBUG)
-      lag_msg_dat = lag_msg.to_bytes()
-      pm.send('lateralDelay', lag_msg_dat)
 
       if sm.frame % 1200 == 0: # cache every 60 seconds
-        params.put("LiveDelay", lag_msg_dat)
+        params.put("LiveDelay", lag_msg.as_reader().as_builder().to_bytes())
 
       if sm.frame % 60 == 0:  # read from and write to params every 3 seconds
         lagd_toggle.update(lag_msg)
+
+      # Keep the estimator result in LiveDelay; publish the selected delay to consumers.
+      lag_msg.lateralDelay.lateralDelay = lagd_toggle.selected_delay(lag_msg)
+      pm.send('lateralDelay', lag_msg.to_bytes())
