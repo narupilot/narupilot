@@ -97,6 +97,20 @@
       "source_sha": "3c60e59e061500e6049ccf6206a33381a1a84e18",
       "staging_sha": "87a6541008cb7245f26da519c6746aa85ecfb9dc",
       "staging_version": "sunnypilot v2026.003.000 (staging)"
+    },
+    {
+      "accepted_at": "2026-12-16T09:31:14Z",
+      "official_master_sha": "273a337e4017665a383d8dbbc1f2fd9735d769a9",
+      "provenance": {
+        "event": "workflow_dispatch",
+        "run_id": "49764237828",
+        "run_url": "https://github.com/narupilot/narupilot/actions/runs/49764237828",
+        "workflow_ref": "narupilot/narupilot/.github/workflows/narupilot-staging.yml@refs/heads/main-source",
+        "workflow_sha": "2cf90ea71e56fef947bc08feecc259f69e12c99f"
+      },
+      "source_sha": "273a337e4017665a383d8dbbc1f2fd9735d769a9",
+      "staging_sha": "ab4901c027b735e74d40727e09fe79b00a844f8e",
+      "staging_version": "sunnypilot v2026.003.000 (staging)"
     }
   ],
   "regression_observations": [
