@@ -249,7 +249,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
 def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
   for key, value in params_to_update.items():
     # disallow modifications to blocked parameters
-    if key in BLOCKED_PARAMS:
+    if key in BLOCKED_PARAMS or key.startswith(("Jetlink", "Offroad_Jetlink")):
       cloudlog.warning(f"sunnylinkd.saveParams.blocked: Attempted to modify blocked parameter '{key}'")
       continue
 
