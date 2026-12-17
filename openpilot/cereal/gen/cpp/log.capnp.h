@@ -692,6 +692,13 @@ CAPNP_DECLARE_SCHEMA(ef0efc1e7e7ead89);
 CAPNP_DECLARE_SCHEMA(a4e671db37b8ade5);
 CAPNP_DECLARE_SCHEMA(8795cd2944faeab6);
 CAPNP_DECLARE_SCHEMA(d314cfd957229c11);
+CAPNP_DECLARE_SCHEMA(e178636915748d3d);
+enum class SteeringSource_e178636915748d3d: uint16_t {
+  UNKNOWN,
+  SAS,
+  MDPS,
+};
+CAPNP_DECLARE_ENUM(SteeringSource, e178636915748d3d);
 
 }  // namespace schemas
 }  // namespace capnp
@@ -3363,6 +3370,8 @@ struct Event {
     CHESTNUT_STATE,
     CHESTNUT_GPU_STATE,
   };
+  typedef ::capnp::schemas::SteeringSource_e178636915748d3d SteeringSource;
+
 
   struct _capnpPrivate {
     CAPNP_DECLARE_STRUCT_HEADER(d314cfd957229c11, 2, 1)
@@ -23520,6 +23529,8 @@ public:
   inline bool hasChestnutGpuState() const;
   inline  ::cereal::ChestnutState::Reader getChestnutGpuState() const;
 
+  inline  ::cereal::Event::SteeringSource getNarupilotSteeringSource() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -24770,6 +24781,9 @@ public:
   inline  ::cereal::ChestnutState::Builder initChestnutGpuState();
   inline void adoptChestnutGpuState(::capnp::Orphan< ::cereal::ChestnutState>&& value);
   inline ::capnp::Orphan< ::cereal::ChestnutState> disownChestnutGpuState();
+
+  inline  ::cereal::Event::SteeringSource getNarupilotSteeringSource();
+  inline void setNarupilotSteeringSource( ::cereal::Event::SteeringSource value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -60235,6 +60249,20 @@ inline ::capnp::Orphan< ::cereal::ChestnutState> Event::Builder::disownChestnutG
               "Must check which() before get()ing a union member.");
   return ::capnp::_::PointerHelpers< ::cereal::ChestnutState>::disown(_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+
+inline  ::cereal::Event::SteeringSource Event::Reader::getNarupilotSteeringSource() const {
+  return _reader.getDataField< ::cereal::Event::SteeringSource>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+
+inline  ::cereal::Event::SteeringSource Event::Builder::getNarupilotSteeringSource() {
+  return _builder.getDataField< ::cereal::Event::SteeringSource>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+inline void Event::Builder::setNarupilotSteeringSource( ::cereal::Event::SteeringSource value) {
+  _builder.setDataField< ::cereal::Event::SteeringSource>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace

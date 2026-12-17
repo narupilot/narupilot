@@ -272,3 +272,78 @@ ADB 양쪽 초기값, 소유자 잠금, 실패·종료 복구, NCM 및 기존 �
 - [`1.1.3.patch`](../../narupilot/patches/versions/jetlink/1.1.3.patch)
 - SHA-256: `a0f1b580f639bd17bc3c9858f27aaa528c38b9430b25346cf29c2ba71bcd20eb`
 - 원본 커밋: `1b5634e71a16192dda9d46f1185d5d2baf5c0e11`
+
+<a id="version-1-1-4"></a>
+## 버전 1.1.4
+
+### 변경 사항
+
+조향각 소스 변경에 맞춰 고정 의존성을 갱신했습니다. 이전 버전과 패치 diff 본문이 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.8`
+
+### 안전 영향
+
+기능과 안전 정책 변경이 없습니다.
+
+### 검증 결과
+
+두 기준 트리의 패치 본문과 고정 의존성을 대조했습니다. 실기기 시험은 수행하지 않았습니다. 배포 전 신뢰된 운영 브랜치에서 새 버전의 호환성 계약을 별도로 검토해야 합니다.
+
+### 실제 패치 파일
+
+- [`1.1.4.patch`](../../narupilot/patches/versions/jetlink/1.1.4.patch)
+- SHA-256: `e965f88301bb57f273d453211bd29ff6f0bc67837ad23536cc89ba66074ab3f5`
+- 원본 커밋: `aa4c936f11f7a7d9453420012c6665884763d93d`
+
+<a id="version-1-1-5"></a>
+## 버전 1.1.5
+
+### 변경 사항
+
+고정된 조향 소스 의존성을 갱신했습니다. 기능 패치 본문은 이전 버전과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.9`
+
+### 안전 영향
+
+제어 알고리즘 및 안전 정책 변경 없음.
+
+### 검증 결과
+
+이전 버전과 diff 본문 바이트 일치. 실차 시험 미수행.
+
+### 실제 패치 파일
+
+- [`1.1.5.patch`](../../narupilot/patches/versions/jetlink/1.1.5.patch)
+- SHA-256: `393756e08c249a72b354b768acfdfaa3bd24ed7817634a928548391fdfcd12e1`
+- 원본 커밋: `017c3cac81d0bdfb7325c6f3352f9fb8a25e4d9b`
+
+<a id="version-1-1-6"></a>
+## 버전 1.1.6
+
+### 변경 사항
+
+고정된 조향 소스 의존성을 갱신했습니다. 기능 패치 본문은 이전 버전과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.3.1`, `steering-angle-source@1.3.10`
+
+### 안전 영향
+
+제어 알고리즘 및 안전 정책 변경 없음.
+
+### 검증 결과
+
+이전 버전과 diff 본문 바이트 일치. 실차 시험 미수행.
+
+### 실제 패치 파일
+
+- [`1.1.6.patch`](../../narupilot/patches/versions/jetlink/1.1.6.patch)
+- SHA-256: `7ae4282542b4e445c7ba370e0b43f331219f74ba6469f5a44c28d6e99bd8a2a9`
+- 원본 커밋: `1a7afd34a6a30e06c86b775e9de4bdfafc4c44a2`
