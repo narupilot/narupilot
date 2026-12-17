@@ -108,6 +108,15 @@
       "adapter_sha256": "e93e68f5f9957334a25efa744a99f3edc697f4a02b366f2b9d590d34e0167b8d",
       "official_sha256": "1f25399caa2b96726e0f1edd3787235d591a5c6380865d2fa937c7421b6f243c",
       "integrated_sha256": "dd1b0185966d8a201583cd9f59fa8eec78b069771bcba4f9210efbb707378252"
+    },
+    {
+      "patch": "jetlink@1.1.7",
+      "patch_sha256": "83c5c4475c002bf2f9e1b8978a40aad5bad9ffc7b7f8c62c0d451ae1749516bd",
+      "sdk_commit": "2a7b0bac4e38672a962ccd1644d4932ef8b732ee",
+      "package_sha256": "11d40ac6d98b39c68e0bdc9c04fe8f15da0938e49d1c75b31b97d223575b4d86",
+      "adapter_sha256": "e93e68f5f9957334a25efa744a99f3edc697f4a02b366f2b9d590d34e0167b8d",
+      "official_sha256": "1f25399caa2b96726e0f1edd3787235d591a5c6380865d2fa937c7421b6f243c",
+      "integrated_sha256": "dd1b0185966d8a201583cd9f59fa8eec78b069771bcba4f9210efbb707378252"
     }
   ]
 }
