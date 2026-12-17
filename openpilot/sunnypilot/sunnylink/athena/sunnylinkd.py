@@ -210,12 +210,13 @@ def device_schema():
 
 def readable_settings() -> set[str]:
   keys = collect_all_keys(generate_schema()) - EXCLUDED_SETTINGS
-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink"))}
+  # Only connection and iOS charging preferences are public. Other Jetlink keys contain internal state.
+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
 
 
 def writable_settings() -> set[str]:
   keys = setting_definitions(generate_schema()).keys() - BLOCKED_PARAMS
-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink"))}
+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
 
 
 def decode_setting(value: str, compression: bool) -> bytes:
@@ -311,7 +312,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
 def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
   definitions = setting_definitions(device_schema())
   allowed = {key for key in definitions if key not in BLOCKED_PARAMS
-             and (not key.startswith(("Jetlink", "Offroad_Jetlink")))}
+             and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone"))}
   saved = False
   for key, value in params_to_update.items():
     # Never accept arbitrary parameter names, internal state or credentials.
@@ -341,6 +342,19 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
           if math.isfinite(delay) and 0.05 <= delay <= 0.5:
             params.put(key, delay, block=True)
             saved = True
+        continue
+      if key in ("JetlinkLink", "JetlinkChargePhone"):
+        if (params.get("IsOffroad") is not True or params.get_bool("IsEngaged")
+            or not capabilities["jetlink_available"]):
+          continue
+        if key == "JetlinkChargePhone":
+          if params.get("JetlinkLink") == 2 and raw_value.lower() in (b"0", b"1", b"true", b"false"):
+            params.put_bool(key, raw_value.lower() in (b"1", b"true"), block=True)
+            saved = True
+          continue
+        if raw_value in (b"0", b"1", b"2"):
+          params.put(key, int(raw_value), block=True)
+          saved = True
         continue
       if key in ("RecordFront", "RecordAudio"):
         if params.get("IsOffroad") is None or params.get_bool("IsEngaged"):
