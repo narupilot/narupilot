@@ -393,3 +393,28 @@ Gen5W preview.5(10)의 신규 등록은 cabin cam을 기본 허용하고 브라�
 - [`1.0.14.patch`](../../narupilot/patches/versions/mirror/1.0.14.patch)
 - SHA-256: `4007195005f59a4b848aebe52f582c79c951c31a85dc325fb6a0bc6340207e7d`
 - 원본 커밋: `bca6fbc749f00a282fb57406a52462bc9c3ff395`
+
+<a id="version-1-0-15"></a>
+## 버전 1.0.15
+
+### 변경 사항
+
+SunnyLink의 NarupilotMirrorEnabled는 실행 중인 송신기에서 읽고 쓰는 가상 스위치입니다. 미설치·미준비·통신 실패는 꺼짐으로 가장하지 않습니다. 오프로드에서만 변경하며 별도 영속 사본을 만들지 않습니다. 페어링 코드, 시청자 목록 및 기기별 접근 권한은 원격 설정에 포함하지 않습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.0`, `steering-angle-source@1.3.11`, `jetlink@1.1.7`
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.15.patch`](../../narupilot/patches/versions/mirror/1.0.15.patch)
+- SHA-256: `9dec645966ce2d17741ae9742fa01f8bc88272dedccae057f379f6225f8cb037`
+- 원본 커밋: `a72d0b171717a33a09609da010d3e90e1ef25fb3`

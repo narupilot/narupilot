@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import errno
 import gzip
+import io
 import json
 import math
 import multiprocessing
@@ -36,7 +37,13 @@ from openpilot.sunnypilot.selfdrive.car.sync_sunnylink_params import update_car_
 from openpilot.sunnypilot.sunnylink.api import SunnylinkApi
 from openpilot.sunnypilot.sunnylink.utils import sunnylink_need_register, sunnylink_ready, get_param_as_byte, save_param_from_base64_encoded_string
 from openpilot.sunnypilot.sunnylink.capabilities import generate_capabilities, CAPABILITY_LABELS, CAR_CAPABILITY_FIELDS
-from openpilot.sunnypilot.sunnylink.tools.generate_settings_schema import generate_schema
+from openpilot.sunnypilot.sunnylink.tools.generate_settings_schema import generate_schema, collect_all_keys
+from openpilot.sunnypilot.sunnylink.settings_access import setting_definitions, setting_allowed
+
+try:
+  from openpilot.narupilot.mirror_sender import sunnylink as mirror_sunnylink
+except ImportError:
+  mirror_sunnylink = None
 
 SUNNYLINK_ATHENA_HOST = os.getenv('SUNNYLINK_ATHENA_HOST', 'wss://athena.sunnylink.ai')
 
@@ -69,6 +76,15 @@ BLOCKED_PARAMS = {
   "LiveParametersMdpsV1",  # Local sensor learning, not a remote setting
   "OnroadCycleRequested",      # Prevent remote cycle trigger
   "ParamsVersion",         # Device-managed version counter
+  "IsNarupilotStable",
+  "LagdValueCache",
+  "SshEnabled",           # Remote access requires local authorization
+  "AlwaysOnDMLock",
+  "QuickBootToggle",
+  "EnableGithubRunner",
+  "EnableCopyparty",
+  "AlphaLongitudinalEnabled",  # Local warning and confirmation required
+  "JoystickDebugMode",
 }
 
 
@@ -174,10 +190,39 @@ def toggleLogUpload(enabled: bool):
   DISALLOW_LOG_UPLOAD.clear() if enabled and DISALLOW_LOG_UPLOAD.is_set() else DISALLOW_LOG_UPLOAD.set()
 
 
+VIRTUAL_MIRROR_KEY = "NarupilotMirrorEnabled"
+EXCLUDED_SETTINGS = BLOCKED_PARAMS
+
+
+def readable_settings() -> set[str]:
+  keys = collect_all_keys(generate_schema()) - EXCLUDED_SETTINGS
+  # Only the connection preference is public. Other Jetlink keys contain internal state.
+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink"}
+
+
+def writable_settings() -> set[str]:
+  keys = setting_definitions(generate_schema()).keys() - BLOCKED_PARAMS
+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink"}
+
+
+def decode_setting(value: str, compression: bool) -> bytes:
+  if len(value) > 8192:
+    raise ValueError("setting value too long")
+  raw = base64.b64decode(value, validate=True)
+  if compression:
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+      raw = stream.read(4097)
+  if len(raw) > 4096:
+    raise ValueError("setting value too long")
+  return raw
+
+
 @dispatcher.add_method
 def getParamsAllKeys() -> list[str]:
-  keys: list[str] = [k.decode('utf-8') for k in Params().all_keys()]
-  return keys
+  keys = readable_settings() & {k.decode("utf-8") for k in Params().all_keys()}
+  if mirror_sunnylink is not None and mirror_sunnylink.available():
+    keys.add(VIRTUAL_MIRROR_KEY)
+  return sorted(keys)
 
 
 @dispatcher.add_method
@@ -191,6 +236,11 @@ def getParamsMetadata() -> str:
   try:
     schema = generate_schema()
     schema["capabilities"] = generate_capabilities()
+    for panel in schema["panels"]:
+      for section in panel.get("sections", []):
+        if "items" in section:
+          section["items"] = [item for item in section["items"] if item.get("key") not in BLOCKED_PARAMS]
+      panel["sections"] = [section for section in panel.get("sections", []) if section.get("items") or section.get("sub_panels")]
     schema["capability_labels"] = CAPABILITY_LABELS
     schema["car_capability_fields"] = CAR_CAPABILITY_FIELDS
     schema["default_model"] = DEFAULT_MODEL
@@ -206,7 +256,7 @@ def getParamsMetadata() -> str:
 @dispatcher.add_method(params_keys=list_of(PARAM_KEY), compression=boolean)
 def getParams(params_keys: list[str], compression: bool = False) -> str | dict[str, str]:
   params = Params()
-  available_keys: list[str] = [k.decode('utf-8') for k in Params().all_keys()]
+  available_keys = readable_settings() & {k.decode("utf-8") for k in params.all_keys()}
 
   try:
     zero_values: dict[int, bytes] = {
@@ -219,10 +269,22 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
       ParamKeyType.BYTES.value: b"",
     }
 
+    if mirror_sunnylink is not None and mirror_sunnylink.available():
+      available_keys.add(VIRTUAL_MIRROR_KEY)
     param_keys_validated = [key for key in params_keys if key in available_keys]
     params_dict: dict[str, list[dict[str, str | bool | int]]] = {"params": []}
     for key in param_keys_validated:
-      value = get_param_as_byte(key)
+      if key == VIRTUAL_MIRROR_KEY:
+        if mirror_sunnylink is None:
+          continue
+        enabled = mirror_sunnylink.read_enabled()
+        if enabled is None:
+          continue
+        value = b"1" if enabled else b"0"
+        param_type = ParamKeyType.BOOL
+      else:
+        value = get_param_as_byte(key)
+        param_type = params.get_type(key)
       if value is None:
         value = get_param_as_byte(key, get_default=True)
       if value is None:
@@ -232,7 +294,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
       params_dict["params"].append({
         "key": key,
         "value": base64.b64encode(gzip.compress(value) if compression else value).decode('utf-8'),
-        "type": int(params.get_type(key).value),
+        "type": int(param_type.value),
         "is_compressed": compression
       })
 
@@ -247,33 +309,87 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
 
 @dispatcher.add_method(params_to_update=dict_of(PARAM_KEY, BASE64), compression=boolean)
 def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
+  definitions = setting_definitions(generate_schema())
+  allowed = {key for key in definitions if key not in BLOCKED_PARAMS
+             and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink")}
+  saved = False
   for key, value in params_to_update.items():
-    # disallow modifications to blocked parameters
-    if key in BLOCKED_PARAMS or key.startswith(("Jetlink", "Offroad_Jetlink")):
+    # Never accept arbitrary parameter names, internal state or credentials.
+    if key not in allowed:
       cloudlog.warning(f"sunnylinkd.saveParams.blocked: Attempted to modify blocked parameter '{key}'")
       continue
 
     try:
+      raw_value = decode_setting(value, compression)
+      capabilities = generate_capabilities(params)
+      if not setting_allowed(definitions[key], raw_value, params, capabilities):
+        cloudlog.warning(f"sunnylinkd.saveParams: setting unavailable or invalid '{key}'")
+        continue
+      if key == "AlwaysOnDM" and params.get_bool("AlwaysOnDMLock"):
+        continue
+      if key in ("LagdToggle", VIRTUAL_MIRROR_KEY, "RecordFront", "RecordAudio"):
+        raw_value = {b"true": b"1", b"false": b"0"}.get(raw_value.lower(), raw_value)
+      if key == VIRTUAL_MIRROR_KEY:
+        if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
+          continue
+        if raw_value in (b"0", b"1") and mirror_sunnylink is not None and mirror_sunnylink.available():
+          saved = mirror_sunnylink.set_enabled(raw_value == b"1") or saved
+        continue
+      if key in ("LagdToggle", "LagdToggleDelay"):
+        if key == "LagdToggle":
+          if raw_value in (b"0", b"1"):
+            params.put_bool(key, raw_value == b"1", block=True)
+            saved = True
+        else:
+          delay = float(raw_value)
+          if math.isfinite(delay) and 0.05 <= delay <= 0.5:
+            params.put(key, delay, block=True)
+            saved = True
+        continue
+      if key == "JetlinkLink":
+        if (params.get("IsOffroad") is not True or params.get_bool("IsEngaged")
+            or not capabilities["jetlink_available"]):
+          continue
+        if raw_value in (b"0", b"1", b"2"):
+          params.put(key, int(raw_value), block=True)
+          saved = True
+        continue
+      if key in ("RecordFront", "RecordAudio"):
+        if params.get("IsOffroad") is None or params.get_bool("IsEngaged"):
+          continue
+        if key == "RecordFront" and params.get_bool("RecordFrontLock"):
+          continue
+        # Enabling recording requires local consent through the device UI.
+        if raw_value not in (b"0", b"1") or (raw_value == b"1" and not params.get_bool(key)):
+          continue
+        params.put_bool(key, raw_value == b"1", block=True)
+        saved = True
+        continue
       if key == "NarupilotSteeringAngleSource":
         # Fail closed when manager state is unknown or onroad. This is a saved
         # preference only; it must not switch active steering inputs.
         if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
           cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires offroad")
           continue
-        if not generate_capabilities(params)["hyundai_steering_angle_source_available"]:
+        if not capabilities["hyundai_steering_angle_source_available"]:
           cloudlog.warning("sunnylinkd.saveParams: steering angle preference requires Hyundai vehicle")
           continue
-        raw_value = base64.b64decode(value, validate=True)
-        if compression:
-          raw_value = gzip.decompress(raw_value)
         if raw_value not in (b"SAS", b"MDPS"):
           cloudlog.warning("sunnylinkd.saveParams: invalid steering angle preference")
           continue
         params.put(key, raw_value.decode("ascii"), block=True)
+        saved = True
+        continue
+      if key.startswith("Toyota") and raw_value.lower() in (b"true", b"1"):
+        # Enabling these modes requires local confirmation and an onroad cycle.
         continue
       save_param_from_base64_encoded_string(key, value, compression)
+      saved = True
     except Exception as e:
       cloudlog.error(f"sunnylinkd.saveParams.exception {e}")
+
+  if not saved:
+    return
 
   # Increment version counter for frontend change detection
   try:

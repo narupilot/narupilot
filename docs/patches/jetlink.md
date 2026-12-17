@@ -347,3 +347,28 @@ ADB 양쪽 초기값, 소유자 잠금, 실패·종료 복구, NCM 및 기존 �
 - [`1.1.6.patch`](../../narupilot/patches/versions/jetlink/1.1.6.patch)
 - SHA-256: `7ae4282542b4e445c7ba370e0b43f331219f74ba6469f5a44c28d6e99bd8a2a9`
 - 원본 커밋: `1a7afd34a6a30e06c86b775e9de4bdfafc4c44a2`
+
+<a id="version-1-1-7"></a>
+## 버전 1.1.7
+
+### 변경 사항
+
+SunnyLink에 JetlinkLink 연결 설정을 추가합니다. 0은 끄기(기본), 1은 USB, 2는 iOS입니다. SDK와 AGNOS 가용성, 오프로드, 비제어 및 허용된 정수값을 확인합니다. USB 전원 경고를 표시합니다. 모델 선택은 기존 관리자가 담당합니다. 외부 추론·ADB 소유권 처리는 그대로 유지합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.0`, `steering-angle-source@1.3.11`
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.1.7.patch`](../../narupilot/patches/versions/jetlink/1.1.7.patch)
+- SHA-256: `fcffc8544df48918c70172c10925c5ebc75eb5696f9feb217b6b66c3ceebe968`
+- 원본 커밋: `5b3ca6e586cbe864b006411960cab944c48bcf58`

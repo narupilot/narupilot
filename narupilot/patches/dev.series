@@ -7,9 +7,9 @@ patch-based-integration@1.0.0
 staging-independent-channels@1.1.0
 0001-branding@1.1.0
 runtime-channel-contract@1.0.1
-vehicle-ui@1.3.1
-steering-angle-source@1.3.10
-software-update-ui@1.0.2
-jetlink@1.1.6
-mirror@1.0.14
+vehicle-ui@1.4.0
+steering-angle-source@1.3.11
+software-update-ui@1.0.3
+jetlink@1.1.7
+mirror@1.0.15
 steering-delay@1.0.0

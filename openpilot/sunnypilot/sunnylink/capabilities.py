@@ -5,6 +5,8 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 import json
+import importlib.util
+import os
 
 from openpilot.cereal import custom, messaging
 from opendbc.car.structs import car
@@ -49,6 +51,8 @@ CAPABILITY_FIELDS = (
   "toyota_enhanced_bsm_available",
   "toyota_tss2",
   "custom_model_active",
+  "narupilot_mirror_available",
+  "jetlink_available",
 )
 
 CAPABILITY_LABELS: dict[str, str] = {
@@ -75,6 +79,8 @@ CAPABILITY_LABELS: dict[str, str] = {
   "toyota_enhanced_bsm_available": "Toyota Enhanced BSM available",
   "toyota_tss2": "Toyota TSS2 platform",
   "custom_model_active": "Non-Default model selected",
+  "narupilot_mirror_available": "NaruPilot Mirror service available",
+  "jetlink_available": "Jetlink USB support available",
 }
 
 # Fields read from the car (CarParams*, CarPlatformBundle). Until a car is seen these stay at
@@ -171,6 +177,12 @@ def generate_capabilities(params: Params | None = None) -> dict:
 
   # Hardware + boolean params (no CarParams dependency)
   caps["device_type"] = HARDWARE.get_device_type()
+  try:
+    from openpilot.narupilot.mirror_sender import sunnylink as mirror_sunnylink
+  except ImportError:
+    mirror_sunnylink = None
+  caps["narupilot_mirror_available"] = mirror_sunnylink is not None and mirror_sunnylink.available()
+  caps["jetlink_available"] = os.path.isfile("/AGNOS") and importlib.util.find_spec("jetlink") is not None
   caps["is_release"] = False  # params.get_bool("IsReleaseBranch")
   caps["is_sp_release"] = params.get_bool("IsReleaseSpBranch")
   caps["is_development"] = params.get_bool("IsDevelopmentBranch")

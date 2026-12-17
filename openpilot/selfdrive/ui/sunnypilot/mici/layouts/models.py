@@ -12,6 +12,10 @@ from openpilot.cereal import custom
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_ui_selected_bundle, jetlink_big_catalog_active
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
+from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
+from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import SettingRange, SettingToggle
+from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedPicker
+from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink import JetlinkLayoutMici
 from openpilot.selfdrive.ui.ui_state import ui_state, device
 from openpilot.selfdrive.ui.sunnypilot.model_info import (active_source, big_model_state, bundles_for_source, carrying_model,
@@ -73,6 +77,54 @@ class CurrentModelInfo(Widget):
     self.info_text.set_position(self._rect.x + 20, self._rect.y + 161 - 25)
     self.info_text.render()
 
+
+class LaneTurnSpeedRange(SettingRange):
+  def _speed_label(self, value):
+    return round(value / 100 * (CV.MPH_TO_KPH if ui_state.is_metric else 1))
+
+  def _refresh(self):
+    value = f"{self._speed_label(self._number())} {'km/h' if ui_state.is_metric else 'mph'}"
+    if value != self.get_value():
+      self.set_value(value)
+
+  def _open(self):
+    if not self._allowed():
+      return
+    metric = ui_state.is_metric
+    # Store hundredths of mph, as expected by LaneTurnController.
+    values = sorted({max(500, min(2000, round(v / (CV.MPH_TO_KPH if metric else 1) * 100)))
+                     for v in (range(8, 33) if metric else range(5, 21))})
+    def read():
+      return values, min(range(len(values)), key=lambda i: abs(values[i] - self._number()))
+
+    def allowed():
+      return self._allowed() and ui_state.is_metric == metric
+
+    def save(value):
+      if allowed() and value in values:
+        ui_state.params.put(self._key, value / 100, block=True)
+
+    gui_app.push_widget(InitialCruiseSpeedPicker(self._refresh, options=read, save=save, allowed=allowed,
+                                                display=lambda v: str(round(v / 100 * (CV.MPH_TO_KPH if metric else 1))),
+                                                unit=lambda: "km/h" if metric else "mph"))
+
+
+class DelayStatus(GreyBigButton):
+  def _update_state(self):
+    super()._update_state()
+    if ui_state.params.get_bool("LagdToggle"):
+      if ui_state.started and ui_state.sm.all_checks(['lateralDelay']):
+        value = f"live {ui_state.sm['lateralDelay'].lateralDelay:.3f} s"
+      else:
+        value = "live delay unavailable"
+    elif ui_state.CP is not None:
+      software = ui_state.params.get("LagdToggleDelay", return_default=True)
+      value = f"fixed {ui_state.CP.steerActuatorDelay + software:.2f} s"
+    else:
+      value = "vehicle not identified"
+    if self.get_value() != value:
+      self.set_value(value)
+
 class ModelsLayoutMici(NavScroller):
   def __init__(self):
     super().__init__()
@@ -105,8 +157,24 @@ class ModelsLayoutMici(NavScroller):
                                            description=tr("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when " +
                                                           "lane lines are clear. Yields around obstacles. Not available with the Default model."))
 
+    self.lane_turn_toggle = SettingToggle("lane turn desires", "LaneTurnDesire", description="With a turn signal at low speed, " +
+                                         "plan a turn toward the nearest drivable path when the side is clear.")
+    self.lane_turn_range = LaneTurnSpeedRange("lane turn speed", "LaneTurnValue", 500, 2000, step=100, scale=100,
+                                             allowed=lambda: ui_state.params.get_bool("ShowAdvancedControls") and ui_state.params.get_bool("LaneTurnDesire"),
+                                             description="Maximum speed for lane turn desires.")
+    self.delay_toggle = SettingToggle("live learning steer delay", "LagdToggle", description="Learn and adapt steering response time. " +
+                                      "When disabled, use the vehicle actuator delay plus the configured software delay.")
+    self.delay_range = SettingRange("adjust software delay", "LagdToggleDelay", 5, 50, scale=100,
+                                    allowed=lambda: ui_state.params.get_bool("ShowAdvancedControls") and not ui_state.params.get_bool("LagdToggle"),
+                                    suffix=lambda: " s", description="Software delay used when live learning is off. Default is 0.20 s.")
+    self.delay_status = DelayStatus("steering delay", "")
+    self.camera_offset = SettingRange("adjust camera offset", "CameraOffset", -35, 35, scale=100,
+                                      allowed=lambda: ui_state.active_bundle is not None, suffix=lambda: " m",
+                                      description="Shift the model camera perspective left with positive values or right with negative values.")
+
     self.main_items = [self.current_model_info, self.select_model_btn, self.cancel_download_btn, self.jetlink_btn,
-                       self.refresh_btn, self.clear_cache_btn, self.blendful_toggle]
+                       self.refresh_btn, self.clear_cache_btn, self.blendful_toggle, self.lane_turn_toggle, self.lane_turn_range,
+                       self.delay_toggle, self.delay_range, self.delay_status, self.camera_offset]
     self._scroller.add_widgets(self.main_items)
 
   @property
@@ -225,6 +293,11 @@ class ModelsLayoutMici(NavScroller):
 
   def _update_state(self):
     super()._update_state()
+
+    advanced = ui_state.params.get_bool("ShowAdvancedControls")
+    self.lane_turn_range.set_visible(advanced and ui_state.params.get_bool("LaneTurnDesire"))
+    self.delay_range.set_visible(advanced and not ui_state.params.get_bool("LagdToggle"))
+    self.camera_offset.set_visible(ui_state.active_bundle is not None)
 
     self.select_model_btn.set_enabled(ui_state.is_offroad())
     self.cancel_download_btn.set_visible(False)

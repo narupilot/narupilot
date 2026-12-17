@@ -253,3 +253,42 @@ Steering과 Cruise의 기능별 하위 메뉴, 길게 누르기 설명, 저장�
 - [`1.3.1.patch`](../../narupilot/patches/versions/vehicle-ui/1.3.1.patch)
 - SHA-256: `3985175aa1b09566c055dafd39d0c726d99a17279e56e3613b4e1f000ef8176e`
 - 원본 커밋: `cfa96471aab0c35e47dfd1341295946ec13110fc`
+
+<a id="version-1-4-0"></a>
+## 버전 1.4.0
+
+### 변경 사항
+
+Mici에서 실제 소비하는 설정을 복원합니다. 기존 파라미터와 순정 위젯을 사용합니다.
+
+| 메뉴 | 복원한 항목 | 적용 조건 |
+|---|---|---|
+| Models | LaneTurnDesire, LaneTurnValue, LagdToggle, LagdToggleDelay, CameraOffset | 속도는 5~20 mph로 저장하고 미터 단위로 환산합니다. 속도는 차선 회전 활성 시, 수동 지연은 자동 학습 해제 시 고급 설정에서 표시합니다. 카메라 오프셋은 모델 번들 선택 시 ±0.35 m입니다. |
+| Device | DeviceBootMode, MaxTimeOffroad, QuietMode, OnroadUploads | 부팅 동작과 전원 제한은 기존 기기 설정에 저장합니다. |
+| Developer | ShowAdvancedControls, EnableCopyparty | 파일 서버는 고급 설정에서 기기 조작으로만 활성화합니다. |
+| Display | OnroadScreenOffBrightness, OnroadScreenOffTimer, InteractivityTimeout, ScreenSaverEnabled, ScreenSaverTimeout | 자동 밝기에서는 지연값을 잠그며 화면 보호 시간은 보호기 활성 시에만 바꿉니다. |
+| Visuals | BlindSpot, RainbowMode | sunnypilot 화면에서 사용합니다. 사각지대 신호는 지원 차량에 한합니다. |
+| Vehicle | HyundaiLongitudinalTuning, SubaruStopAndGo, SubaruStopAndGoManualParkingBrake, TeslaCoopSteering, TeslaMadsScreenButton, ToyotaEnforceStockLongitudinal, ToyotaStopAndGoHack, ToyotaEnhancedBsm, ToyotaTSS2Smooth | 브랜드, 차량 지원 플래그, 종방향 제어, 제어 활성 여부와 Toyota 확인 절차를 적용합니다. |
+| Software | DisableUpdates | software-update-ui 1.0.3에서 제공하며 고급 설정, 오프로드 및 재부팅 확인이 필요합니다. |
+
+Driving과 Vehicle이 공유하는 차선 경고·초기 속도·주행 성향은 기존 키를 유지합니다. BSM 지연은 순정 NUDGE(0)를 초과하는 값에만 허용합니다. 수동 지연은 0.05~0.50초, 0.01초 단위이며 기본 0.20초입니다. 자동 학습 기본값은 켜짐입니다. 화면에 표시하는 총 지연은 액추에이터 지연을 포함합니다.
+
+Mici 전용 렌더러가 없는 TorqueBar 선택, ShowTurnSignals, RoadNameToggle, StandstillTimer, RocketFuel, ChevronInfo, DevUIInfo, TrueVEgoUI, HideVEgoUI, GreenLightAlert, LeadDepartAlert는 추가하지 않습니다. 언어 정보, 기기 인증, 네트워크 자격증명, 모델 캐시·즐겨찾기 및 센서 학습값은 일반 원격 입력이 아닙니다. QuickBootToggle은 prebuilt 파일 관리용이고 EnableGithubRunner는 기기 소비 경로가 확인되지 않았습니다. 기존 모델 패널의 원격 비활성 정책을 유지하며 지연 설정만 원격 Steering에서 제공합니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.4.0.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.0.patch)
+- SHA-256: `efcbdeb6e0be0575e44115e4f92de70da23eba543060d7453cf87cb351845d39`
+- 원본 커밋: `ff9ead9711a8a75f9a6639226c4685b6238d72a8`

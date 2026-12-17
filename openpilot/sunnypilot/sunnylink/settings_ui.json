@@ -565,6 +565,43 @@
               ]
             }
           ]
+        },
+        {
+          "id": "delay",
+          "title": "Steering Delay",
+          "items": [
+            {
+              "key": "LagdToggle",
+              "widget": "toggle",
+              "title": "Live Learning Steer Delay",
+              "description": "Allow device to learn and adapt car's steering response time"
+            },
+            {
+              "key": "LagdToggleDelay",
+              "widget": "option",
+              "title": "Adjust Software Delay",
+              "description": "Adjust the software delay when Live Learning Steer Delay is toggled off. The default software delay value is 0.2",
+              "min": 0.05,
+              "max": 0.5,
+              "step": 0.01,
+              "unit": "seconds",
+              "enablement": [
+                {
+                  "type": "not",
+                  "condition": {
+                    "type": "param",
+                    "key": "LagdToggle",
+                    "equals": true
+                  }
+                },
+                {
+                  "type": "param",
+                  "key": "ShowAdvancedControls",
+                  "equals": true
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -1134,16 +1171,16 @@
               "title": "Onroad Brightness Delay",
               "options": [
                 {
-                  "value": 0,
-                  "label": "Always On"
-                },
-                {
                   "value": 3,
                   "label": "3s"
                 },
                 {
                   "value": 5,
                   "label": "5s"
+                },
+                {
+                  "value": 7,
+                  "label": "7s"
                 },
                 {
                   "value": 10,
@@ -1162,12 +1199,36 @@
                   "label": "1m"
                 },
                 {
+                  "value": 120,
+                  "label": "2m"
+                },
+                {
                   "value": 180,
                   "label": "3m"
                 },
                 {
+                  "value": 240,
+                  "label": "4m"
+                },
+                {
                   "value": 300,
                   "label": "5m"
+                },
+                {
+                  "value": 360,
+                  "label": "6m"
+                },
+                {
+                  "value": 420,
+                  "label": "7m"
+                },
+                {
+                  "value": 480,
+                  "label": "8m"
+                },
+                {
+                  "value": 540,
+                  "label": "9m"
                 },
                 {
                   "value": 600,
@@ -1231,23 +1292,23 @@
                 },
                 {
                   "value": 70,
-                  "label": "1 m"
+                  "label": "70 s"
                 },
                 {
                   "value": 80,
-                  "label": "1 m"
+                  "label": "80 s"
                 },
                 {
                   "value": 90,
-                  "label": "1 m"
+                  "label": "90 s"
                 },
                 {
                   "value": 100,
-                  "label": "1 m"
+                  "label": "100 s"
                 },
                 {
                   "value": 110,
-                  "label": "1 m"
+                  "label": "110 s"
                 },
                 {
                   "value": 120,
@@ -1359,7 +1420,17 @@
               "key": "ShowTurnSignals",
               "widget": "toggle",
               "title": "Display Turn Signals",
-              "description": "When enabled, visual turn indicators are drawn on the HUD."
+              "description": "When enabled, visual turn indicators are drawn on the HUD.",
+              "visibility": [
+                {
+                  "type": "not",
+                  "condition": {
+                    "type": "capability",
+                    "field": "device_type",
+                    "equals": "mici"
+                  }
+                }
+              ]
             },
             {
               "key": "RoadNameToggle",
@@ -1517,13 +1588,33 @@
               "key": "GreenLightAlert",
               "widget": "toggle",
               "title": "Green Traffic Light Alert (Beta)",
-              "description": "A chime and on-screen alert will play when the traffic light you are waiting for turns green and you have no vehicle in front of you. On-screen visual alert is only available on comma 3X. Note: This chime is only designed as a notification. It is the driver's responsibility to observe their environment and make decisions accordingly."
+              "description": "A chime and on-screen alert will play when the traffic light you are waiting for turns green and you have no vehicle in front of you. On-screen visual alert is only available on comma 3X. Note: This chime is only designed as a notification. It is the driver's responsibility to observe their environment and make decisions accordingly.",
+              "visibility": [
+                {
+                  "type": "not",
+                  "condition": {
+                    "type": "capability",
+                    "field": "device_type",
+                    "equals": "mici"
+                  }
+                }
+              ]
             },
             {
               "key": "LeadDepartAlert",
               "widget": "toggle",
               "title": "Lead Departure Alert (Beta)",
-              "description": "A chime and on-screen alert will play when you are stopped, and the vehicle in front of you start moving. On-screen visual alert is only available on comma 3X. Note: This chime is only designed as a notification. It is the driver's responsibility to observe their environment and make decisions accordingly."
+              "description": "A chime and on-screen alert will play when you are stopped, and the vehicle in front of you start moving. On-screen visual alert is only available on comma 3X. Note: This chime is only designed as a notification. It is the driver's responsibility to observe their environment and make decisions accordingly.",
+              "visibility": [
+                {
+                  "type": "not",
+                  "condition": {
+                    "type": "capability",
+                    "field": "device_type",
+                    "equals": "mici"
+                  }
+                }
+              ]
             },
             {
               "key": "RainbowMode",
@@ -1619,7 +1710,12 @@
             {
               "key": "OffroadMode",
               "widget": "toggle",
-              "title": "Force Offroad Mode"
+              "title": "Force Offroad Mode",
+              "enablement": [
+                {
+                  "type": "not_engaged"
+                }
+              ]
             },
             {
               "key": "DeviceBootMode",
@@ -1638,6 +1734,24 @@
               ]
             },
             {
+              "key": "NarupilotMirrorEnabled",
+              "widget": "toggle",
+              "title": "NaruPilot Mirror",
+              "description": "Enable or disable the existing paired-device mirror service. Pairing and device permissions must be managed on the device.",
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "narupilot_mirror_available",
+                  "equals": true
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "offroad_only"
+                }
+              ]
+            },
+            {
               "key": "QuietMode",
               "widget": "toggle",
               "title": "Quiet Mode"
@@ -1651,7 +1765,7 @@
               "key": "MaxTimeOffroad",
               "widget": "option",
               "title": "Max Time Offroad",
-              "description": "Device will automatically shutdown after set time once the engine is turned off. 30h is the default.",
+              "description": "Shut down after the selected number of minutes offroad. Always On removes the time limit. The default is 30h.",
               "options": [
                 {
                   "value": 0,
@@ -2045,49 +2159,16 @@
               "key": "LaneTurnValue",
               "widget": "option",
               "title": "Adjust Lane Turn Speed",
-              "description": "Set the maximum speed for lane turn desires.",
-              "min": 0,
+              "description": "Set the maximum speed for lane turn desires. The stored value is in mph and the default is 19 mph.",
+              "min": 5,
               "max": 20,
               "step": 1,
-              "unit": {
-                "metric": "km/h",
-                "imperial": "mph"
-              },
+              "unit": "mph",
               "enablement": [
                 {
                   "type": "param",
                   "key": "LaneTurnDesire",
                   "equals": true
-                },
-                {
-                  "type": "param",
-                  "key": "ShowAdvancedControls",
-                  "equals": true
-                }
-              ]
-            },
-            {
-              "key": "LagdToggle",
-              "widget": "toggle",
-              "title": "Live Learning Steer Delay",
-              "description": "Allow device to learn and adapt car's steering response time"
-            },
-            {
-              "key": "LagdToggleDelay",
-              "widget": "option",
-              "title": "Adjust Software Delay",
-              "description": "Adjust the software delay when Live Learning Steer Delay is toggled off. The default software delay value is 0.2",
-              "min": 0.05,
-              "max": 0.5,
-              "step": 0.01,
-              "enablement": [
-                {
-                  "type": "not",
-                  "condition": {
-                    "type": "param",
-                    "key": "LagdToggle",
-                    "equals": true
-                  }
                 },
                 {
                   "type": "param",
@@ -2154,9 +2235,58 @@
               "unit": "meters",
               "enablement": [
                 {
-                  "type": "param",
-                  "key": "ShowAdvancedControls",
+                  "type": "capability",
+                  "field": "custom_model_active",
                   "equals": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jetlink",
+      "label": "Jetlink",
+      "icon": "device",
+      "order": 11,
+      "remote_configurable": true,
+      "description": "USB connection for Jetlink",
+      "sections": [
+        {
+          "id": "jetlink",
+          "title": "Jetlink",
+          "description": "USB connection for Jetlink",
+          "items": [
+            {
+              "key": "JetlinkLink",
+              "widget": "multiple_button",
+              "title": "USB connection",
+              "description": "Use the harness or power port. Do not supply power through USB-C. Connecting may temporarily disable ADB.",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "Off"
+                },
+                {
+                  "value": 1,
+                  "label": "USB"
+                },
+                {
+                  "value": 2,
+                  "label": "iOS"
+                }
+              ],
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "jetlink_available",
+                  "equals": true
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "offroad_only"
                 }
               ]
             }
