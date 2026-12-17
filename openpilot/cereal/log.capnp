@@ -2542,6 +2542,15 @@ struct Touch {
 }
 
 struct Event {
+  # Keep the selected input atomic with carState, including fallback frames.
+  # Unmarked older events remain readable but cannot authorize cache writes.
+  narupilotSteeringSource @154 :SteeringSource;
+  enum SteeringSource {
+    unknown @0;
+    sas @1;
+    mdps @2;
+  }
+
   logMonoTime @0 :UInt64;  # nanoseconds
   valid @67 :Bool = true;
 
