@@ -69,7 +69,10 @@ class SettingsLayoutSP(OP.SettingsLayout):
     items.insert(0, self._enable_offroad_btn_onroad)
     items.insert(0, self._disable_offroad_btn)
     # end slot: enable-offroad (right of developer)
-    items.append(self._enable_offroad_btn_offroad)
+    from openpilot.selfdrive.ui.sunnypilot.mici.layouts.maps import OfflineMaps
+    maps_btn = SettingsBigButton(tr("offline maps"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_map.png", ICON_SIZE, ICON_SIZE))
+    maps_btn.set_click_callback(lambda: gui_app.push_widget(OfflineMaps()))
+    items.extend([maps_btn, self._enable_offroad_btn_offroad])
 
     self._scroller._items.clear()
     for item in items:

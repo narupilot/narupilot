@@ -26,36 +26,15 @@ sections:
   - key: LaneTurnValue
     widget: option
     title: Adjust Lane Turn Speed
-    description: Set the maximum speed for lane turn desires.
-    min: 0
+    description: Set the maximum speed for lane turn desires. The stored value is in mph and the default is 19 mph.
+    min: 5
     max: 20
     step: 1
-    unit:
-      metric: km/h
-      imperial: mph
+    unit: mph
     enablement:
     - type: param
       key: LaneTurnDesire
       equals: true
-    - $ref: '#/macros/advanced_only'
-  - key: LagdToggle
-    widget: toggle
-    title: Live Learning Steer Delay
-    description: Allow device to learn and adapt car's steering response time
-  - key: LagdToggleDelay
-    widget: option
-    title: Adjust Software Delay
-    description: Adjust the software delay when Live Learning Steer Delay is toggled off. The default software delay value
-      is 0.2
-    min: 0.05
-    max: 0.5
-    step: 0.01
-    enablement:
-    - type: not
-      condition:
-        type: param
-        key: LagdToggle
-        equals: true
     - $ref: '#/macros/advanced_only'
 - id: lateral_control
   title: Lateral Control
@@ -93,4 +72,4 @@ sections:
     step: 0.01
     unit: meters
     enablement:
-    - $ref: '#/macros/advanced_only'
+    - $ref: '#/macros/custom_model'

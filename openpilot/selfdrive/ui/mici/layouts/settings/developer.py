@@ -6,6 +6,7 @@ from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import SettingToggle
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
 
 
@@ -42,7 +43,7 @@ class DeveloperLayoutMici(NavScroller):
           if error is None:
             self._ssh_keys_btn.set_value(username)
           else:
-            self._ssh_keys_btn.set_value("not set")
+            self._ssh_keys_btn.set_value(ui_state.params.get("GithubUsername") or "not set")
             gui_app.push_widget(BigDialog("", error))
 
         self._ssh_fetcher.fetch(username, on_response)
@@ -89,6 +90,12 @@ class DeveloperLayoutMici(NavScroller):
                                               toggle_callback=lambda checked: (gui_app.set_show_touches(checked), gui_app.set_show_fps(checked)),
                                               description="Show touch locations and the UI frame rate.")
 
+    advanced_toggle = SettingToggle("show advanced controls", "ShowAdvancedControls",
+                                    description="Show advanced settings. This changes visibility only.")
+    copyparty_toggle = SettingToggle("copyparty service", "EnableCopyparty",
+                                     description="Enable the local file server for routes and logs. Connect using the device's IP address.")
+    copyparty_toggle.set_visible(lambda: ui_state.params.get_bool("ShowAdvancedControls"))
+
     self._scroller.add_widgets([
       self._adb_toggle,
       self._ssh_toggle,
@@ -99,6 +106,8 @@ class DeveloperLayoutMici(NavScroller):
       self._alpha_long_toggle,
       self._debug_mode_toggle,
       self._navigation_toggle,
+      advanced_toggle,
+      copyparty_toggle,
     ])
 
     # Toggle lists
