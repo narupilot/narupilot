@@ -7,6 +7,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.ui.mici.layouts.settings.device.prime import PrimeScroller
+from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import SettingChoice, SettingMultiChoice, SettingToggle
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton, BigToggle, BigParamControl
@@ -206,10 +207,21 @@ class DeviceLayoutMici(NavScroller):
     terms_btn = BigButton("terms &\nconditions", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     terms_btn.set_click_callback(lambda: gui_app.push_widget(ReviewTermsPage()))
 
+    wake_mode = SettingMultiChoice("wake up behavior", "DeviceBootMode", [("default", 0), ("always offroad", 1)],
+                                   description="Choose whether the device starts normally or in Always Offroad mode.")
+    offroad_times = [("always on", 0)] + [(f"{n} min", n) for n in (5, 10, 15, 30)] + \
+                    [(f"{n} h" + (" (default)" if n == 30 else ""), n * 60) for n in (1, 2, 3, 5, 10, 24, 30)]
+    max_offroad = SettingChoice("maximum offroad time", "MaxTimeOffroad", offroad_times,
+                                description="Shut down after this time offroad. Always on removes the time limit.")
+
     self._scroller.add_widgets([
       DeviceInfoLayoutMici(),
       self._pairing_button,
       self._metric_toggle,
+      wake_mode,
+      max_offroad,
+      SettingToggle("quiet mode", "QuietMode", description="Reduce device sounds."),
+      SettingToggle("onroad uploads", "OnroadUploads", description="Allow uploads while driving."),
       record_front,
       record_mic,
       review_training_guide_btn,
