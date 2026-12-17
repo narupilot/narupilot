@@ -398,3 +398,42 @@ def test_steering_handover_requires_fresh_matching_parameters():
   assert receive("vehicleParameters", "mdps", 12)
   assert not receive("carState", "sas", 13)
   assert receive("vehicleParameters", "sas", 14)
+
+
+def test_torque_delay_history_is_replaced_once_per_actual_handover():
+  from collections import deque
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.controls.controlsd import SteeringSubMaster
+
+  sm = SteeringSubMaster(["carState", "vehicleParameters"], poll="carState")
+  history = deque([1., 2., 3.], maxlen=3)
+  ctrl = SimpleNamespace(lat_accel_request_buffer=history, lat_accel_request_buffer_len=3)
+
+  def receive(service, source, stamp, valid=True):
+    msg = messaging.new_message(service)
+    msg.valid = valid
+    msg.logMonoTime = stamp
+    msg.narupilotSteeringSource = source
+    sm.update_msgs(stamp * 1e-9, [msg.as_reader()])
+
+  receive("carState", "sas", 1)
+  receive("vehicleParameters", "sas", 2)
+  sm.prepare_torque_history(ctrl, True, .01, 10.)
+  assert list(history) == [1., 2., 3.]
+  for i, source in enumerate(("mdps", "sas", "mdps")):
+    t = 10 * (i + 1)
+    history.extend([1., 2., 3.])
+    receive("carState", source, t)
+    receive("vehicleParameters", source, t + 1, False)
+    sm.prepare_torque_history(ctrl, True, .01, 10.)
+    assert list(history) == [1., 2., 3.]
+    receive("vehicleParameters", source, t + 2)
+    sm.prepare_torque_history(ctrl, False, .01, 10.)
+    history.append(7.)
+    receive("carState", source, t + 3)
+    sm.prepare_torque_history(ctrl, True, -.0025, 20.)
+    assert list(history) == [-1.] * 3
+    history.append(4.)
+    sm.prepare_torque_history(ctrl, False, .01, 10.)
+    sm.prepare_torque_history(ctrl, True, .01, 10.)
+    assert list(history) == [-1., -1., 4.]

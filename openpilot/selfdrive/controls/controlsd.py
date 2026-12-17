@@ -37,6 +37,7 @@ class SteeringSubMaster(messaging.SubMaster):
   angle_source = "unknown"
   parameter_source = "unknown"
   saw_mdps = False
+  handover_pending = False
   switched_at = 0
   parameters_at = 0
 
@@ -48,6 +49,8 @@ class SteeringSubMaster(messaging.SubMaster):
       if event.which() == "carState":
         source = str(event.narupilotSteeringSource)
         if source != self.angle_source:
+          if self.angle_source in ("sas", "mdps") and source in ("sas", "mdps"):
+            self.handover_pending = True
           self.angle_source = source
           self.switched_at = event.logMonoTime
           self.saw_mdps |= source == "mdps"
@@ -55,6 +58,14 @@ class SteeringSubMaster(messaging.SubMaster):
         self.parameter_source = str(event.narupilotSteeringSource)
         self.parameters_at = event.logMonoTime
         self.saw_mdps |= self.parameter_source == "mdps"
+
+  def prepare_torque_history(self, controller, active: bool, curvature: float, speed: float) -> None:
+    # reset() retains the delay deque. During handover torque v1 appends
+    # inactive targets and v0 keeps old ones. Replace both before first use.
+    if active and self.handover_pending and self.steering_pair_ready():
+      history = controller.lat_accel_request_buffer
+      history.extend([curvature * speed ** 2] * controller.lat_accel_request_buffer_len)
+      self.handover_pending = False
 
   def steering_pair_ready(self) -> bool:
     # Preserve SAS-only operation and unmarked legacy replay.
@@ -180,6 +191,8 @@ class Controls(ControlsExt):
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
+    if isinstance(self.LaC, (LatControlTorque, LatControlTorqueV0)):
+      self.sm.prepare_torque_history(self.LaC, CC.latActive, self.curvature, CS.vEgo)
     steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
                                                      self.steer_limited_by_safety, self.desired_curvature,
                                                      self.calibrated_pose, curvature_limited, lat_delay)
