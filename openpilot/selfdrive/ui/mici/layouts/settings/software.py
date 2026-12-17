@@ -10,8 +10,8 @@ import raylib_nb as rl
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import EngagedConfirmationButton
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import ASSETS_DIR, gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr
@@ -281,9 +281,36 @@ class SoftwareLayoutMici(NavScroller):
                                                         description_icon=gui_app.texture("icons_mici/setup/factory_reset.png", 64, 64))
 
     check_update_btn = CheckUpdateButton()
+    disable_updates = DisableUpdatesToggle()
+    disable_updates.set_visible(lambda: ui_state.params.get_bool("ShowAdvancedControls"))
     self._scroller.add_widgets([
       SoftwareInfoLayoutMici(),
       check_update_btn,
       TargetBranchButton(check_update_btn),
+      disable_updates,
       uninstall_openpilot_btn,
     ])
+
+
+class DisableUpdatesToggle(BigToggle):
+  def __init__(self):
+    super().__init__("disable updates", initial_state=ui_state.params.get_bool("DisableUpdates"), toggle_callback=self._toggle,
+                     description="Disable automatic updates. A reboot is required for the change to take effect.")
+    self.set_enabled(lambda: ui_state.is_offroad() and not ui_state.engaged)
+
+  def _toggle(self, enabled):
+    self.set_checked(ui_state.params.get_bool("DisableUpdates"))
+    if not ui_state.is_offroad() or ui_state.engaged:
+      return
+
+    def confirm():
+      if ui_state.is_offroad() and not ui_state.engaged:
+        ui_state.params.put_bool("DisableUpdates", enabled, block=True)
+        ui_state.params.put_bool("DoReboot", True, block=True)
+
+    icon = gui_app.texture("icons_mici/settings/device/reboot.png", 64, 70)
+    gui_app.push_widget(BigConfirmationDialog("slide to change\nand reboot", icon, confirm, red=True))
+
+  def _update_state(self):
+    super()._update_state()
+    self.set_checked(ui_state.params.get_bool("DisableUpdates"))
