@@ -237,6 +237,21 @@
             "dev_ci_sha": "f9bd3774926cd046b695faf9119dc854e7b1bbf8",
             "dev_ci_run_id": "49690998912"
           }
+        },
+        {
+          "version": "1.4.1",
+          "file": "versions/vehicle-ui/1.4.1.patch",
+          "sha256": "c013b8bba3ffd801fe477bf2056c0253b43da3c3bfa1b51e4a13b72453791736",
+          "source_commit": "ffc523910510e9a0e41df8b6fa0ed09c7f3af90c",
+          "depends_on": [],
+          "approval": {
+            "status": "approved",
+            "approved_by": "dltkddnr04",
+            "approved_at": "2026-12-17",
+            "evidence": "사용자 명시 승인 vehicle-ui@1.4.1 · https://github.com/narupilot/narupilot/actions/runs/49983220313",
+            "dev_ci_sha": "3876af07a0c7e18e64f62fbcbefc7ff573c812ae",
+            "dev_ci_run_id": "49983220313"
+          }
         }
       ]
     },
@@ -258,6 +273,23 @@
             "evidence": "사용자 명시 승인 software-update-ui@1.0.2 · https://github.com/narupilot/narupilot/actions/runs/49690998912",
             "dev_ci_sha": "f9bd3774926cd046b695faf9119dc854e7b1bbf8",
             "dev_ci_run_id": "49690998912"
+          }
+        },
+        {
+          "version": "1.0.3",
+          "file": "versions/software-update-ui/1.0.3.patch",
+          "sha256": "7f0bfa2107f603c41b0540e798a20f62a03470432f0077210a52f0278c213211",
+          "source_commit": "5a914410f0eaaecd61df8e2c04ad4b6c568a96b8",
+          "depends_on": [
+            "runtime-channel-contract@1.0.1"
+          ],
+          "approval": {
+            "status": "approved",
+            "approved_by": "dltkddnr04",
+            "approved_at": "2026-12-17",
+            "evidence": "사용자 명시 승인 software-update-ui@1.0.3 · https://github.com/narupilot/narupilot/actions/runs/49983220313",
+            "dev_ci_sha": "3876af07a0c7e18e64f62fbcbefc7ff573c812ae",
+            "dev_ci_run_id": "49983220313"
           }
         }
       ]
