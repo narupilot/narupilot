@@ -418,3 +418,28 @@ SunnyLink의 NarupilotMirrorEnabled는 실행 중인 송신기에서 읽고 쓰�
 - [`1.0.15.patch`](../../narupilot/patches/versions/mirror/1.0.15.patch)
 - SHA-256: `53288e8516ca180a027b62b08289999f370331de1dfa32d01544edbce784125b`
 - 원본 커밋: `fb8f726b10a0334b4f22b70a695a20b99d1a2d5e`
+
+<a id="version-1-0-16"></a>
+## 버전 1.0.16
+
+### 변경 사항
+
+Vehicle UI 1.4.1에 맞춰 의존 버전을 고정합니다. 이전 버전의 기능 패치 본문은 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `steering-angle-source@1.3.12`, `jetlink@1.1.8`
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.16.patch`](../../narupilot/patches/versions/mirror/1.0.16.patch)
+- SHA-256: `9e7e1465139ddacff1af36db27522d017edeae5e032e032501d8abfa2c951948`
+- 원본 커밋: `3064cf1ba358b17d38ce472dd310e25fbc83bcc8`

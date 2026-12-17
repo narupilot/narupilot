@@ -372,3 +372,28 @@ SunnyLink에 JetlinkLink 연결 설정을 추가합니다. 0은 끄기(기본), 
 - [`1.1.7.patch`](../../narupilot/patches/versions/jetlink/1.1.7.patch)
 - SHA-256: `83c5c4475c002bf2f9e1b8978a40aad5bad9ffc7b7f8c62c0d451ae1749516bd`
 - 원본 커밋: `84cf0cf25ed869f68578cd480805cd994f3bea7b`
+
+<a id="version-1-1-8"></a>
+## 버전 1.1.8
+
+### 변경 사항
+
+Vehicle UI 1.4.1에 맞춰 의존 버전을 고정합니다. 이전 버전의 기능 패치 본문은 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `steering-angle-source@1.3.12`
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.1.8.patch`](../../narupilot/patches/versions/jetlink/1.1.8.patch)
+- SHA-256: `65ad24139b08258293be096f8587380fda0da8b1a7e575fce5e6333fd51fabb0`
+- 원본 커밋: `e7b6d6e505c5322c5268cf4da324740052f96250`
