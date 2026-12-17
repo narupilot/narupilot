@@ -14,8 +14,17 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationCircleButton
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
+
+STEERING_ANGLE_SOURCE_PARAM = "NarupilotSteeringAngleSource"
+STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
+
+
+def steering_angle_preference(value: str | None) -> str:
+  return value if value in STEERING_ANGLE_SOURCES else "SAS"
+
 
 def available():
   return True
@@ -23,6 +32,40 @@ def available():
 
 def param_on(key):
   return bool(ui_state.params.get(key, return_default=True))
+
+
+def source_menu_visible():
+  cp = ui_state.CP
+  bundle = ui_state.params.get("CarPlatformBundle")
+  brand = cp.brand if cp is not None else (bundle.get("brand", "") if bundle else "")
+  return not brand or brand == "hyundai"
+
+
+def source_change_allowed():
+  if not is_hyundai_steering_angle_car(ui_state.CP):
+    return False
+  if not ui_state.ignition and ui_state.is_offroad():
+    return True
+  return (ui_state.sm.all_checks(['carControl']) and ui_state.received_since_started('carControl')
+          and not ui_state.sm['carControl'].latActive)
+
+
+def source_status():
+  cp = ui_state.CP
+  if cp is None:
+    return "Start vehicle to identify"
+  if not is_hyundai_steering_angle_car(cp):
+    return "Vehicle not supported"
+  if not source_change_allowed():
+    return "Disengage lateral control"
+  if ui_state.started and ui_state.sm.all_checks(['carStateSP']):
+    state = ui_state.sm['carStateSP']
+    if state.narupilotMdpsFeedbackFault:
+      return "Sensor fault; restart required"
+    requested = steering_angle_preference(ui_state.params.get(STEERING_ANGLE_SOURCE_PARAM))
+    selected = "MDPS" if state.narupilotMdpsSelected else "SAS"
+    return f"Active: {selected}" if selected == requested else f"Pending: {requested}"
+  return "Applies when validated"
 
 
 class SettingToggle(BigToggle):
@@ -316,13 +359,28 @@ class LateralPage(VehicleSettingsPage):
 class SteeringLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
+    source = SettingMultiChoice("steering angle source", STEERING_ANGLE_SOURCE_PARAM,
+                           [(value, value) for value in STEERING_ANGLE_SOURCES],
+                           source_change_allowed,
+                           description="Experimental. Disengage lateral control to change. MDPS requires prior stationary MDPS validation.")
+    source.set_visible(source_menu_visible)
+    self._source_notice = GreyBigButton("", source_status())
+    self._source_notice.set_visible(source_menu_visible)
     self._scroller.add_widgets([
+      source, self._source_notice,
       submenu("MADS", MadsPage(), "Modular Assistive Driving System and brake behavior."),
       submenu("lane change", LaneChangePage(), "Automatic lane changes, blind spots and road edges."),
       submenu("blinker control", BlinkerPage(), "Pause lateral control when signaling."),
       submenu("lateral control", LateralPage(), "Select and configure the steering controller."),
       LaneWarningButton(),
     ])
+
+  def _update_state(self):
+    super()._update_state()
+    status = source_status()
+    if status != self._source_notice.get_value():
+      self._source_notice.set_value(status)
+
 
 class SmartCruisePage(VehicleSettingsPage):
   def __init__(self):
