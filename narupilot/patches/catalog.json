@@ -290,8 +290,8 @@
         {
           "version": "1.4.0",
           "file": "versions/vehicle-ui/1.4.0.patch",
-          "sha256": "902a94e571ee7b41ba2cc4cc852d6718bbd89a66422c4cacbb7594b9fc35dc43",
-          "source_commit": "cefcada27157fa48624b16708d4ce3f2a5e94221",
+          "sha256": "91aa3630300ba41aada093bb3de65c87842526161185791f8cde420d392260b8",
+          "source_commit": "e98ea74ad6f5bf4dd58699d8f179b635914d6243",
           "depends_on": [],
           "approval": {
             "status": "experimental"

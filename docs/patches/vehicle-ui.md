@@ -269,6 +269,7 @@ Mici에서 실제 소비하는 설정을 복원합니다. 기존 파라미터와
 | Display | OnroadScreenOffBrightness, OnroadScreenOffTimer, InteractivityTimeout, ScreenSaverEnabled, ScreenSaverTimeout | 자동 밝기에서는 지연값을 잠그며 화면 보호 시간은 보호기 활성 시에만 바꿉니다. |
 | Visuals | BlindSpot, RainbowMode | sunnypilot 화면에서 사용합니다. 사각지대 신호는 지원 차량에 한합니다. |
 | Vehicle | HyundaiLongitudinalTuning, SubaruStopAndGo, SubaruStopAndGoManualParkingBrake, TeslaCoopSteering, TeslaMadsScreenButton, ToyotaEnforceStockLongitudinal, ToyotaStopAndGoHack, ToyotaEnhancedBsm, ToyotaTSS2Smooth | 브랜드, 차량 지원 플래그, 종방향 제어, 제어 활성 여부와 Toyota 확인 절차를 적용합니다. |
+| Offline maps | 국가·미국 주 선택, 데이터베이스 갱신·삭제 | 순정 mapd 국가 목록과 지역 파라미터를 사용합니다. 오프로드에서 다운로드 중복과 제어 중 명령을 차단하고 마지막 확인 시점에 재검사합니다. 지역 다운로드와 삭제는 기기에서만 실행합니다. |
 | Software | DisableUpdates | software-update-ui 1.0.3에서 제공하며 고급 설정, 오프로드 및 재부팅 확인이 필요합니다. |
 
 Driving과 Vehicle이 공유하는 차선 경고·초기 속도·주행 성향은 기존 키를 유지합니다. SunnyLink 초기 속도는 Mici의 5 km/h 또는 5 mph 간격을 따르며 정수 km/h로 저장합니다. BSM 지연은 순정 NUDGE(0)를 초과하는 값에만 허용합니다. 수동 지연은 0.05~0.50초, 0.01초 단위이며 기본 0.20초입니다. 자동 학습 기본값은 켜짐입니다. 화면에 표시하는 총 지연은 액추에이터 지연을 포함합니다.
@@ -290,5 +291,5 @@ Mici 전용 렌더러가 없는 TorqueBar 선택, ShowTurnSignals, RoadNameToggl
 ### 실제 패치 파일
 
 - [`1.4.0.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.0.patch)
-- SHA-256: `902a94e571ee7b41ba2cc4cc852d6718bbd89a66422c4cacbb7594b9fc35dc43`
-- 원본 커밋: `cefcada27157fa48624b16708d4ce3f2a5e94221`
+- SHA-256: `91aa3630300ba41aada093bb3de65c87842526161185791f8cde420d392260b8`
+- 원본 커밋: `e98ea74ad6f5bf4dd58699d8f179b635914d6243`

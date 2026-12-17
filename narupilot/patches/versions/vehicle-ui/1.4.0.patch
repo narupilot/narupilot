@@ -1,6 +1,6 @@
-From cefcada27157fa48624b16708d4ce3f2a5e94221 Mon Sep 17 00:00:00 2001
+From e98ea74ad6f5bf4dd58699d8f179b635914d6243 Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Thu, 17 Dec 2026 12:48:28 +0900
+Date: Thu, 17 Dec 2026 12:54:10 +0900
 Subject: [PATCH] narupilot vehicle-ui@1.4.0
 
 ---
@@ -13,8 +13,10 @@ Subject: [PATCH] narupilot vehicle-ui@1.4.0
  .../mici/layouts/settings/vehicle_policy.py   |  42 ++
  .../ui/mici/layouts/settings/visuals.py       |  58 ++
  .../mici/tests/test_model_device_settings.py  |  26 +
+ .../ui/sunnypilot/mici/layouts/maps.py        | 134 +++++
  .../ui/sunnypilot/mici/layouts/models.py      |  77 ++-
- .../ui/sunnypilot/mici/layouts/settings.py    |   4 -
+ .../ui/sunnypilot/mici/layouts/settings.py    |   9 +-
+ .../selfdrive/ui/tests/test_mici_maps.py      |  40 ++
  .../ui/tests/test_mici_settings_sp.py         |  34 ++
  .../ui/tests/test_mici_vehicle_policy.py      |  55 ++
  .../selfdrive/ui/tests/test_vehicle_policy.py | 109 ++++
@@ -26,11 +28,13 @@ Subject: [PATCH] narupilot vehicle-ui@1.4.0
  .../settings_ui_src/pages/models.yaml         |  29 +-
  .../settings_ui_src/pages/steering.yaml       |  24 +
  .../settings_ui_src/pages/visuals.yaml        |   6 +
- 22 files changed, 1361 insertions(+), 125 deletions(-)
+ 24 files changed, 1539 insertions(+), 126 deletions(-)
  create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
  create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/vehicle_policy.py
  create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/visuals.py
  create mode 100644 openpilot/selfdrive/ui/mici/tests/test_model_device_settings.py
+ create mode 100644 openpilot/selfdrive/ui/sunnypilot/mici/layouts/maps.py
+ create mode 100644 openpilot/selfdrive/ui/tests/test_mici_maps.py
  create mode 100644 openpilot/selfdrive/ui/tests/test_mici_settings_sp.py
  create mode 100644 openpilot/selfdrive/ui/tests/test_mici_vehicle_policy.py
  create mode 100644 openpilot/selfdrive/ui/tests/test_vehicle_policy.py
@@ -1032,6 +1036,146 @@ index 0000000000000000000000000000000000000000..29f1616d41dcd689779ba17255a6ce80
 +        self.assertFalse(kwargs["allowed"]())
 +        kwargs["save"](values[index])
 +        self.assertEqual(params.put.call_count, 1)
+diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/maps.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/maps.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a432273bd35d02d0c4e0dde4309a47a59709626
+--- /dev/null
++++ b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/maps.py
+@@ -0,0 +1,134 @@
++"""Mici frontend for sunnypilot's existing offline map manager."""
++import platform
++from concurrent.futures import ThreadPoolExecutor
++from functools import partial
++
++import requests
++
++from openpilot.common.params import Params
++from openpilot.selfdrive.ui.mici.widgets.button import BigButton
++from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
++from openpilot.selfdrive.ui.ui_state import ui_state
++from openpilot.system.ui.lib.application import gui_app
++from openpilot.system.ui.widgets.scroller import NavScroller
++
++_LOOKUP = ThreadPoolExecutor(max_workers=1)
++
++
++def regions(states: bool) -> list[tuple[str, str]]:
++  filename = "us_states_bounding_boxes.json" if states else "nation_bounding_boxes.json"
++  try:
++    response = requests.get("https://raw.githubusercontent.com/pfeiferj/openpilot-mapd/main/" + filename, timeout=10)
++    response.raise_for_status()
++    data = response.json()
++    if not isinstance(data, dict):
++      return []
++    choices = [(k, v["full_name"]) for k, v in data.items() if isinstance(k, str) and k.isascii() and k.isalpha()
++               and isinstance(v, dict) and isinstance(v.get("full_name"), str) and v["full_name"]]
++    if not choices:
++      return []
++    return ([("All", "all states (~6 GB)")] if states else []) + sorted(choices, key=lambda pair: pair[1])
++  except (requests.RequestException, ValueError):
++    return []
++
++
++def editable(memory):
++  return (ui_state.is_offroad() and not ui_state.engaged and not memory.get("OSMDownloadLocations")
++          and not ui_state.params.get_bool("OsmDbUpdatesCheck") and not ui_state.params.get_bool("Mapd_ClearCache"))
++
++
++class RegionPicker(NavScroller):
++  def __init__(self, maps, country=None):
++    super().__init__()
++    self.maps = maps
++    self.country = country
++    self.pending = _LOOKUP.submit(regions, country is not None)
++    self.status = BigButton("loading regions", "")
++    self.status.set_enabled(False)
++    self._scroller.add_widget(self.status)
++
++  def _select(self, code, label):
++    if not editable(self.maps.memory):
++      return
++    if self.country is not None:
++      self.dismiss(lambda: self.maps.confirm(self.country, (code, label)))
++    elif code == "US":
++      self.dismiss(lambda: gui_app.push_widget(RegionPicker(self.maps, (code, label))))
++    else:
++      self.dismiss(lambda: self.maps.confirm((code, label)))
++
++  def _update_state(self):
++    super()._update_state()
++    if self.pending is None or not self.pending.done():
++      return
++    choices = self.pending.result()
++    self.pending = None
++    if not choices:
++      self.status.set_text("regions unavailable")
++      return
++    self.status.set_visible(False)
++    current = ui_state.params.get("OsmStateName" if self.country else "OsmLocationName")
++    for code, label in choices:
++      button = BigButton(label, "selected" if code == current else "", scroll=True)
++      button.set_enabled(lambda: editable(self.maps.memory))
++      button.set_click_callback(partial(self._select, code, label))
++      self._scroller.add_widget(button)
++
++
++class OfflineMaps(NavScroller):
++  def __init__(self):
++    super().__init__()
++    self.memory = ui_state.params if platform.system() == "Darwin" else Params("/dev/shm/params")
++    self.country = BigButton("country", "", description="Choose an offline map. For the United States, select a state next.")
++    self.country.set_click_callback(lambda: gui_app.push_widget(RegionPicker(self)))
++    self.state = BigButton("state", "")
++    self.state.set_visible(lambda: ui_state.params.get("OsmLocationName") == "US")
++    self.state.set_click_callback(lambda: gui_app.push_widget(RegionPicker(self, ("US", ui_state.params.get("OsmLocationTitle") or "US"))))
++    self.update = BigButton("update maps", "", description="Download the selected offline map. This can take a while.")
++    self.update.set_click_callback(self.confirm)
++    self.update.set_visible(lambda: bool(ui_state.params.get("OsmLocationName")))
++    delete = BigButton("delete maps", "", description="Remove all downloaded offline maps and reset the region.")
++    delete.set_click_callback(lambda: self.confirm(delete=True))
++    for button in (self.country, self.state, self.update, delete):
++      button.set_enabled(lambda: editable(self.memory))
++      self._scroller.add_widget(button)
++
++  def save(self, country=None, state=None, delete=False):
++    if not editable(self.memory):
++      return
++    params = ui_state.params
++    if delete:
++      params.put_bool("Mapd_ClearCache", True, block=True)
++      return
++    if country:
++      if (country[0] == "US") != bool(state):
++        return
++      for key, selection in (("OsmLocation", country), ("OsmState", state)):
++        for suffix, index in (("Name", 0), ("Title", 1)):
++          if selection:
++            params.put(key + suffix, selection[index], block=True)
++          else:
++            params.remove(key + suffix)
++      params.put_bool("OsmLocal", True, block=True)
++    if params.get("OsmLocationName"):
++      params.put_bool("OsmDbUpdatesCheck", True, block=True)
++
++  def confirm(self, country=None, state=None, delete=False):
++    if not editable(self.memory):
++      return
++    label = (state or country or ("", ui_state.params.get("OsmStateTitle") or ui_state.params.get("OsmLocationTitle")))[1]
++    title = "delete all maps?" if delete else f"download map?\n{label}"
++    icon = gui_app.texture("icons_mici/settings/device/update.png", 64, 64)
++    gui_app.push_widget(BigConfirmationDialog(title, icon, partial(self.save, country, state, delete), red=delete))
++
++  def _update_state(self):
++    super()._update_state()
++    progress = ui_state.params.get("OSMDownloadProgress") or {}
++    total = progress.get("total_files", 0)
++    status = "downloading" if self.memory.get("OSMDownloadLocations") else ""
++    if status and total:
++      status = f"{progress.get('downloaded_files', 0)} / {total}"
++    for button, value in ((self.country, ui_state.params.get("OsmLocationTitle") or "select"),
++                          (self.state, ui_state.params.get("OsmStateTitle") or "select"), (self.update, status)):
++      if button.get_value() != value:
++        button.set_value(value)
 diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py
 index f349ba05c799956a88eefb06c86dc83e8c282c08..184b78cdb5c5b6a05d427d26ee3350314a7ad948 100644
 --- a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py
@@ -1142,7 +1286,7 @@ index f349ba05c799956a88eefb06c86dc83e8c282c08..184b78cdb5c5b6a05d427d26ee335031
      self.cancel_download_btn.set_visible(False)
      self.current_model_info.current_model_header._shimmer = False
 diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py
-index d38e7596fab22a24f96e9ca0544464226db0cb3e..d0ef2ded566e871cf8d8617c11fb3a0d713b52fa 100644
+index d38e7596fab22a24f96e9ca0544464226db0cb3e..135f1b5ef2cec64fe816993a8d178cb4a9c86c02 100644
 --- a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py
 +++ b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/settings.py
 @@ -6,7 +6,6 @@ See the LICENSE.md file in the root directory for more details.
@@ -1163,6 +1307,64 @@ index d38e7596fab22a24f96e9ca0544464226db0cb3e..d0ef2ded566e871cf8d8617c11fb3a0d
      self.icon_offroad_enable = gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/always_offroad.png", BIG_ICON_SIZE,
                                                 BIG_ICON_SIZE)
      self.icon_offroad_disable = gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/disable_offroad.png", BIG_ICON_SIZE,
+@@ -73,7 +69,10 @@ class SettingsLayoutSP(OP.SettingsLayout):
+     items.insert(0, self._enable_offroad_btn_onroad)
+     items.insert(0, self._disable_offroad_btn)
+     # end slot: enable-offroad (right of developer)
+-    items.append(self._enable_offroad_btn_offroad)
++    from openpilot.selfdrive.ui.sunnypilot.mici.layouts.maps import OfflineMaps
++    maps_btn = SettingsBigButton(tr("offline maps"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_map.png", ICON_SIZE, ICON_SIZE))
++    maps_btn.set_click_callback(lambda: gui_app.push_widget(OfflineMaps()))
++    items.extend([maps_btn, self._enable_offroad_btn_offroad])
+ 
+     self._scroller._items.clear()
+     for item in items:
+diff --git a/openpilot/selfdrive/ui/tests/test_mici_maps.py b/openpilot/selfdrive/ui/tests/test_mici_maps.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f31d14ecef2fa07b5591a524bd250b98af8ff562
+--- /dev/null
++++ b/openpilot/selfdrive/ui/tests/test_mici_maps.py
+@@ -0,0 +1,40 @@
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++from openpilot.selfdrive.ui.sunnypilot.mici.layouts import maps
++
++
++class TestOfflineMaps(unittest.TestCase):
++  def test_region_and_final_write_guard(self):
++    memory = Mock()
++    memory.get.return_value = None
++    page = Mock(memory=memory)
++    params = Mock()
++    params.get_bool.return_value = False
++    state = SimpleNamespace(params=params, is_offroad=lambda: True, engaged=False)
++    with patch.object(maps, "ui_state", state):
++      maps.OfflineMaps.save(page, ("US", "United States"))
++      params.put.assert_not_called()
++      maps.OfflineMaps.save(page, ("US", "United States"), ("CA", "California"))
++      params.put.assert_any_call("OsmStateName", "CA", block=True)
++      params.put_bool.assert_called_with("OsmDbUpdatesCheck", True, block=True)
++      maps.OfflineMaps.save(page, ("KR", "Korea"))
++      params.remove.assert_any_call("OsmStateName")
++      params.remove.assert_any_call("OsmStateTitle")
++      params.reset_mock()
++      state.engaged = True
++      maps.OfflineMaps.save(page, delete=True)
++      state.engaged = False
++      memory.get.return_value = {"nations": ["KR"]}
++      maps.OfflineMaps.save(page, ("US", "United States"), ("All", "All"))
++      params.put.assert_not_called()
++      params.put_bool.assert_not_called()
++
++  def test_region_list_is_validated(self):
++    with patch.object(maps.requests, "get") as get:
++      get.return_value.json.return_value = {"CA": {"full_name": "California"}, "../": {"full_name": "invalid"}, "XX": {}}
++      self.assertEqual(maps.regions(False), [("CA", "California")])
++      self.assertEqual(maps.regions(True)[0][0], "All")
++      get.side_effect = maps.requests.Timeout()
++      self.assertEqual(maps.regions(False), [])
 diff --git a/openpilot/selfdrive/ui/tests/test_mici_settings_sp.py b/openpilot/selfdrive/ui/tests/test_mici_settings_sp.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..d65c51cf981471904319f46eb16a558d3e1755e3
