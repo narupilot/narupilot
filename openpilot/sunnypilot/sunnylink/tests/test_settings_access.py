@@ -25,7 +25,7 @@ class TestSettingsAccess(unittest.TestCase):
                              NeuralNetworkLateralControl=False, EnforceTorqueControl=False,
                              LateralJerkTorqueController=False)
     self.caps = {"brand": "hyundai", "torque_allowed": True, "hyundai_steering_angle_source_available": True,
-                     "jetlink_available": True}
+                     "narupilot_mirror_available": True, "jetlink_available": True}
 
   def allowed(self, key, value):
     return setting_allowed(self.definitions.get(key, ({}, [])), value, self.params, self.caps)
@@ -37,7 +37,8 @@ class TestSettingsAccess(unittest.TestCase):
 
   def test_source_and_transport_require_offroad_and_capability(self):
     for key, good, cap in (("NarupilotSteeringAngleSource", b"MDPS", "hyundai_steering_angle_source_available"),
-                           ("JetlinkLink", b"2", "jetlink_available")):
+                           ("JetlinkLink", b"2", "jetlink_available"),
+                           ("NarupilotMirrorEnabled", b"1", "narupilot_mirror_available")):
       with self.subTest(key=key):
         self.assertTrue(self.allowed(key, good))
         self.params.values["IsOffroad"] = False
