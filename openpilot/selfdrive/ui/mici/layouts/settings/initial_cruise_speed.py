@@ -3,6 +3,7 @@ import raylib_nb as rl
 from collections.abc import Callable
 
 from openpilot.selfdrive.ui.layouts.settings.initial_cruise_speed import get_speed_options, set_initial_cruise_speed
+from openpilot.selfdrive.ui.mici.layouts.settings.vehicle_policy import initial_speed_allowed
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, LABEL_COLOR
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialogBase
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -30,9 +31,11 @@ def lerp(start: float, end: float, t: float) -> float:
 
 
 class SpeedScroller(Widget):
-  def __init__(self, change_callback: Callable[[], None]):
+  def __init__(self, change_callback: Callable[[], None], *, options=get_speed_options, save=set_initial_cruise_speed,
+               display: Callable[[int], str] = str):
     super().__init__()
     self._change_callback = change_callback
+    self._read_options, self._save, self._display = options, save, display
 
     self._center_font = gui_app.font(FontWeight.BOLD)
     self._side_font = gui_app.font(FontWeight.ROMAN)
@@ -49,10 +52,10 @@ class SpeedScroller(Widget):
 
   def show_event(self):
     super().show_event()
-    self._options, self._locked_idx = get_speed_options()
-    self._center_widths = [measure_text_cached(self._center_font, str(option), CENTER_FONT_SIZE,
+    self._options, self._locked_idx = self._read_options()
+    self._center_widths = [measure_text_cached(self._center_font, self._display(option), CENTER_FONT_SIZE,
                                                CENTER_LETTER_SPACING * CENTER_FONT_SIZE * FONT_SCALE).x for option in self._options]
-    self._side_widths = [measure_text_cached(self._side_font, str(option), SIDE_FONT_SIZE,
+    self._side_widths = [measure_text_cached(self._side_font, self._display(option), SIDE_FONT_SIZE,
                                              SIDE_LETTER_SPACING * SIDE_FONT_SIZE * FONT_SCALE).x for option in self._options]
 
     self._scroll_panel.set_offset(-self._locked_idx * ITEM_DRAG_DISTANCE)
@@ -62,7 +65,10 @@ class SpeedScroller(Widget):
 
   def _lock(self, idx: int):
     self._locked_idx = self._clamp_index(idx)
-    set_initial_cruise_speed(self._options[self._locked_idx])
+    if not self.enabled:
+      _, self._locked_idx = self._read_options()
+      return
+    self._save(self._options[self._locked_idx])
     self._change_callback()
 
   def _update_state(self):
@@ -120,7 +126,7 @@ class SpeedScroller(Widget):
       else:
         font, width = self._side_font, self._side_widths[idx] * font_size / SIDE_FONT_SIZE
       position = rl.Vector2(centers[idx] + shift - width / 2, self._rect.y + VALUE_CENTER_Y - font_size * FONT_SCALE / 2)
-      rl.draw_text_ex(font, str(self._options[idx]), position, font_size, spacing, color)
+      rl.draw_text_ex(font, self._display(self._options[idx]), position, font_size, spacing, color)
 
     # gradient on left and right
     rl.draw_rectangle_gradient_h(int(self._rect.x), int(self._rect.y), 100, int(self._rect.height), rl.BLACK, rl.BLANK)
@@ -128,15 +134,16 @@ class SpeedScroller(Widget):
 
 
 class InitialCruiseSpeedPicker(BigDialogBase):
-  def __init__(self, change_callback: Callable[[], None]):
+  def __init__(self, change_callback: Callable[[], None], *, unit=None, allowed=lambda: True, **options):
     super().__init__()
+    self._unit = unit
     self._unit_label = self._child(UnifiedLabel("", 36, FontWeight.BOLD, LABEL_COLOR, alignment=TextAlignment.CENTER, letter_spacing=-0.03))
-    self._speed_scroller = self._child(SpeedScroller(change_callback))
-    self._speed_scroller.set_enabled(lambda: self.enabled and not self.is_dismissing)
+    self._speed_scroller = self._child(SpeedScroller(change_callback, **options))
+    self._speed_scroller.set_enabled(lambda: self.enabled and not self.is_dismissing and allowed())
 
   def show_event(self):
     super().show_event()
-    self._unit_label.set_text(tr("KPH") if ui_state.is_metric else tr("MPH"))
+    self._unit_label.set_text(self._unit() if self._unit else (tr("KPH") if ui_state.is_metric else tr("MPH")))
 
   def _render(self, _):
     self._speed_scroller.render(self._rect)
@@ -149,9 +156,13 @@ class InitialCruiseSpeedButton(BigButton):
                                                            "If you are already driving faster, your current speed is used.\n" +
                                                            "Resume restores the previous max speed.",
                      icon=gui_app.texture("icons_mici/longitudinal/speed_dial.png", 75, 64))
-    self._picker = InitialCruiseSpeedPicker(self.refresh)
-    self.set_click_callback(lambda: gui_app.push_widget(self._picker))
+    self.set_click_callback(self._open)
     self.refresh()
+
+  def _open(self):
+    if initial_speed_allowed(ui_state):
+      metric = ui_state.is_metric
+      gui_app.push_widget(InitialCruiseSpeedPicker(self.refresh, allowed=lambda: initial_speed_allowed(ui_state) and ui_state.is_metric == metric))
 
   def _get_label_font_size(self):
     return 42
