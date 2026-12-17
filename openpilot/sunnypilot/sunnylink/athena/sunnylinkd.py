@@ -40,6 +40,11 @@ from openpilot.sunnypilot.sunnylink.capabilities import generate_capabilities, C
 from openpilot.sunnypilot.sunnylink.tools.generate_settings_schema import generate_schema, collect_all_keys
 from openpilot.sunnypilot.sunnylink.settings_access import setting_definitions, setting_allowed
 
+try:
+  from openpilot.narupilot.mirror_sender import sunnylink as mirror_sunnylink
+except ImportError:
+  mirror_sunnylink = None
+
 SUNNYLINK_ATHENA_HOST = os.getenv('SUNNYLINK_ATHENA_HOST', 'wss://athena.sunnylink.ai')
 
 # upstream's rpc dispatcher rejects any param without a validator (#39190)
@@ -185,6 +190,7 @@ def toggleLogUpload(enabled: bool):
   DISALLOW_LOG_UPLOAD.clear() if enabled and DISALLOW_LOG_UPLOAD.is_set() else DISALLOW_LOG_UPLOAD.set()
 
 
+VIRTUAL_MIRROR_KEY = "NarupilotMirrorEnabled"
 EXCLUDED_SETTINGS = BLOCKED_PARAMS
 
 
@@ -234,6 +240,8 @@ def decode_setting(value: str, compression: bool) -> bytes:
 @dispatcher.add_method
 def getParamsAllKeys() -> list[str]:
   keys = readable_settings() & {k.decode("utf-8") for k in Params().all_keys()}
+  if mirror_sunnylink is not None and mirror_sunnylink.available():
+    keys.add(VIRTUAL_MIRROR_KEY)
   return sorted(keys)
 
 
@@ -281,11 +289,22 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
       ParamKeyType.BYTES.value: b"",
     }
 
+    if mirror_sunnylink is not None and mirror_sunnylink.available():
+      available_keys.add(VIRTUAL_MIRROR_KEY)
     param_keys_validated = [key for key in params_keys if key in available_keys]
     params_dict: dict[str, list[dict[str, str | bool | int]]] = {"params": []}
     for key in param_keys_validated:
-      value = get_param_as_byte(key)
-      param_type = params.get_type(key)
+      if key == VIRTUAL_MIRROR_KEY:
+        if mirror_sunnylink is None:
+          continue
+        enabled = mirror_sunnylink.read_enabled()
+        if enabled is None:
+          continue
+        value = b"1" if enabled else b"0"
+        param_type = ParamKeyType.BOOL
+      else:
+        value = get_param_as_byte(key)
+        param_type = params.get_type(key)
       if value is None:
         value = get_param_as_byte(key, get_default=True)
       if value is None:
@@ -330,8 +349,14 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
         continue
       if key == "AlwaysOnDM" and params.get_bool("AlwaysOnDMLock"):
         continue
-      if key in ("LagdToggle", "RecordFront", "RecordAudio"):
+      if key in ("LagdToggle", VIRTUAL_MIRROR_KEY, "RecordFront", "RecordAudio"):
         raw_value = {b"true": b"1", b"false": b"0"}.get(raw_value.lower(), raw_value)
+      if key == VIRTUAL_MIRROR_KEY:
+        if params.get("IsOffroad") is not True or params.get_bool("IsEngaged"):
+          continue
+        if raw_value in (b"0", b"1") and mirror_sunnylink is not None and mirror_sunnylink.available():
+          saved = mirror_sunnylink.set_enabled(raw_value == b"1") or saved
+        continue
       if key in ("LagdToggle", "LagdToggleDelay"):
         if key == "LagdToggle":
           if raw_value in (b"0", b"1"):
