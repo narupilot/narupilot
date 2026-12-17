@@ -6,6 +6,9 @@
 
 ## 제품 개발
 
+- [x] 2026-12-17 [Stable 승인 #168](https://github.com/narupilot/narupilot/pull/168)과 [게시 #170](https://github.com/narupilot/narupilot/pull/170). `vehicle-ui@1.4.1`과 `software-update-ui@1.0.3`을 [일반 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-stable-e49441729019940f2d08a452cde7eba93a85c609)와 [설치용 main](https://github.com/narupilot/narupilot/commit/2ea2bff3d34e1598dcf458d82d1dd8067d08e577)에 반영했습니다. [Stable 검증](https://github.com/narupilot/narupilot/actions/runs/49987727352) 및 [Dev 목록 동기화 #169](https://github.com/narupilot/narupilot/pull/169) 완료. 실기기 검증 미수행.
+  - MDPS 선택, Steering Delay, JetLink, Mirror는 Dev에 유지합니다. Stable에는 순정 지연 설정이 표시되지만 Dev의 지연 소비 경로 통합과 SunnyLink 추가 쓰기 검증은 포함되지 않습니다.
+
 - [x] 2026-12-16 [Stable 승인 #146](https://github.com/narupilot/narupilot/pull/146) 및 [게시 #148](https://github.com/narupilot/narupilot/pull/148). `0001-branding@1.1.0`, `vehicle-ui@1.3.1`, `software-update-ui@1.0.2`를 [일반 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-stable-a1a85a5588002f4f264bc52ef393242148cd92ff)와 [설치용 main](https://github.com/narupilot/narupilot/commit/6f877a41ad64113b9943c077253b92d64f411022)에 반영했습니다. MDPS 선택·JetLink·Mirror는 Dev에 유지했습니다. 실기기 검증은 수행하지 않았습니다.
 
 - [x] [Gen5W 82357fb](https://github.com/narupilot/mirror/commit/82357fb2a6ee5198c0346a8efe0b0f9384a76987) ARMv7 preview.2의 [보호 서명](https://github.com/narupilot/mirror/actions/runs/49514588705), APK·Manager·USB 동일성 및 [API 19 x86 합성 영상 전환·복구](https://github.com/narupilot/mirror/actions/runs/49510291750/attempts/2) 확인
