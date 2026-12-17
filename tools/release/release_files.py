@@ -8,6 +8,7 @@ HERE = os.path.abspath(os.path.dirname(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../.."))
 
 blacklist = [
+  r"^jetlink_repo/(?!(?:jetlink/|LICENSE$|pyproject\.toml$|README\.md$))",
   ".git/",
   ".venv/",
   ".github/workflows/",
