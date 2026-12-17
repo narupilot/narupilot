@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings import vehicle_policy as polic
 from openpilot.selfdrive.ui.mici.layouts.settings.driving import LaneWarningButton, PersonalityButton, initial_speed_button
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedPicker
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigToggle, GreyBigButton
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationCircleButton
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
@@ -469,10 +470,130 @@ class CruiseLayoutMici(VehicleSettingsPage):
           ui_state.params.remove(key)
 
 
+
+class BrandConfirmationPage(VehicleSettingsPage):
+  def __init__(self, title, description, confirm):
+    super().__init__()
+    self._scroller.add_widgets([
+      GreyBigButton(title, "scroll to continue", gui_app.texture("icons_mici/setup/warning.png", 64, 64)),
+      GreyBigButton("", description),
+      BigConfirmationCircleButton("confirm change", gui_app.texture("icons_mici/setup/driver_monitoring/dm_check.png", 64, 64),
+                                  lambda: self.dismiss(confirm)),
+    ])
+
+
+def vehicle_brand():
+  bundle = ui_state.params.get("CarPlatformBundle")
+  if bundle:
+    return bundle.get("brand", "")
+  return ui_state.CP.brand if ui_state.CP is not None else ""
+
+
+def brand_offroad(brand):
+  return vehicle_brand() == brand and policy.offroad(ui_state)
+
+
+def toyota_flag(flag):
+  from opendbc.car.toyota.values import ToyotaFlags
+  return ui_state.CP is not None and ui_state.CP.brand == "toyota" and bool(ui_state.CP.flags & getattr(ToyotaFlags, flag))
+
+
+def subaru_stop_allowed():
+  from opendbc.car.subaru.values import SubaruFlags
+  return (brand_offroad("subaru") and ui_state.CP is not None and ui_state.CP.brand == "subaru"
+          and not ui_state.CP.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID))
+
+
+def hyundai_tuning_allowed():
+  from opendbc.car.hyundai.values import CAR, UNSUPPORTED_LONGITUDINAL_CAR
+  if not brand_offroad("hyundai") or not ui_state.has_longitudinal_control:
+    return False
+  bundle = ui_state.params.get("CarPlatformBundle")
+  if bundle:
+    platform = CAR.__members__.get(bundle.get("platform", ""))
+    return platform is not None and platform not in set().union(*UNSUPPORTED_LONGITUDINAL_CAR.values())
+  return ui_state.CP is not None and ui_state.CP.alphaLongitudinalAvailable
+
+
+def tesla_screen_allowed():
+  from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
+  return brand_offroad("tesla") and ui_state.CP_SP is not None and bool(ui_state.CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS)
+
+
+class ToyotaToggle(SettingToggle):
+  def __init__(self, title, key, allowed, description):
+    self._title = title
+    self._description = description
+    super().__init__(title, key, allowed, description)
+
+  def _save(self, checked):
+    def apply():
+      if not self._allowed():
+        return
+      if checked and self._key == "ToyotaEnforceStockLongitudinal":
+        ui_state.params.put_bool("AlphaLongitudinalEnabled", False, block=True)
+        ui_state.params.put_bool("ToyotaStopAndGoHack", False, block=True)
+        ui_state.params.put_bool("ToyotaTSS2Smooth", False, block=True)
+      ui_state.params.put_bool(self._key, checked, block=True)
+      ui_state.params.put_bool("OnroadCycleRequested", True, block=True)
+
+    if checked and self._allowed():
+      gui_app.push_widget(BrandConfirmationPage(self._title, self._description, apply))
+    elif not checked:
+      apply()
+    self.set_checked(param_on(self._key))
+
+
+class BrandPage(VehicleSettingsPage):
+  def __init__(self):
+    super().__init__()
+    def toyota_available():
+      return (vehicle_brand() == "toyota" and ui_state.CP is not None and ui_state.CP.brand == "toyota"
+              and not ui_state.engaged)
+
+    def toyota_long():
+      return (toyota_available() and ui_state.CP is not None and ui_state.CP.openpilotLongitudinalControl
+              and not param_on("ToyotaEnforceStockLongitudinal"))
+
+    self.children(lambda: vehicle_brand() == "hyundai",
+                  SettingChoice("custom longitudinal tuning", "HyundaiLongitudinalTuning",
+                                [("off", 0), ("dynamic", 1), ("predictive", 2)], hyundai_tuning_allowed,
+                                description="Choose default, dynamic or predictive Hyundai longitudinal tuning. " +
+                                            "Change while offroad with sunnypilot longitudinal control enabled."))
+    self.children(lambda: vehicle_brand() == "subaru",
+                  SettingToggle("stop and go (beta)", "SubaruStopAndGo", subaru_stop_allowed,
+                                "Experimental auto-resume for supported Subaru Global platforms. Change while offroad."),
+                  SettingToggle("stop and go manual parking brake (beta)", "SubaruStopAndGoManualParkingBrake", subaru_stop_allowed,
+                                "For models with a manual handbrake. Keep disabled on vehicles with an electric parking brake."))
+    self.children(lambda: vehicle_brand() == "tesla",
+                  SettingToggle("cooperative steering (beta)", "TeslaCoopSteering", lambda: brand_offroad("tesla"),
+                                "Allows limited driver steering input while engaged. Steering oscillations may occur below 48 km/h during turns. " +
+                                "Disable if these occur. Works above 23 km/h."),
+                  SettingChoice("MADS screen activation", "TeslaMadsScreenButton",
+                                [("off", 0), ("3 fingers", 1), ("4 fingers", 2), ("5 fingers", 3)], tesla_screen_allowed,
+                                description="Use a multi-finger press on the infotainment screen to toggle MADS. " +
+                                            "Higher finger counts reduce accidental activation. Setting off resets MADS settings to default."))
+    self.children(lambda: vehicle_brand() == "toyota",
+                  ToyotaToggle("enforce factory longitudinal control", "ToyotaEnforceStockLongitudinal",
+                               toyota_available,
+                               "Use factory Toyota longitudinal control. Enabling disables alpha longitudinal, stop and go hack and TSS2 smooth. " +
+                               "An onroad cycle is required."),
+                  ToyotaToggle("stop and go hack (alpha)", "ToyotaStopAndGoHack", toyota_long,
+                               "Allow supported Toyota and Lexus vehicles to auto-resume in stop and go traffic. Experimental. An onroad cycle is required."),
+                  ToyotaToggle("enhanced blind spot monitoring (alpha)", "ToyotaEnhancedBsm",
+                               lambda: toyota_available() and not toyota_flag("SECOC"),
+                               "Read blind spot status directly from sensors on vehicles that do not report it. " +
+                               "Works above 11 km/h. Experimental. An onroad cycle is required."),
+                  ToyotaToggle("TSS2 smooth longitudinal (alpha)", "ToyotaTSS2Smooth",
+                               lambda: toyota_long() and toyota_flag("TSS2"),
+                               "Use a speed-dependent integral gain curve for smoother TSS2 longitudinal control. An onroad cycle is required."))
+
 class VehicleLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
     self._scroller.add_widgets([
+      submenu("vehicle specific", BrandPage(), "Settings for the selected vehicle brand.",
+              visible=lambda: vehicle_brand() in ("hyundai", "subaru", "tesla", "toyota")),
       submenu("steering", SteeringLayoutMici(), "Lateral control and steering settings.", gui_app.texture("icons_mici/wheel.png", 64, 64)),
       submenu("cruise", CruiseLayoutMici(), "Longitudinal control and cruise settings.",
               gui_app.texture("icons_mici/longitudinal/speed_dial.png", 75, 64)),

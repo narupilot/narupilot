@@ -427,3 +427,28 @@ SAS는 원본 상태를 사용하고 MDPS는 조향각과 시간차로 계산한
 - [`1.3.10.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.10.patch)
 - SHA-256: `9eea5cb52b4e43d331167e9cdf6ef385b331e755959d2a787047e53e15b96164`
 - 원본 커밋: `58b5ccc2b0f4e88ad74c1a1f4f59af4ef1e730d4`
+
+<a id="version-1-3-11"></a>
+## 버전 1.3.11
+
+### 변경 사항
+
+차량 설정 1.4.0에 맞춰 SAS/MDPS 선택을 재적용하고 SunnyLink의 설정별 읽기·쓰기 권한을 검증합니다. 차종과 offroad, 비제어 상태가 확인된 경우에만 조향각 선호값을 기록합니다. 원격 지연 설정은 Mici와 같은 초 단위와 고급 설정 조건을 사용합니다. 표시 조건, 상위 설정, 선택지 및 범위 검사를 기기에서도 수행합니다. 내부 상태 및 학습 캐시는 노출하지 않습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.0`
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.11.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.11.patch)
+- SHA-256: `94271c667ef3476ba00cf957ca5cfc3c1fee82f2a1660f6c748265d836d12208`
+- 원본 커밋: `2277e8d7fb8beb6db479d99d8dd53652a429b80e`

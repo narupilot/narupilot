@@ -14,6 +14,8 @@ sections:
   - key: OffroadMode
     widget: toggle
     title: Force Offroad Mode
+    enablement:
+    - $ref: '#/macros/not_engaged'
   - key: DeviceBootMode
     widget: option
     title: Wake Up Behavior
@@ -24,6 +26,16 @@ sections:
       label: Standard
     - value: 1
       label: Always Offroad
+  - key: NarupilotMirrorEnabled
+    widget: toggle
+    title: NaruPilot Mirror
+    description: Enable or disable the existing paired-device mirror service. Pairing and device permissions must be managed on the device.
+    visibility:
+    - type: capability
+      field: narupilot_mirror_available
+      equals: true
+    enablement:
+    - $ref: '#/macros/offroad'
   - key: QuietMode
     widget: toggle
     title: Quiet Mode
@@ -33,7 +45,7 @@ sections:
   - key: MaxTimeOffroad
     widget: option
     title: Max Time Offroad
-    description: Device will automatically shutdown after set time once the engine is turned off. 30h is the default.
+    description: Shut down after the selected number of minutes offroad. Always On removes the time limit. The default is 30h.
     options:
     - value: 0
       label: Always On

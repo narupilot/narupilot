@@ -1,0 +1,2224 @@
+From 84cf0cf25ed869f68578cd480805cd994f3bea7b Mon Sep 17 00:00:00 2001
+From: SangUk Lee <dltkddnr04@icloud.com>
+Date: Thu, 17 Dec 2026 12:49:35 +0900
+Subject: [PATCH] narupilot jetlink@1.1.7
+
+---
+ .gitmodules                                   |   3 +
+ jetlink                                       |   1 +
+ jetlink_repo                                  |   1 +
+ launch_chffrplus.sh                           |   5 +
+ openpilot/cereal/custom.capnp                 |   2 +
+ openpilot/common/params_keys.h                |  10 +
+ openpilot/jetlink_adapter.py                  | 176 ++++++++++++++++++
+ .../selfdrive/controls/tests/test_jetlink.py  | 102 ++++++++++
+ .../controls/tests/test_jetlink_usb.py        | 121 ++++++++++++
+ openpilot/selfdrive/modeld/modeld.py          |   9 +-
+ .../selfdrive/selfdrived/alerts_offroad.json  |   1 +
+ openpilot/selfdrive/selfdrived/selfdrived.py  |  16 +-
+ .../ui/mici/layouts/settings/developer.py     |   3 +-
+ .../selfdrive/ui/mici/onroad/hud_renderer.py  |  51 ++++-
+ .../ui/sunnypilot/layouts/settings/models.py  |  13 +-
+ .../ui/sunnypilot/mici/layouts/jetlink.py     |  78 ++++++++
+ .../sunnypilot/mici/layouts/jetlink_state.py  |  48 +++++
+ .../ui/sunnypilot/mici/layouts/models.py      |  19 +-
+ .../selfdrive/ui/sunnypilot/model_info.py     |  16 +-
+ .../selfdrive/ui/tests/test_jetlink_ui.py     |  41 ++++
+ openpilot/selfdrive/ui/ui_state.py            |   4 +-
+ openpilot/sunnypilot/modeld_v2/modeld.py      |  20 +-
+ openpilot/sunnypilot/modeld_v2/modeld_base.py |   2 +
+ openpilot/sunnypilot/models/fetcher.py        |  88 ++++++++-
+ openpilot/sunnypilot/models/helpers.py        |  31 +++
+ openpilot/sunnypilot/models/manager.py        |  43 ++++-
+ .../models/tests/test_manager_download.py     |  65 ++++++-
+ .../sunnypilot/selfdrive/selfdrived/events.py |  14 ++
+ .../sunnypilot/sunnylink/athena/sunnylinkd.py |  20 +-
+ .../sunnylink/athena/tests/test_sunnylinkd.py |  55 +++++-
+ .../sunnypilot/sunnylink/capabilities.py      |   5 +
+ .../sunnypilot/sunnylink/settings_ui.json     |  72 +++++++
+ .../settings_ui_src/pages/jetlink.yaml        |  41 ++++
+ .../tests/test_compile_settings_ui.py         |   8 +-
+ .../sunnylink/tests/test_settings_access.py   | 117 ++++++++++++
+ openpilot/system/hardware/hardwared.py        |  12 +-
+ openpilot/system/manager/process.py           |  68 +++++++
+ openpilot/system/manager/process_config.py    |   4 +-
+ tools/release/release_files.py                |   1 +
+ 39 files changed, 1341 insertions(+), 45 deletions(-)
+ create mode 120000 jetlink
+ create mode 160000 jetlink_repo
+ create mode 100644 openpilot/jetlink_adapter.py
+ create mode 100644 openpilot/selfdrive/controls/tests/test_jetlink.py
+ create mode 100644 openpilot/selfdrive/controls/tests/test_jetlink_usb.py
+ create mode 100644 openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink.py
+ create mode 100644 openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink_state.py
+ create mode 100644 openpilot/selfdrive/ui/tests/test_jetlink_ui.py
+ create mode 100644 openpilot/sunnypilot/sunnylink/settings_ui_src/pages/jetlink.yaml
+ create mode 100644 openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
+
+diff --git a/.gitmodules b/.gitmodules
+index 31b566f17c737671c99843cbbd6b778e4773a09c..f384a0ab6a77c6e34ccdf1754e1a275de9262ae3 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -21,3 +21,6 @@
+ 	path = openpilot/sunnypilot/neural_network_data
+   url = https://github.com/sunnypilot/neural-network-data.git
+ 
++[submodule "jetlink_repo"]
++	path = jetlink_repo
++	url = https://github.com/zoompilot/jetlink.git
+diff --git a/jetlink b/jetlink
+new file mode 120000
+index 0000000000000000000000000000000000000000..ddbb70e57b94a71289d395f5b304dbe2ede4fea3
+--- /dev/null
++++ b/jetlink
+@@ -0,0 +1 @@
++jetlink_repo/jetlink
+\ No newline at end of file
+diff --git a/jetlink_repo b/jetlink_repo
+new file mode 160000
+index 0000000000000000000000000000000000000000..2a7b0bac4e38672a962ccd1644d4932ef8b732ee
+--- /dev/null
++++ b/jetlink_repo
+@@ -0,0 +1 @@
++Subproject commit 2a7b0bac4e38672a962ccd1644d4932ef8b732ee
+diff --git a/launch_chffrplus.sh b/launch_chffrplus.sh
+index feb3b628b6f07db2242ccc3e577a72f9fea68331..4888bd32d7bcd8e0cddf50cb0b222cb986ae159c 100755
+--- a/launch_chffrplus.sh
++++ b/launch_chffrplus.sh
+@@ -79,6 +79,11 @@ function launch {
+ 
+   # hardware specific init
+   if [ -f /AGNOS ]; then
++    if [ -f /data/params/d/JetlinkLink ] && [ -f jetlink/comma/jetlink-root.sh ]; then
++      case "$(< /data/params/d/JetlinkLink)" in
++        1|2) sudo -n bash jetlink/comma/jetlink-root.sh boot /data/params/d/JetlinkLink & ;;
++      esac
++    fi
+     agnos_init
+   fi
+ 
+diff --git a/openpilot/cereal/custom.capnp b/openpilot/cereal/custom.capnp
+index 2635c5bd36688351e213d1e571cc9c05ac74cc2b..c279ab89f160072e08bfcb7bb7cd0da3df009f92 100644
+--- a/openpilot/cereal/custom.capnp
++++ b/openpilot/cereal/custom.capnp
+@@ -360,6 +360,8 @@ struct OnroadEventSP @0xda96579883444c35 {
+     e2eChime @23;
+     laneChangeRoadEdge @24;
+     bigModelReady @25;
++    jetlinkReady @26;
++    jetlinkLost @27;
+   }
+ }
+ 
+diff --git a/openpilot/common/params_keys.h b/openpilot/common/params_keys.h
+index 7c029a68d15fe90a89761e7ce02e6f74413cd988..c81c0ee5d0fc2768cbbe95dba97067b64449955a 100644
+--- a/openpilot/common/params_keys.h
++++ b/openpilot/common/params_keys.h
+@@ -60,6 +60,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
+     {"IsLdwEnabled", {PERSISTENT | BACKUP, BOOL}},
+     {"IsLiveStreaming", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
+     {"IsMetric", {PERSISTENT | BACKUP, BOOL}},
++    {"Jetlink_ModelCache", {PERSISTENT, JSON}},
++    {"Jetlink_ModelLastSyncTime", {PERSISTENT, INT, "0"}},
++    {"Jetlink_BigModel", {PERSISTENT, JSON}},
++    {"JetlinkAdbRestore", {PERSISTENT, INT}},
++    {"JetlinkLink", {PERSISTENT | BACKUP, INT, "0"}},
++    {"JetlinkProgress", {CLEAR_ON_MANAGER_START, JSON}},
++    {"JetlinkSpec", {PERSISTENT, JSON}},
++    {"JetlinkChargePhone", {PERSISTENT, BOOL, "0"}},
++    {"JetlinkFetch", {CLEAR_ON_MANAGER_START, JSON}},
++    {"Offroad_JetlinkUnavailable", {CLEAR_ON_MANAGER_START, JSON}},
+     {"IsOffroad", {CLEAR_ON_MANAGER_START, BOOL}},
+     {"IsRhdDetected", {PERSISTENT, BOOL}},
+     {"IsReleaseBranch", {CLEAR_ON_MANAGER_START, BOOL}},
+diff --git a/openpilot/jetlink_adapter.py b/openpilot/jetlink_adapter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..35967860afc2b586f45e944b69d7af49f6943e6c
+--- /dev/null
++++ b/openpilot/jetlink_adapter.py
+@@ -0,0 +1,176 @@
++# Adapted from Jetlink v0.11.0 docs/porting.md (see jetlink_repo/LICENSE).
++import functools
++import os
++
++API = 4              # the jetlink.openpilot API this adapter is written to
++OWNER = 'jetlinkd'   # manager's name for the gadget owner
++
++def _adapter_class():
++  from dataclasses import replace
++  from jetlink.openpilot.stock import Stock
++
++  class Adapter(Stock):
++    KEYS = replace(Stock.KEYS, big_model='Jetlink_BigModel',
++                   catalog='Jetlink_ModelCache', select='ModelManager_DownloadRef')
++    IN_CONTROL_SERVICES = (*Stock.IN_CONTROL_SERVICES, 'selfdriveStateSP')
++
++    def engaged(self, sm):
++      mads = sm['selfdriveStateSP'].mads
++      return super().engaged(sm) or mads.enabled or mads.active
++
++  return Adapter
++
++def adapter():
++  return _adapter_class()()
++
++def owner_config():
++  return _adapter_class().owner_config()
++
++def main():
++  _adapter_class().main()
++
++def link_on() -> bool:
++  """The Jetlink setting, read as a file, so it works with no jetlink at all."""
++  prefix = os.environ.get('OPENPILOT_PREFIX', '')
++  root = os.environ.get('PARAMS_ROOT') or ('/data/params' if os.path.isfile('/AGNOS') else
++                                           os.path.expanduser(f'~/.comma{prefix}/params'))
++  try:
++    with open(os.path.join(root, os.environ.get('OPENPILOT_PREFIX', 'd'), 'JetlinkLink')) as f:
++      return f.read().strip() in ('1', '2')
++  except (OSError, UnicodeError):
++    return False
++
++def compatible_bundle(model):
++  """The SDK may hand the same frame back to the local runner, without remapping it."""
++  return (set(model.vision_input_names) == {'img', 'big_img'} and model.desire_key.startswith('desire')
++          and model.constants.DESIRE_LEN == 8 and model.constants.MODEL_FREQ == 20)
++
++
++def _cloudlog():
++  from openpilot.common.swaglog import cloudlog
++  return cloudlog
++
++@functools.cache
++def hooks():
++  """What every hook line calls, one per process. Never raises."""
++  try:
++    from jetlink.openpilot.hooks import Hooks
++    return Hooks(API, adapter, link_on=link_on, log=_cloudlog)
++  except Exception as e:
++    try:
++      from jetlink.openpilot.hooks import Off
++    except Exception:
++      return _NoJetlink(f"jetlink is missing: {e}")
++    return Off(str(e), link_on=link_on)
++
++def should_run(started, params, CP) -> bool:
++  return hooks().should_run(started, params, CP)
++
++class _NoJetlink:
++  """The hooks with no usable jetlink checkout: the link off on every one."""
++  def __init__(self, why): self._why = why
++  def should_run(self, started, params, CP): return False
++  def status(self): return None
++  def reason(self): return self._why if link_on() else None
++  def prepare(self, chestnut): return False
++  def handed_over(self, model): return False
++  def state(self, model): return 'none'
++  def shutdown_step(self, should_shutdown, reason=''): return should_shutdown
++  def runtime(self): return None
++  def swap_events(self, tick_s): return None
++  def lists_big_models(self): return False
++  def big_catalog(self, selector): return None
++  def listed_ref(self, ref): return None
++  def model_state(self, ref): return None
++  def request_shutdown(self, reason=''): return False
++  def shutdown_pending(self): return False
++
++
++class UsbLease:
++  """Manager owns the saved setting, so even SIGKILL of jetlinkd is recoverable."""
++  KEY = 'JetlinkAdbRestore'
++  # AGNOS's adb-param-watcher asynchronously stops adbd and unbinds g1.
++  ADB_TIMEOUT = 10
++  INIT_TIMEOUT = 90  # allow both SDK root operations (gadget and NCM) plus retries
++
++  def __init__(self, params, gadget):
++    self.params = params
++    self.gadget = gadget
++    self.pending = False
++    self.mode = None
++    self.deadline = 0.
++    self.failed = False
++
++  @staticmethod
++  def _bound(udc):
++    try:
++      return bool(udc.read_text().strip())
++    except FileNotFoundError:
++      return False
++
++  def ready(self, proc, now, mode, started):
++    """Poll without blocking the manager loop. Never infer protocol readiness here."""
++    if self.failed or mode not in (1, 2):
++      return False
++    if not self.pending:
++      if self.params.get(self.KEY):
++        # Manager restarted with a durable receipt. Recover before acquiring again.
++        self.restore()
++        return False
++      saved = 2 if self.params.get_bool('AdbEnabled') else 1
++      self.params.put(self.KEY, saved, block=True)
++      if self.params.get(self.KEY) != saved:
++        raise OSError('cannot persist ADB restore setting')
++      self.pending = True
++      self.deadline = now + self.ADB_TIMEOUT
++    if self.params.get_bool('AdbEnabled'):
++      self.params.put_bool('AdbEnabled', False, block=True)
++    if proc is None:
++      if self.params.get_bool('AdbEnabled') or self._bound(self.gadget.GADGET_PATH.parent / 'g1/UDC'):
++        if now >= self.deadline:
++          self.failed = True
++        return False
++      self.mode = mode
++      self.deadline = now + self.INIT_TIMEOUT
++      return True
++    if self.mode != mode:
++      self.mode = mode
++      self.deadline = now + self.INIT_TIMEOUT
++    # Never interrupt an onroad modeld loan based on a setup diagnostic.
++    if self.deadline and now >= self.deadline:
++      if started and self.gadget.bound_udc():
++        return True
++      # No host, engine or HELLO is required for a working USB gadget.
++      status = self.gadget.owner_status() or {}
++      if (status.get('pid') != proc.pid or not self.gadget.owner_alive(status) or status.get('error')
++          or not self.gadget.link_configured() or self.gadget.built_for_ios() != (mode == 2)
++          or (mode == 2 and (not self.gadget.bound_udc() or not (status.get('net') or '').startswith('ok ')))
++          or (mode == 1 and not self.gadget.bound_udc() and not status.get('dormant'))):
++        self.failed = True
++        return False
++      self.deadline = 0.
++    return True
++
++  def restore(self):
++    import fcntl
++    saved = self.params.get(self.KEY)
++    if saved is None:
++      self.pending = False
++      return
++    if saved not in (1, 2):
++      raise OSError('invalid ADB restore setting')
++    # An orphaned live SDK owner must finish first. Only release Jetlink's UDC.
++    lock = self.gadget.OWNER_LOCK
++    lock.parent.mkdir(parents=True, exist_ok=True)
++    with lock.open('a') as fd:
++      fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++      udc = self.gadget.GADGET_PATH / 'UDC'
++      if self._bound(udc):
++        udc.write_text('\n')
++        if self._bound(udc):
++          raise OSError('Jetlink still owns the USB controller')
++      self.params.put_bool('AdbEnabled', saved == 2, block=True)
++      if self.params.get_bool('AdbEnabled') != (saved == 2):
++        raise OSError('ADB setting restore failed')
++      self.params.remove(self.KEY)
++      self.pending = False
+diff --git a/openpilot/selfdrive/controls/tests/test_jetlink.py b/openpilot/selfdrive/controls/tests/test_jetlink.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b9635748fbeb759b0b44dc5aa89822509c79a73
+--- /dev/null
++++ b/openpilot/selfdrive/controls/tests/test_jetlink.py
+@@ -0,0 +1,102 @@
++"""Narupilot's Jetlink seam. No USB, vehicle, host or writes to live parameters."""
++import os
++import tempfile
++import unittest
++from pathlib import Path
++from types import SimpleNamespace as NS
++from unittest.mock import Mock, patch
++
++from jetlink.openpilot import joining, testing
++from jetlink.openpilot.events import SwapEvents
++from openpilot import jetlink_adapter as port
++
++
++def control_bus():
++  sm = testing.FakeSubMaster(carState=NS(), carControl=NS(enabled=False, latActive=False, longActive=False),
++                             selfdriveState=NS(enabled=False, active=False), selfdriveStateSP=NS(mads=NS(enabled=False, active=False)))
++  op = port.adapter()
++  op._sm = sm
++  return op, sm
++
++
++class TestJetlink(unittest.TestCase):
++  def test_port(self):
++    self.assertEqual(testing.check_adapter(port, heavy=('openpilot.common.params', 'openpilot.common.swaglog', 'openpilot.cereal')), [])
++    root = Path(port.__file__).parent
++    for path in ('selfdrive/modeld/modeld.py', 'sunnypilot/modeld_v2/modeld.py'):
++      self.assertEqual(testing.check_seam(root / path), [])
++    self.assertEqual(testing.check_fallback(port._NoJetlink('missing'), link_on=port.link_on), [])
++
++  def test_disabled_and_invalid_never_bind(self):
++    with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, PARAMS_ROOT=root, OPENPILOT_PREFIX='test'):
++      setting = Path(root) / 'test' / 'JetlinkLink'
++      setting.parent.mkdir()
++      with patch.object(port, 'adapter', side_effect=AssertionError) as factory:
++        port.hooks.cache_clear()
++        self.addCleanup(port.hooks.cache_clear)
++        for value in (b'0', b'3', b'-1', b'', b'\xff'):
++          setting.write_bytes(value)
++          self.assertFalse(port.should_run(True, None, None))
++          self.assertFalse(port.hooks().prepare(False))
++        factory.assert_not_called()
++        for value in ('1', '2'):
++          setting.write_text(value)
++          self.assertTrue(port.link_on())
++          self.assertFalse(port.hooks().prepare(True))  # native hardware owns the port
++
++  def test_control_unknown_or_paused_blocks_join(self):
++    op, sm = control_bus()
++    self.assertFalse(op.in_control())
++    for state in (sm.alive, sm.valid):
++      for service in op.IN_CONTROL_SERVICES:
++        state[service] = False
++        self.assertTrue(op.in_control())
++        state[service] = True
++    for obj, field in ((sm['carControl'], 'latActive'), (sm['carControl'], 'longActive'),
++                       (sm['selfdriveState'], 'enabled'), (sm['selfdriveStateSP'].mads, 'enabled'), (sm['selfdriveStateSP'].mads, 'active')):
++      setattr(obj, field, True)
++      self.assertTrue(op.in_control())
++      setattr(obj, field, False)
++    self.assertEqual(set(sm.timeouts), {0})
++
++  def test_replay_join_and_handback(self):
++    # Deterministic SIL. Only the I/O threads and the inference endpoints are doubles.
++    for failure in ('disconnect', 'timeout', 'lag', 'drops'):
++      op, sm = control_bus()
++      local = Mock(chestnut=False, lat_delay=0.)
++      local.run.return_value = 'local'
++      host = Mock(chestnut=True, lat_delay=0., behind=None, held=False)
++      host.run.return_value = 'host'
++      reset = Mock()
++      with patch.object(joining.threading.Thread, 'start'):
++        model = joining.JoiningModelState(local, Mock(), Mock(return_value=host), reset_small=reset,
++                                           progress=Mock(), log=testing.RecordingLog(), in_control=op.in_control)
++      model._joined = (Mock(), Mock())
++      sm['selfdriveStateSP'].mads.enabled = True
++      for _ in range(joining.SMALL_WARMUP_FRAMES + 1):
++        self.assertEqual(model.run({}, {}, {}), 'local')
++      sm['selfdriveStateSP'].mads.enabled = False
++      self.assertEqual(model.run({}, {}, {}), 'host')
++      sm['carControl'].latActive = True
++      if failure == 'lag':
++        host.behind = 'slow'
++        self.assertEqual(model.run({}, {}, {}), 'host')
++      elif failure == 'drops':
++        model.frame_drop_ratio = 1.
++      else:
++        host.run.side_effect = TimeoutError if failure == 'timeout' else ConnectionError
++      self.assertEqual(model.run({}, {}, {}), 'local')
++      reset.assert_called_once()
++      self.assertFalse(model.chestnut)
++
++  def test_switch_and_warning(self):
++    events = SwapEvents(.01)
++    self.assertTrue(events.update(True, False, True, 'ready').offer)
++    self.assertTrue(events.update(True, True, False, 'running').no_entry)
++    self.assertTrue(events.update(True, False, True, 'joining').link_lost)
++
++  def test_v2_requires_matching_frame_contract(self):
++    model = NS(vision_input_names=['img', 'big_img'], constants=NS(DESIRE_LEN=8, MODEL_FREQ=20), desire_key='desire_pulse')
++    self.assertTrue(port.compatible_bundle(model))
++    model.vision_input_names = ['img']
++    self.assertFalse(port.compatible_bundle(model))
+diff --git a/openpilot/selfdrive/controls/tests/test_jetlink_usb.py b/openpilot/selfdrive/controls/tests/test_jetlink_usb.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a158487efaa28a906d187190c5ee37076106e3be
+--- /dev/null
++++ b/openpilot/selfdrive/controls/tests/test_jetlink_usb.py
+@@ -0,0 +1,121 @@
++"""Exercise the real manager boundary with temporary configfs and no physical USB."""
++import fcntl
++import tempfile
++import unittest
++from pathlib import Path
++from unittest.mock import Mock, patch
++
++from openpilot.jetlink_adapter import UsbLease
++from openpilot.system.manager import process
++
++
++class TestJetlinkUsb(unittest.TestCase):
++  def setUp(self):
++    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
++    self.adb, self.udc = root / 'g1/UDC', root / 'jetlink/UDC'
++    for file in (self.adb, self.udc):
++      file.parent.mkdir()
++      file.write_text('')
++    self.values: dict[str, int | bool] = {'AdbEnabled': True, 'JetlinkLink': 1, 'IsOffroad': True, 'SshEnabled': True}
++    self.params = Mock()
++    self.params.get.side_effect = self.values.get
++    self.params.get_bool.side_effect = self.values.get
++    self.params.put.side_effect = self.params.put_bool.side_effect = lambda k, v, block: self.values.update({k: v})
++    self.params.remove.side_effect = self.values.pop
++    self.gadget = Mock(GADGET_PATH=self.udc.parent, OWNER_LOCK=root / 'owner.lock')
++    self.gadget.link_configured.return_value = self.gadget.owner_alive.return_value = True
++    self.gadget.bound_udc.side_effect = lambda: self.udc.read_text().strip()
++    self.lease = UsbLease(self.params, self.gadget)
++    self.child = Mock(pid=42, exitcode=None)
++
++  def test_handoff_waits_for_agnos_and_restores_both_preferences(self):
++    for enabled in (True, False):
++      self.values['AdbEnabled'] = enabled
++      self.adb.write_text('controller')
++      self.assertFalse(self.lease.ready(None, 1, 1, False))
++      self.assertFalse(self.values['AdbEnabled'])
++      self.adb.write_text('')
++      self.assertTrue(self.lease.ready(None, 2, 1, False))
++      self.values['AdbEnabled'] = True  # concurrent external write
++      self.assertTrue(self.lease.ready(self.child, 3, 2, False))
++      self.assertFalse(self.values['AdbEnabled'])
++      self.udc.write_text('controller')
++      self.lease.restore()
++      self.lease.restore()
++      self.assertFalse(self.udc.read_text().strip())
++      self.assertEqual(self.values['AdbEnabled'], enabled)
++      self.assertNotIn(UsbLease.KEY, self.values)
++      self.assertTrue(self.values['SshEnabled'])
++
++  def test_watcher_timeout_and_no_overwrite_on_restart(self):
++    self.adb.write_text('controller')
++    for now in (0, 11):
++      self.assertFalse(self.lease.ready(None, now, 1, False))
++    self.assertTrue(self.lease.failed)
++    fresh = UsbLease(self.params, self.gadget)
++    self.assertFalse(fresh.ready(None, 12, 1, False))
++    self.assertTrue(self.values['AdbEnabled'])
++    self.assertNotIn(UsbLease.KEY, self.values)
++
++  def test_live_owner_blocks_cleanup_until_lock_released(self):
++    self.lease.ready(None, 0, 2, False)
++    self.udc.write_text('controller')
++    with self.gadget.OWNER_LOCK.open('a') as owner:
++      fcntl.flock(owner, fcntl.LOCK_EX)
++      with self.assertRaises(BlockingIOError):
++        self.lease.restore()
++      self.assertFalse(self.values['AdbEnabled'])
++      self.assertEqual(self.udc.read_text(), 'controller')
++    self.lease.restore()
++    self.assertTrue(self.values['AdbEnabled'])
++
++  def test_ios_network_needs_no_peer_and_never_selects_inference(self):
++    self.assertTrue(self.lease.ready(None, 0, 2, False))
++    self.gadget.built_for_ios.return_value = True
++    self.udc.write_text('controller')
++    self.gadget.owner_status.return_value = {'pid': 42, 'net': 'ok 192.168.60.1 usb0', 'peer': None, 'present': False}
++    self.assertTrue(self.lease.ready(self.child, 91, 2, False))
++    self.assertEqual(set(self.values), {'JetlinkLink', 'AdbEnabled', 'IsOffroad', 'SshEnabled', UsbLease.KEY})
++    self.assertTrue(self.values['SshEnabled'])
++
++  def test_missing_ncm_setup_does_not_pass_as_ready_or_interrupt_onroad(self):
++    self.assertTrue(self.lease.ready(None, 0, 2, False))
++    self.gadget.built_for_ios.return_value = True
++    self.gadget.owner_status.return_value = {'pid': 42, 'net': None}
++    self.udc.write_text('controller')
++    self.assertTrue(self.lease.ready(self.child, 91, 2, True))
++    self.assertFalse(self.lease.ready(self.child, 92, 2, False))
++    self.assertTrue(self.lease.failed)
++
++  def test_manager_recovers_kill_and_initialization_failure(self):
++    for failure in ('kill', 'init', 'net', 'stop'):
++      with self.subTest(failure=failure), patch.object(process.os.path, 'isfile', return_value=True), \
++           patch.object(process.PythonProcess, 'start'), patch.object(process, 'cloudlog'):
++        owner = process.JetlinkProcess('jetlinkd', 'openpilot.jetlink_adapter', Mock())
++        owner.lease = UsbLease(self.params, self.gadget)
++        self.values['JetlinkLink'] = 2
++        owner.start()
++        self.assertFalse(self.values['AdbEnabled'])
++        owner.proc = Mock(pid=42, exitcode=None)
++        self.udc.write_text('controller')
++        if failure in ('init', 'net'):
++          self.gadget.built_for_ios.return_value = True
++          self.gadget.owner_status.return_value = {'pid': 42, 'error': 'failed' if failure == 'init' else None, 'net': 'error: DHCP'}
++          owner.lease.deadline = 1
++          with patch.object(owner, 'signal') as signal:
++            owner.start()
++            signal.assert_called_once()
++          self.assertFalse(self.values['AdbEnabled'])  # wait until the owner has actually exited
++        owner.proc.exitcode = -9 if failure == 'kill' else 0
++        if failure == 'kill':
++          owner.start()
++        else:
++          owner.stop()
++        if failure in ('init', 'net'):
++          owner.start()
++          self.values['JetlinkLink'] = 0
++          owner.stop()
++          self.assertIsNone(owner.failed_mode)
++        self.assertTrue(self.values['AdbEnabled'])
++        self.assertNotIn(UsbLease.KEY, self.values)
++        self.assertFalse(self.udc.read_text().strip())
+diff --git a/openpilot/selfdrive/modeld/modeld.py b/openpilot/selfdrive/modeld/modeld.py
+index ccdbd2dc219a25a07f3a6cd5e3b96eb3ca327fb8..7fa4a69099b53dac3a8abbd713c0ac79d006981b 100755
+--- a/openpilot/selfdrive/modeld/modeld.py
++++ b/openpilot/selfdrive/modeld/modeld.py
+@@ -24,6 +24,7 @@ import threading
+ import time
+ import numpy as np
+ import openpilot.cereal.messaging as messaging
++from openpilot import jetlink_adapter
+ from openpilot.cereal import log
+ from opendbc.car.structs import car
+ from openpilot.cereal.messaging import PubMaster, SubMaster
+@@ -250,7 +251,8 @@ def main(demo=False):
+   cloudlog.warning("modeld init")
+ 
+   # a cable is a chestnut on its way, unless a USB host is on it
+-  CHESTNUT = chestnut_compiled() and (chestnut_present() or (cable_connected() and not usb_host_connected()))
++  HOOKS = jetlink_adapter.hooks()
++  CHESTNUT = chestnut_compiled() and (chestnut_present() or (cable_connected() and not jetlink_adapter.link_on() and not usb_host_connected()))
+   if CHESTNUT:
+     from tinygrad.runtime.ops_amd import AMDDevice
+     AMDDevice.wait_timeout_ms = 3000
+@@ -318,6 +320,8 @@ def main(demo=False):
+   params.put_bool("ChestnutLoading", False)
+   cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
+ 
++  if HOOKS.prepare(CHESTNUT):
++    model = HOOKS.attach(model, small_model, cam_w, cam_h)
+   config_realtime_process(7, 54)
+ 
+   # messaging
+@@ -423,6 +427,7 @@ def main(demo=False):
+     run_count = run_count + 1
+ 
+     frame_drop_ratio = frames_dropped / (1 + frames_dropped)
++    model.frame_drop_ratio = frame_drop_ratio
+ 
+     bufs = {name: buf_extra if 'big' in name else buf_main for name in model.vision_input_names}
+     transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
+@@ -441,6 +446,8 @@ def main(demo=False):
+       send_chestnut = (chestnut_state is not None and
+                        run_count % round(ModelConstants.MODEL_RUN_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
+       model_output = model.run(bufs, transforms, inputs, chestnut_state.send if send_chestnut else None)
++      if HOOKS.handed_over(model):
++        run_count = 0
+     except Exception:
+       if not model.chestnut:
+         raise
+diff --git a/openpilot/selfdrive/selfdrived/alerts_offroad.json b/openpilot/selfdrive/selfdrived/alerts_offroad.json
+index 17eda63c7154a5bd66fdd73ed7cd7a3aa382fca4..0b336a774a59086d8f7bddc9a9428b42c64f659e 100644
+--- a/openpilot/selfdrive/selfdrived/alerts_offroad.json
++++ b/openpilot/selfdrive/selfdrived/alerts_offroad.json
+@@ -1,4 +1,5 @@
+ {
++  "Offroad_JetlinkUnavailable": {"text": "Jetlink unavailable: %1", "severity": 0},
+   "Offroad_TemperatureTooHigh": {
+     "text": "Device overheated. The system is cooling down before starting. Current internal component temperature: %1.",
+     "severity": 0
+diff --git a/openpilot/selfdrive/selfdrived/selfdrived.py b/openpilot/selfdrive/selfdrived/selfdrived.py
+index 1d5d283fa4f9dda66ec5afba9379fefcbb1f27d7..1bfabf7136b3c2cd079d113f0e91d43ea9d7b071 100755
+--- a/openpilot/selfdrive/selfdrived/selfdrived.py
++++ b/openpilot/selfdrive/selfdrived/selfdrived.py
+@@ -5,6 +5,7 @@ import threading
+ 
+ import openpilot.cereal.messaging as messaging
+ 
++from openpilot import jetlink_adapter
+ from openpilot.cereal import log, custom
+ from opendbc.car.structs import car
+ from openpilot.cereal.visionipc import VisionStreamType
+@@ -81,6 +82,7 @@ class SelfdriveD:
+     self.calibrated_pose: Pose | None = None
+     self.excessive_actuation_check = ExcessiveActuationCheck()
+     self.excessive_actuation = self.params.get("Offroad_ExcessiveActuation") is not None
++    self.jetlink_swaps = jetlink_adapter.hooks().swap_events(DT_CTRL) if jetlink_adapter.link_on() else None
+     self.big_model_loading = False
+     self.big_model_active = False
+     self.big_model_failed = False
+@@ -194,6 +196,18 @@ class SelfdriveD:
+       self.events.add(EventName.joystickDebug)
+       self.startup_event = None
+ 
++    if self.jetlink_swaps is not None:
++      fresh = self.sm.alive['modelV2'] and self.sm.valid['modelV2']
++      flags = self.jetlink_swaps.update(fresh, fresh and self.sm['modelV2'].big, self.enabled or self.mads.enabled or self.mads.active)
++      if flags.no_entry:
++        self.events.add(EventName.bigModelLoading)
++      if flags.chime:
++        self.events_sp.add(custom.OnroadEventSP.EventName.bigModelReady)
++      if flags.offer:
++        self.events_sp.add(custom.OnroadEventSP.EventName.jetlinkReady)
++      if flags.link_lost:
++        self.events_sp.add(custom.OnroadEventSP.EventName.jetlinkLost)
++
+     loading = self.chestnut_loading
+     if self.big_model_loading and not loading:
+       self.big_model_ready_t = time.monotonic()
+@@ -412,7 +426,7 @@ class SelfdriveD:
+     if self.big_model_active and big_failed:
+       self.events.add(EventName.bigModelFailed)
+ 
+-    not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning}
++    not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning} - {jetlink_adapter.OWNER}
+     if self.sm.recv_frame['managerState'] and len(not_running):
+       if not_running != self.not_running_prev:
+         cloudlog.event("process_not_running", not_running=not_running, error=True)
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/developer.py b/openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+index 4b7f15885961af04ca2fc22da70ce3038df62508..d6d9b6d259366957e6f43eea580286fe2279ffc4 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/developer.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/developer.py
+@@ -121,7 +121,8 @@ class DeveloperLayoutMici(NavScroller):
+       ("ShowDebugInfo", self._debug_mode_toggle),
+       ("NavigationEnabled", self._navigation_toggle),
+     )
+-    onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
++    onroad_blocked_toggles = (self._joystick_toggle,)
++    self._adb_toggle.set_enabled(lambda: ui_state.is_offroad() and not ui_state.params.get("JetlinkAdbRestore"))
+     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)
+     engaged_blocked_toggles = (self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle)
+ 
+diff --git a/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py b/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
+index f4cbf83ffd669a46cb563cbddb279aac7cefd257..06a75897126b64627a138f0bd52525fd9580ca6f 100644
+--- a/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
++++ b/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
+@@ -2,11 +2,13 @@ import math
+ import numpy as np
+ import raylib_nb as rl
+ from dataclasses import dataclass
++from typing import TYPE_CHECKING
+ from openpilot.common.constants import CV
+ from openpilot.selfdrive.ui.mici.onroad import DIMMED_ICON_ALPHA, glow_highlight_texture
+ from openpilot.selfdrive.ui.mici.onroad.confidence_ball import SHADOW_ALPHA, SHADOW_OFFSET, SHADOW_SIGMA
+ from openpilot.selfdrive.ui.mici.onroad.status import StatusFade, lerp_color
+ from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
++from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink_state import link_mode, onroad_icon
+ from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, ChestnutState
+ from openpilot.system.ui.lib.application import gui_app, FontWeight
+ from openpilot.system.ui.lib.multilang import tr
+@@ -14,6 +16,9 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
+ from openpilot.system.ui.widgets import Widget
+ from openpilot.common.filter_simple import FirstOrderFilter
+ 
++if TYPE_CHECKING:
++  from jetlink.openpilot.status import Status
++
+ 
+ # Constants
+ SET_SPEED_NA = 255
+@@ -83,6 +88,9 @@ def _draw_text(font: rl.Font, text: str, pos: rl.Vector2, size: int, alpha: floa
+   rl.draw_text_ex(font, text, pos, size, 0, rl.Color(255, 255, 255, int(255 * 0.9 * alpha)))
+ 
+ 
++JETLINK_STATUS_POLL_INTERVAL = 0.2
++
++
+ class HudRenderer(Widget):
+   def __init__(self):
+     super().__init__()
+@@ -95,6 +103,8 @@ class HudRenderer(Widget):
+     self._show_personality = False
+     self.speed: float = 0.0
+     self.v_ego_cluster_seen: bool = False
++    self._jetlink_status_poll_t = -JETLINK_STATUS_POLL_INTERVAL
++    self._jetlink_status: Status | None = None
+     self._engaged: bool = False
+     self._chestnut_fade_time: float = 0
+ 
+@@ -140,6 +150,7 @@ class HudRenderer(Widget):
+ 
+   def _update_state(self) -> None:
+     """Update HUD state based on car state and controls state."""
++    self._update_jetlink_status()
+     sm = ui_state.sm
+     personality = str(sm['selfdriveState'].personality) if ui_state.received_since_started("selfdriveState") else ''
+     if self._personality and personality != self._personality:
+@@ -184,22 +195,56 @@ class HudRenderer(Widget):
+ 
+     self._draw_model_source(rect)
+ 
++  def _update_jetlink_status(self) -> None:
++    if not ui_state.is_onroad() or ui_state.chestnut_state != ChestnutState.DISCONNECTED or ui_state.sm["deviceState"].chestnutPresent:
++      self._jetlink_status = None
++      self._jetlink_status_poll_t = -JETLINK_STATUS_POLL_INTERVAL
++      return
++
++    now = rl.get_time()
++    if now - self._jetlink_status_poll_t < JETLINK_STATUS_POLL_INTERVAL:
++      return
++    self._jetlink_status_poll_t = now
++
++    try:
++      if link_mode(ui_state.params.get("JetlinkLink")) == "off":
++        self._jetlink_status = None
++        return
++
++      from openpilot.jetlink_adapter import hooks
++      self._jetlink_status = hooks().status()
++    except Exception:
++      self._jetlink_status = None
++
++  def _model_source_state(self) -> ChestnutState:
++    state = ui_state.chestnut_state
++    if state != ChestnutState.DISCONNECTED or self._jetlink_status is None:
++      return state
++
++    sm = ui_state.sm
++    model_seen = ui_state.received_since_started("modelV2")
++    running_big = sm.alive["modelV2"] and sm.valid["modelV2"] and sm["modelV2"].big
++    return ChestnutState(onroad_icon(self._jetlink_status, model_seen, running_big))
++
+   def render_steering_wheel(self, rect: rl.Rectangle) -> None:
+     """Draw the steering wheel centered at the bottom of rect, after render() has updated state."""
+     self._draw_steering_wheel(rect)
+ 
+   def _draw_model_source(self, rect: rl.Rectangle) -> None:
+-    loading = ui_state.chestnut_state == ChestnutState.LOADING
++    state = self._model_source_state()
++    loading = state == ChestnutState.LOADING
+     if loading:
+       icon = self._txt_chestnut
+       opacity = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6.0))
+-    elif ui_state.chestnut_state in (ChestnutState.UNCOMPILED, ChestnutState.FAILED):
++    elif state in (ChestnutState.UNCOMPILED, ChestnutState.FAILED):
+       icon = self._txt_chestnut_orange
+       opacity = 1.0
+-    elif ui_state.chestnut_state == ChestnutState.ACTIVE:
++    elif state == ChestnutState.ACTIVE:
+       icon = self._txt_chestnut_green
+       opacity = 1.0
+     else:
++      self._chestnut_icon = None
++      self._chestnut_alpha_filter.update(False)
+       return
+ 
+     if icon is not self._chestnut_icon:
+diff --git a/openpilot/selfdrive/ui/sunnypilot/layouts/settings/models.py b/openpilot/selfdrive/ui/sunnypilot/layouts/settings/models.py
+index 3a152eb40e7105c63259e4f59c8633115fa5bf31..072d4fe1d7226f06353af05c5753cb5a39ff8536 100644
+--- a/openpilot/selfdrive/ui/sunnypilot/layouts/settings/models.py
++++ b/openpilot/selfdrive/ui/sunnypilot/layouts/settings/models.py
+@@ -9,7 +9,8 @@ import time
+ import raylib_nb as rl
+ 
+ from openpilot.cereal import custom
+-from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, resolve_bundle_by_ref
++from openpilot.sunnypilot.models.helpers import (ACTIVE_BUNDLE_KEYS, get_selected_bundle, get_ui_selected_bundle,
++                                                jetlink_big_catalog_active, resolve_bundle_by_ref)
+ from openpilot.common.constants import CV
+ from openpilot.selfdrive.ui.ui_state import device, ui_state
+ from openpilot.selfdrive.ui.sunnypilot.model_info import (big_model_state, bundles_for_source, carrying_model, default_model_name,
+@@ -185,7 +186,7 @@ class ModelsLayout(Widget):
+     for source, label in (("qcom", tr("small")), ("chestnut", tr("big"))):
+       if segments:
+         segments.append(("|", rl.GRAY, None, None))
+-      bundle = get_selected_bundle(ui_state.params, source)
++      bundle = get_ui_selected_bundle(ui_state.params, source)
+       name = bundle.internalName if bundle else default_model_name(source)
+       color = ON_COLOR if (source == carry_source and name == carry_internal) else rl.LIGHTGRAY
+       name = "● " + name
+@@ -267,7 +268,9 @@ class ModelsLayout(Widget):
+     selected_ref = self.model_dialog.selection_ref
+     self.model_dialog = None
+     if selected_ref == "Default":
+-      if self._selection_source in ACTIVE_BUNDLE_KEYS:
++      if self._selection_source == "chestnut" and jetlink_big_catalog_active():
++        ui_state.params.remove("Jetlink_BigModel")
++      elif self._selection_source in ACTIVE_BUNDLE_KEYS:
+         ui_state.params.remove(ACTIVE_BUNDLE_KEYS[self._selection_source])
+       return
+     if selected_bundle := self._resolve_selected_bundle(selected_ref):
+@@ -319,7 +322,7 @@ class ModelsLayout(Widget):
+ 
+   @staticmethod
+   def _slot_active_ref(source: str) -> str:
+-    bundle = get_selected_bundle(ui_state.params, source)
++    bundle = get_ui_selected_bundle(ui_state.params, source)
+     return bundle.ref if bundle else "Default"
+ 
+   def _update_state(self):
+@@ -358,7 +361,7 @@ class ModelsLayout(Widget):
+ 
+     carry_source, _, carry_display = carrying_model()
+     for item, item_source in ((self.small_model_item, "qcom"), (self.big_model_item, "chestnut")):
+-      bundle = get_selected_bundle(ui_state.params, item_source)
++      bundle = get_ui_selected_bundle(ui_state.params, item_source)
+       name = bundle.displayName if bundle else default_model_name(item_source)
+       color = ON_COLOR if (item_source == carry_source and name == carry_display) else style.ITEM_TEXT_VALUE_COLOR
+       item.action_item.set_value(name, color)
+diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3bacce206158cd435a055bee2469622e5e66e83d
+--- /dev/null
++++ b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink.py
+@@ -0,0 +1,78 @@
++"""Mici settings for Jetlink's supported USB transports."""
++import raylib_nb as rl
++
++from openpilot.selfdrive.ui.mici.widgets.button import BigMultiToggle
++from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import SettingToggle
++from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
++from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
++from openpilot.selfdrive.ui.ui_state import ui_state
++from openpilot.system.ui.lib.application import gui_app
++from openpilot.system.ui.lib.multilang import tr
++from openpilot.system.ui.widgets.scroller import NavScroller
++from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink_state import LINK_MODES, link_mode, status_lines
++
++
++LINK_PARAM = "JetlinkLink"
++STATUS_POLL_INTERVAL = 0.2
++
++
++class JetlinkLayoutMici(NavScroller):
++  def __init__(self):
++    super().__init__()
++    self._last_status_poll = -STATUS_POLL_INTERVAL
++    self._status_info = InfoLayoutMici(tr("status"), tr("unavailable"), tr("details"), tr("status unavailable"))
++    self._mode_toggle = BigMultiToggle(
++      tr("connection"), [tr(mode) for mode in LINK_MODES], select_callback=self._select_mode,
++      description=tr("Connect a Jetson, computer, or Android phone over USB, or an iPhone or iPad over USB."),
++    )
++    self._mode_toggle.set_value(tr(link_mode(ui_state.params.get(LINK_PARAM))))
++    def ios():
++      return ui_state.params.get(LINK_PARAM) == LINK_MODES.index("iOS")
++
++    def charge_allowed():
++      return ios() and ui_state.is_offroad() and ui_state.params.get("IsOffroad") is True and ui_state.params.get("IsEngaged") is False
++
++    charge = SettingToggle(tr("charge phone"), "JetlinkChargePhone", charge_allowed,
++                           tr("Reconnect the direct cable after changing this setting. Some phones may lose the link when charging."))
++    charge.set_visible(ios)
++    self._scroller.add_widgets([self._mode_toggle, self._status_info, charge])
++
++  def _select_mode(self, value: str):
++    if not ui_state.is_offroad() or ui_state.params.get("IsOffroad") is not True or ui_state.params.get_bool("IsEngaged"):
++      self._mode_toggle.set_value(tr(link_mode(ui_state.params.get(LINK_PARAM))))
++      return
++    selected = self._mode_toggle._options.index(value)
++    if 0 <= selected < len(LINK_MODES):
++      was_off = link_mode(ui_state.params.get(LINK_PARAM)) == "off"
++      ui_state.params.put(LINK_PARAM, selected)
++      if was_off and selected:
++        gui_app.push_widget(BigDialog(tr("USB power warning"), tr("Use harness or power\nport. No USB-C power.")))
++
++  def _update_state(self):
++    super()._update_state()
++    offroad = ui_state.is_offroad()
++    self._mode_toggle.set_enabled(offroad)
++    raw_mode = ui_state.params.get(LINK_PARAM)
++    saved_mode = link_mode(raw_mode)
++    if offroad and raw_mode != LINK_MODES.index(saved_mode):
++      # An unknown persisted value must never be allowed to select another transport.
++      ui_state.params.put(LINK_PARAM, 0)
++    self._mode_toggle.set_value(tr(saved_mode))
++
++    if not offroad:
++      return
++
++    now = rl.get_time()
++    if now - self._last_status_poll < STATUS_POLL_INTERVAL:
++      return
++    self._last_status_poll = now
++    try:
++      from openpilot.jetlink_adapter import hooks
++      status = hooks().status()
++    except Exception:
++      status = None
++    state, detail = status_lines(status)
++    self._status_info.subtext1.set_text(tr(state))
++    if detail in ("connected", "empty", "device", "waiting for USB host", "status unavailable"):
++      detail = tr(detail)
++    self._status_info.subtext2.set_text(detail)
+diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink_state.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink_state.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7982acc2aabcedf710d053675f5586ce3afc68e8
+--- /dev/null
++++ b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink_state.py
+@@ -0,0 +1,48 @@
++"""Pure Jetlink settings and onroad HUD state helpers."""
++
++from typing import TYPE_CHECKING
++
++if TYPE_CHECKING:
++  from jetlink.openpilot.status import Status
++
++LINK_MODES = ("off", "USB", "iOS")
++
++
++def link_mode(value: int | None) -> str:
++  """Return a panel mode, treating malformed or unsupported values as off."""
++  return LINK_MODES[value] if type(value) is int and 0 <= value < len(LINK_MODES) else LINK_MODES[0]
++
++
++def status_lines(status) -> tuple[str, str]:
++  """Build readable connection and progress lines from a hooks snapshot."""
++  if status is None:
++    return "unavailable", "status unavailable"
++
++  phase = getattr(status, "phase", "unavailable")
++  phases = ("off", "active", "waiting", "reconnecting", "failed", "preparing", "connecting", "prepared", "unavailable")
++  phase = phase if phase in phases else "unavailable"
++  port_state = getattr(status, "port_state", None)
++  progress = getattr(status, "progress", None)
++  detail = (progress or {}).get("msg") if isinstance(progress, dict) else None
++  if not detail:
++    detail = port_state if port_state in ("connected", "empty", "device") else "waiting for USB host"
++  return phase, str(detail)
++
++
++def onroad_icon(status: "Status | None", model_seen: bool, running_big: bool) -> str:
++  """Use the SDK's icon state and confirm active inference with modelV2."""
++  if status is None:
++    return "disconnected"
++  if status.reason:
++    return "failed"
++  if not status.enabled:
++    return "disconnected"
++
++  # The SDK sets active from its freshness-checked modeld runtime record.
++  active = status.active and model_seen and running_big
++  icon = status.icon(started=True, model_seen=model_seen, running_big=active, state=status.running or "none")
++  if icon == "active" and not active:
++    return "loading"
++  if icon == "waiting":
++    return "ready"
++  return icon if icon in ("active", "loading", "ready", "uncompiled", "failed") else "disconnected"
+diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py
+index 184b78cdb5c5b6a05d427d26ee3350314a7ad948..bfe19c20e7ddac4a83819efe9dea99dbce311109 100644
+--- a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py
++++ b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py
+@@ -10,12 +10,13 @@ import raylib_nb as rl
+ 
+ from openpilot.cereal import custom
+ from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
+-from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle
++from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_ui_selected_bundle, jetlink_big_catalog_active
+ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
+ from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
+ from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import SettingRange, SettingToggle
+ from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedPicker
+ from openpilot.common.constants import CV
++from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink import JetlinkLayoutMici
+ from openpilot.selfdrive.ui.ui_state import ui_state, device
+ from openpilot.selfdrive.ui.sunnypilot.model_info import (active_source, big_model_state, bundles_for_source, carrying_model,
+                                                            default_model_name, model_cache_size_mb, model_info, queued_name,
+@@ -34,13 +35,15 @@ def _model_info() -> tuple[str, str, str]:
+   state = big_model_state()
+   _, _, carry_display = carrying_model()
+   if carry_display is None:
+-    big = get_selected_bundle(ui_state.params, "chestnut")
++    big = get_ui_selected_bundle(ui_state.params, "chestnut")
+     carry_display = big.displayName if big else default_model_name("chestnut")
+   active_text = (carry_display or active_name).lower()
+   if state == 'failed':
+     return active_text, tr("big model"), tr("unavailable")
+   if state == 'loading':
+     return active_text, tr("big model"), tr("getting ready")
++  if source == "qcom" and jetlink_big_catalog_active():
++    return active_text, tr("Jetlink selection"), other_name
+   header = tr("small model") if source == "chestnut" else tr("big model")
+   return active_text, header, other_name.lower()
+ 
+@@ -136,6 +139,9 @@ class ModelsLayoutMici(NavScroller):
+     self.select_model_btn = BigButton(tr("select model"))
+     self.select_model_btn.set_click_callback(self._show_folders)
+ 
++    self.jetlink_btn = BigButton(tr("JetLink"))
++    self.jetlink_btn.set_click_callback(lambda: gui_app.push_widget(JetlinkLayoutMici()))
++
+     self.refresh_btn = BigButton(tr("refresh models"))
+     self.refresh_btn.set_click_callback(self._refresh_models)
+     self._refresh_start: float | None = None
+@@ -166,7 +172,7 @@ class ModelsLayoutMici(NavScroller):
+                                       allowed=lambda: ui_state.active_bundle is not None, suffix=lambda: " m",
+                                       description="Shift the model camera perspective left with positive values or right with negative values.")
+ 
+-    self.main_items = [self.current_model_info, self.select_model_btn, self.cancel_download_btn,
++    self.main_items = [self.current_model_info, self.select_model_btn, self.cancel_download_btn, self.jetlink_btn,
+                        self.refresh_btn, self.clear_cache_btn, self.blendful_toggle, self.lane_turn_toggle, self.lane_turn_range,
+                        self.delay_toggle, self.delay_range, self.delay_status, self.camera_offset]
+     self._scroller.add_widgets(self.main_items)
+@@ -198,7 +204,7 @@ class ModelsLayoutMici(NavScroller):
+     hardware_btns = []
+     active = active_source()
+     for source, label in (("qcom", tr("small models")), ("chestnut", tr("big models"))):
+-      bundle = get_selected_bundle(ui_state.params, source)
++      bundle = get_ui_selected_bundle(ui_state.params, source)
+       value = (bundle.internalName if bundle else default_model_name(source)).lower()
+       if source == active:
+         value += f" ({tr('active')})"
+@@ -243,7 +249,10 @@ class ModelsLayoutMici(NavScroller):
+     self._pop_to_main()
+ 
+   def _select_default(self, source):
+-    ui_state.params.remove(ACTIVE_BUNDLE_KEYS[source])
++    if source == "chestnut" and jetlink_big_catalog_active():
++      ui_state.params.remove("Jetlink_BigModel")
++    else:
++      ui_state.params.remove(ACTIVE_BUNDLE_KEYS[source])
+     self._pop_to_main()
+ 
+   def _confirm_clear_cache(self):
+diff --git a/openpilot/selfdrive/ui/sunnypilot/model_info.py b/openpilot/selfdrive/ui/sunnypilot/model_info.py
+index 3820e4daa9e41d631bd4ca8f0beb5de567dfda0f..9da57e71e927c8342bee6e0d803b8fbb86af0255 100644
+--- a/openpilot/selfdrive/ui/sunnypilot/model_info.py
++++ b/openpilot/selfdrive/ui/sunnypilot/model_info.py
+@@ -11,7 +11,8 @@ import time
+ from openpilot.common.hardware.hw import Paths
+ from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
+ from openpilot.sunnypilot.models.fetcher import get_cached_bundles
+-from openpilot.sunnypilot.models.helpers import get_active_source, get_selected_bundle, resolve_bundle_by_ref
++from openpilot.sunnypilot.models.helpers import (get_active_source, get_selected_bundle, get_ui_selected_bundle,
++                                                jetlink_big_catalog_active, resolve_bundle_by_ref)
+ from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL, DEFAULT_MODEL
+ 
+ 
+@@ -93,8 +94,8 @@ def model_info() -> tuple[str, str, str]:
+   would flash the wrong model."""
+   source = active_source()
+   other = "qcom" if source == "chestnut" else "chestnut"
+-  active_bundle = get_selected_bundle(ui_state.params, source)
+-  other_bundle = get_selected_bundle(ui_state.params, other)
++  active_bundle = get_ui_selected_bundle(ui_state.params, source)
++  other_bundle = get_ui_selected_bundle(ui_state.params, other)
+ 
+   active_name = active_bundle.displayName if active_bundle else default_model_name(source)
+   other_name = other_bundle.displayName if other_bundle else default_model_name(other)
+@@ -107,8 +108,10 @@ MODEL_SYNC_TIMEOUT = 20.0
+ 
+ 
+ def refresh_model_list() -> None:
+-  # zeroing the sync keys makes the manager refetch each manifest on its next tick
+-  for key in MODEL_SYNC_KEYS:
++  # Refresh only the active big-model catalog, leaving the native chestnut
++  # cache and selection untouched while Jetlink owns the list.
++  keys = ("ModelManager_LastSyncTime", "Jetlink_ModelLastSyncTime") if jetlink_big_catalog_active() else MODEL_SYNC_KEYS
++  for key in keys:
+     ui_state.params.put(key, 0)
+ 
+ 
+@@ -117,4 +120,5 @@ def refresh_in_progress(started_at: float | None) -> bool:
+   sync keys, so the spinner is bounded by MODEL_SYNC_TIMEOUT rather than sticking."""
+   if started_at is None or time.monotonic() - started_at > MODEL_SYNC_TIMEOUT:
+     return False
+-  return not all(ui_state.params.get(key) for key in MODEL_SYNC_KEYS)
++  keys = ("ModelManager_LastSyncTime", "Jetlink_ModelLastSyncTime") if jetlink_big_catalog_active() else MODEL_SYNC_KEYS
++  return not all(ui_state.params.get(key) for key in keys)
+diff --git a/openpilot/selfdrive/ui/tests/test_jetlink_ui.py b/openpilot/selfdrive/ui/tests/test_jetlink_ui.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..23f8b80b43647b3cf40ebab8ba3664e2ad1b5679
+--- /dev/null
++++ b/openpilot/selfdrive/ui/tests/test_jetlink_ui.py
+@@ -0,0 +1,41 @@
++import unittest
++from types import SimpleNamespace
++
++from jetlink.openpilot.status import Status
++from openpilot.selfdrive.ui.sunnypilot.mici.layouts.jetlink_state import link_mode, onroad_icon, status_lines
++
++
++ONLINE = Status(enabled=True, mode="usb", transport="USB", present=True, port="host", ready=True, reason=None, progress=None,
++                model=None, default_model=None)
++
++
++class TestJetlinkPanelState(unittest.TestCase):
++  def test_link_mode_fails_closed_for_unknown_values(self):
++    self.assertEqual([link_mode(value) for value in (0, 1, 2)], ["off", "USB", "iOS"])
++    self.assertEqual(link_mode(None), "off")
++    self.assertEqual(link_mode(True), "off")
++    self.assertEqual(link_mode(-1), "off")
++    self.assertEqual(link_mode(3), "off")
++
++  def test_status_lines_show_phase_progress_and_port_state(self):
++    status = SimpleNamespace(phase="preparing", progress={"msg": "building model"}, port_state="connected")
++    self.assertEqual(status_lines(status), ("preparing", "building model"))
++
++    status = SimpleNamespace(phase="future-phase", progress=None, port_state="empty")
++    self.assertEqual(status_lines(status), ("unavailable", "empty"))
++
++  def test_onroad_icon_requires_runtime_and_current_big_model_stream_for_active(self):
++    running = ONLINE._replace(running="running", active=True)
++    self.assertEqual(onroad_icon(running, model_seen=True, running_big=True), "active")
++    self.assertEqual(onroad_icon(running, model_seen=True, running_big=False), "loading")
++    self.assertEqual(onroad_icon(running, model_seen=False, running_big=True), "loading")
++    self.assertEqual(onroad_icon(running._replace(active=False), model_seen=True, running_big=True), "loading")
++
++  def test_onroad_icon_uses_sdk_connection_states(self):
++    for status, icon in ((None, "disconnected"), (ONLINE._replace(enabled=False), "disconnected"),
++                         (ONLINE._replace(present=False), "disconnected"),
++                         (ONLINE._replace(running="joining"), "loading"), (ONLINE._replace(running="retrying"), "loading"),
++                         (ONLINE._replace(running="ready"), "ready"), (ONLINE._replace(ready=False), "uncompiled"),
++                         (ONLINE._replace(enabled=False, reason="unavailable"), "failed")):
++      with self.subTest(status=status):
++        self.assertEqual(onroad_icon(status, model_seen=True, running_big=False), icon)
+diff --git a/openpilot/selfdrive/ui/ui_state.py b/openpilot/selfdrive/ui/ui_state.py
+index 6a2828f39258295252a0ba4466b60e358f452d95..972755c037ffc6f4e6983bbdf24660ee0a26463e 100644
+--- a/openpilot/selfdrive/ui/ui_state.py
++++ b/openpilot/selfdrive/ui/ui_state.py
+@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.lib.prime_state import PrimeState
+ from openpilot.selfdrive.ui.lib.notifications import Notifications
+ from openpilot.system.ui.lib.application import gui_app
+ from openpilot.common.hardware import HARDWARE, PC
++from openpilot import jetlink_adapter
+ from openpilot.common.hardware.usb import cable_connected, get_usb_state, is_chestnut_usb_id, usb_host_connected
+ from openpilot.selfdrive.modeld.helpers import chestnut_compiled
+ from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
+@@ -225,7 +226,8 @@ class UIState(UIStateSP):
+       if self.started:
+         self._started_frame = self.sm.frame
+         self.started_time = time.monotonic()
+-        self.chestnut_present = self.sm["deviceState"].chestnutPresent or (self.chestnut_compiled and self.usb_connected and not usb_host_connected())
++        cable_only = self.chestnut_compiled and self.usb_connected and not jetlink_adapter.link_on() and not usb_host_connected()
++        self.chestnut_present = self.sm["deviceState"].chestnutPresent or cable_only
+ 
+       for callback in self._offroad_transition_callbacks:
+         callback()
+diff --git a/openpilot/sunnypilot/modeld_v2/modeld.py b/openpilot/sunnypilot/modeld_v2/modeld.py
+index 0b39954f6c1a289acd389b20fa3be3e2de3cedc1..6897033de31e7b662ed129295bb7da072f1b17da 100755
+--- a/openpilot/sunnypilot/modeld_v2/modeld.py
++++ b/openpilot/sunnypilot/modeld_v2/modeld.py
+@@ -18,6 +18,7 @@ import time
+ from setproctitle import setproctitle
+ 
+ import openpilot.cereal.messaging as messaging
++from openpilot import jetlink_adapter
+ from openpilot.common.hardware import COMMA_HARDWARE
+ from openpilot.selfdrive.modeld.helpers import chestnut_present, wait_for_chestnut
+ from openpilot.cereal import log
+@@ -267,7 +268,8 @@ def main(demo=False):
+   cloudlog.bind(daemon=PROCESS_NAME)
+   setproctitle(PROCESS_NAME)
+ 
+-  CHESTNUT = _find_driving_pkl(get_active_bundle(chestnut=True)) is not None and (chestnut_present() or cable_connected())
++  HOOKS = jetlink_adapter.hooks()
++  CHESTNUT = _find_driving_pkl(get_active_bundle(chestnut=True)) is not None and (chestnut_present() or (cable_connected() and not jetlink_adapter.link_on()))
+   if CHESTNUT:
+     from tinygrad.runtime.ops_amd import AMDDevice
+     AMDDevice.wait_timeout_ms = 3000
+@@ -337,6 +339,9 @@ def main(demo=False):
+   assert model is not None
+   cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
+ 
++  if not CHESTNUT and jetlink_adapter.link_on() and jetlink_adapter.compatible_bundle(model) and HOOKS.prepare(CHESTNUT):
++    model = HOOKS.attach(model, small_model, cam_w, cam_h)
++  joined = not CHESTNUT and model is not small_model
+   config_realtime_process(7, 54)
+ 
+   # messaging
+@@ -426,7 +431,8 @@ def main(demo=False):
+       model.PLANPLUS_CONTROL = params.get("PlanplusControl", return_default=True)
+       camera_offset_helper.load_offset(params)
+       blendful_enabled = params.get_bool("Blendful")
+-    lat_delay = model.lat_delay + model.LAT_SMOOTH_SECONDS
++    action_model = small_model if joined and small_model is not None else model
++    lat_delay = model.lat_delay + action_model.LAT_SMOOTH_SECONDS
+     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
+       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
+       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
+@@ -453,6 +459,7 @@ def main(demo=False):
+     run_count = run_count + 1
+ 
+     frame_drop_ratio = frames_dropped / (1 + frames_dropped)
++    model.frame_drop_ratio = frame_drop_ratio
+ 
+     bufs = {name: buf_extra if 'big' in name else buf_main for name in model.vision_input_names}
+     transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
+@@ -471,7 +478,7 @@ def main(demo=False):
+     if 'lateral_control_params' in model.numpy_inputs:
+       inputs['lateral_control_params'] = np.array([v_ego, lat_delay], dtype=np.float32)
+ 
+-    if 'action_t' in model.numpy_inputs:
++    if joined or 'action_t' in model.numpy_inputs:
+       inputs['action_t'] = np.array([lat_action_t, long_action_t], dtype=np.float32)
+ 
+     if 'speed_limit' in model.numpy_inputs:
+@@ -482,6 +489,8 @@ def main(demo=False):
+       send_chestnut = (chestnut_state is not None and
+                        run_count % round(model.constants.MODEL_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
+       model_output = model.run(bufs, transforms, inputs, chestnut_state.send if send_chestnut else None)
++      if HOOKS.handed_over(model):
++        run_count = 0
+     except Exception:
+       if not model.chestnut:
+         raise
+@@ -505,8 +514,9 @@ def main(demo=False):
+       if not sm['carControl'].latActive:
+         prev_action.desiredCurvature = sm['controlsState'].curvature
+       blendful_active = desire == log.Desire.none and DH.lane_change_state == log.LaneChangeState.off
+-      action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
+-                                           partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled))
++      # Keep the selected bundle's action conversion and Blendful on both sides of a handover.
++      action = action_model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
++                                                  partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled))
+       prev_action = action
+       fill_model_msg(drivingdata_send, modelv2_send, model_output, action,
+                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
+diff --git a/openpilot/sunnypilot/modeld_v2/modeld_base.py b/openpilot/sunnypilot/modeld_v2/modeld_base.py
+index ba57659b09b276d670c25b16857095d68acfcae6..dd7f8c747872e304dd5628470f90255823e3e39c 100644
+--- a/openpilot/sunnypilot/modeld_v2/modeld_base.py
++++ b/openpilot/sunnypilot/modeld_v2/modeld_base.py
+@@ -8,5 +8,7 @@ from openpilot.common.params import Params
+ 
+ 
+ class ModelStateBase:
++  frame_drop_ratio: float
++
+   def __init__(self):
+     self.lat_delay = Params().get("LagdValueCache", return_default=True)
+diff --git a/openpilot/sunnypilot/models/fetcher.py b/openpilot/sunnypilot/models/fetcher.py
+index bcadd825d7208770f24f78a61555a4e798639101..901362dc474fb60c25baa113d11ce888a13970b1 100644
+--- a/openpilot/sunnypilot/models/fetcher.py
++++ b/openpilot/sunnypilot/models/fetcher.py
+@@ -10,7 +10,7 @@ import requests
+ from requests.exceptions import (SSLError, RequestException, HTTPError)
+ from openpilot.common.params import Params
+ from openpilot.common.swaglog import cloudlog
+-from openpilot.sunnypilot.models.helpers import is_bundle_version_compatible
++from openpilot.sunnypilot.models.helpers import REQUIRED_JSON_VERSION, is_bundle_version_compatible
+ from openpilot.cereal import custom
+ 
+ 
+@@ -76,11 +76,12 @@ class ModelParser:
+ class ModelCache:
+   """Handles caching of model data to avoid frequent remote fetches"""
+ 
+-  def __init__(self, params: Params, cache_timeout: int = int(3600 * 1e9), suffix: str = ""):
++  def __init__(self, params: Params, cache_timeout: int = int(3600 * 1e9), suffix: str = "",
++               cache_key: str | None = None, last_sync_key: str | None = None):
+     self.params = params
+     self.cache_timeout = cache_timeout
+-    self._LAST_SYNC_KEY = f"ModelManager_LastSyncTime{suffix}"
+-    self._CACHE_KEY = f"ModelManager_ModelsCache{suffix}"
++    self._LAST_SYNC_KEY = last_sync_key or f"ModelManager_LastSyncTime{suffix}"
++    self._CACHE_KEY = cache_key or f"ModelManager_ModelsCache{suffix}"
+ 
+   def _is_expired(self) -> bool:
+     """Checks if the cache has expired"""
+@@ -127,12 +128,58 @@ class ModelFetcher:
+       source: ModelCache(params, suffix=suffix)
+       for source, (_, suffix) in self.MODEL_SOURCES.items()
+     }
++    self.jetlink_model_cache = ModelCache(params, cache_key="Jetlink_ModelCache", last_sync_key="Jetlink_ModelLastSyncTime")
+     self._refetched: set[str] = set()
+     self.params.put("ModelManager_ActiveJson", {
+       "qcom": self.MODEL_URL,
+       "chestnut": self.MODEL_URL_CHESTNUT,
+     }, block=True)
+ 
++  @staticmethod
++  def _jetlink_hooks():
++    """Return the optional Jetlink hooks without making it a model-manager dependency."""
++    try:
++      from openpilot.jetlink_adapter import hooks
++      return hooks()
++    except (ImportError, AttributeError):
++      return None
++
++  def lists_jetlink_big_models(self) -> bool:
++    """Whether Jetlink owns the big-model catalog for the current hardware."""
++    hooks = self._jetlink_hooks()
++    try:
++      return bool(hooks and hooks.lists_big_models())
++    except Exception as e:
++      cloudlog.warning(f"Jetlink big-model catalog unavailable: {e}")
++      return False
++
++  def jetlink_enabled(self) -> bool:
++    hooks = self._jetlink_hooks()
++    try:
++      from openpilot.jetlink_adapter import link_on
++      return bool(hooks and link_on())
++    except Exception:
++      return False
++
++  def _jetlink_big_bundles(self) -> list[custom.ModelManagerSP.ModelBundle] | None:
++    hooks = self._jetlink_hooks()
++    try:
++      if hooks is None or not hooks.lists_big_models():
++        return None
++      catalog = hooks.big_catalog(REQUIRED_JSON_VERSION)
++      if catalog is None:
++        return None
++      bundles = self.model_parser.parse_models(catalog)
++      # An empty/invalid catalog is not evidence that the user's existing list
++      # should be discarded. Keep the last useful catalog instead.
++      if not bundles:
++        return None
++      self.jetlink_model_cache.set(catalog)
++      return bundles
++    except Exception as e:
++      cloudlog.warning(f"Jetlink big-model catalog unavailable: {e}")
++      return None
++
+   @staticmethod
+   def active_source(chestnut_present: bool) -> str:
+     return "chestnut" if chestnut_present else "qcom"
+@@ -183,6 +230,27 @@ class ModelFetcher:
+       cloudlog.warning(f"Unknown model source: {source}")
+       return []
+ 
++    # With Jetlink enabled and no chestnut fitted, its index replaces only the
++    # big-model picker cache. A failed refresh keeps that separate stale cache.
++    if source == "chestnut" and self.jetlink_enabled() and self.lists_jetlink_big_models():
++      cached_data, is_expired = self.jetlink_model_cache.get()
++      if cached_data and not is_expired:
++        try:
++          cached = self.model_parser.parse_models(cached_data)
++          if cached:
++            return cached
++        except Exception as e:
++          cloudlog.warning(f"Failed to parse cached Jetlink model catalog: {e}")
++      if bundles := self._jetlink_big_bundles():
++        return bundles
++      try:
++        cached = self.model_parser.parse_models(cached_data)
++        if cached:
++          return cached
++      except Exception:
++        pass
++      return []
++
+     cached_data, is_expired = self.model_caches[source].get()
+ 
+     if cached_data and not is_expired:
+@@ -223,6 +291,18 @@ def get_cached_bundles(params: Params, source: str) -> list[custom.ModelManagerS
+   if source not in ModelFetcher.MODEL_SOURCES:
+     cloudlog.warning(f"Unknown model source: {source}")
+     return []
++  if source == "chestnut":
++    hooks = ModelFetcher._jetlink_hooks()
++    try:
++      from openpilot.jetlink_adapter import link_on
++      if hooks is not None and link_on() and hooks.lists_big_models():
++        cached_data = params.get("Jetlink_ModelCache")
++        if cached_data:
++          parsed = ModelParser.parse_models(cached_data)
++          if parsed:
++            return parsed
++    except Exception as e:
++      cloudlog.warning(f"Failed to read Jetlink model catalog: {e}")
+   _, suffix = ModelFetcher.MODEL_SOURCES[source]
+   cached_data = params.get(f"ModelManager_ModelsCache{suffix}")
+   if not cached_data:
+diff --git a/openpilot/sunnypilot/models/helpers.py b/openpilot/sunnypilot/models/helpers.py
+index 4445afc99c9101073b1de1dc14a33772802fd735..6116fc33fb144160c277045e176f00084b1b1536 100644
+--- a/openpilot/sunnypilot/models/helpers.py
++++ b/openpilot/sunnypilot/models/helpers.py
+@@ -112,6 +112,37 @@ def get_selected_bundle(params: Params | None = None, source: str = "qcom") -> "
+   return _parse_active_bundle(params.get(ACTIVE_BUNDLE_KEYS[source]))
+ 
+ 
++def jetlink_big_catalog_active() -> bool:
++  """Whether Jetlink is enabled and currently supplies the big-model list."""
++  try:
++    from openpilot.jetlink_adapter import hooks, link_on
++    return bool(link_on() and hooks().lists_big_models())
++  except Exception:
++    return False
++
++
++def get_ui_selected_bundle(params: Params | None = None, source: str = "qcom") -> "custom.ModelManagerSP.ModelBundle | None":
++  """Get the picker selection, keeping Jetlink's big-model choice separate."""
++  params = params or Params()
++  if source == "chestnut" and jetlink_big_catalog_active():
++    raw = params.get("Jetlink_BigModel")
++    ref = raw.get("ref") if isinstance(raw, dict) else None
++    if isinstance(ref, str) and ref:
++      from openpilot.sunnypilot.models.fetcher import get_cached_bundles
++      if bundle := next((bundle for bundle in get_cached_bundles(params, "chestnut") if bundle.ref == ref), None):
++        return bundle
++      # A failed catalog refresh must not make a still-persisted Jetlink pick
++      # look like an implicit reset to Default.
++      bundle = custom.ModelManagerSP.ModelBundle.new_message()
++      bundle.ref = ref
++      bundle.internalName = str(raw.get("displayName") or ref[:10])
++      bundle.displayName = str(raw.get("displayName") or ref[:10])
++      bundle.minimumSelectorVersion = REQUIRED_JSON_VERSION
++      return bundle
++    return None
++  return get_selected_bundle(params, source)
++
++
+ def get_active_source(chestnut: bool | None = None, chestnut_active: bool | None = None,
+                       chestnut_loading: bool | None = None, offroad: bool | None = None) -> str:
+   if chestnut is None:
+diff --git a/openpilot/sunnypilot/models/manager.py b/openpilot/sunnypilot/models/manager.py
+index 6a332e67cbb922cd70aefb22d1e54d53e8eaa02b..0a257149b4bb526a58d4fc178322df3315f15f98 100644
+--- a/openpilot/sunnypilot/models/manager.py
++++ b/openpilot/sunnypilot/models/manager.py
+@@ -447,7 +447,13 @@ class ModelManagerSP:
+       model_to_download, source = resolved
+       self._download_ref = ref_to_download
+       try:
+-        self.download(model_to_download, Paths.model_root(), source)
++        if source == "chestnut" and not model_to_download.models:
++          # The SDK's entries have no native artifacts. A mode change must never
++          # turn a queued Jetlink pick into an empty native download.
++          if self.model_fetcher.jetlink_enabled() and self.model_fetcher.lists_jetlink_big_models():
++            self.params.put("Jetlink_BigModel", {"ref": model_to_download.ref, "displayName": model_to_download.displayName}, block=True)
++        else:
++          self.download(model_to_download, Paths.model_root(), source)
+       except DownloadCancelled:
+         self.selected_bundle = None
+       except Exception as e:
+@@ -457,6 +463,39 @@ class ModelManagerSP:
+       finally:
+         self._release_download_ref()
+ 
++  def _preserve_jetlink_big_selection(self) -> dict[str, list[custom.ModelManagerSP.ModelBundle]]:
++    """Reconcile Jetlink's independent pick and preserve native chestnut picks."""
++    validation_bundles = dict(self.source_models)
++    if not self.model_fetcher.jetlink_enabled() or not self.model_fetcher.lists_jetlink_big_models():
++      return validation_bundles
++
++    # The native sunny/chestnut selection survives while Jetlink is enabled,
++    # even though its catalog is currently displayed in the big-model picker.
++    native_bundle = get_selected_bundle(self.params, "chestnut")
++    if native_bundle is not None:
++      validation_bundles["chestnut"] = [bundle for bundle in validation_bundles.get("chestnut", [])
++                                         if bundle.ref != native_bundle.ref] + [native_bundle]
++
++    raw = self.params.get("Jetlink_BigModel")
++    old_ref = raw.get("ref") if isinstance(raw, dict) else None
++    if not isinstance(old_ref, str) or not old_ref:
++      return validation_bundles
++
++    candidates = self.source_models.get("chestnut", [])
++    if any(bundle.ref == old_ref for bundle in candidates):
++      return validation_bundles
++
++    hooks = self.model_fetcher._jetlink_hooks()
++    try:
++      listed_ref = hooks.listed_ref(old_ref) if hooks is not None else None
++    except Exception as e:
++      cloudlog.warning(f"Could not reconcile Jetlink model ref {old_ref}: {e}")
++      listed_ref = None
++
++    if listed_ref and (bundle := next((b for b in candidates if b.ref == listed_ref), None)):
++      self.params.put("Jetlink_BigModel", {"ref": bundle.ref, "displayName": bundle.displayName}, block=True)
++    return validation_bundles
++
+   def main_thread(self) -> None:
+     """Main thread for model management"""
+     rk = Ratekeeper(1, print_delay_threshold=None)
+@@ -467,7 +506,7 @@ class ModelManagerSP:
+         self.chestnut_present = self.sm['deviceState'].chestnutPresent
+         self.source_models = {source: self.model_fetcher.get_bundles_for_source(source) for source in ModelFetcher.MODEL_SOURCES}
+         self.available_models = self.source_models[ModelFetcher.active_source(self.chestnut_present)]
+-        validate_active_bundles(self.params, self.source_models)
++        validate_active_bundles(self.params, self._preserve_jetlink_big_selection())
+         self.active_bundle = get_active_bundle(self.params, chestnut=self.chestnut_present)
+ 
+         if get_selected_bundle(self.params, "chestnut") is not None and get_selected_bundle(self.params, "qcom") is None:
+diff --git a/openpilot/sunnypilot/models/tests/test_manager_download.py b/openpilot/sunnypilot/models/tests/test_manager_download.py
+index 558a3079b78ce86e7c60ac4bf6d3c1b20e912baf..c70f94327555dcc3c46c20f8f3a30383c46ee39e 100644
+--- a/openpilot/sunnypilot/models/tests/test_manager_download.py
++++ b/openpilot/sunnypilot/models/tests/test_manager_download.py
+@@ -28,7 +28,7 @@ from unittest import mock
+ from openpilot.cereal import custom
+ from openpilot.common.test import OpenpilotTestCase
+ from openpilot.sunnypilot.models import manager as manager_module
+-from openpilot.sunnypilot.models.fetcher import ModelFetcher, get_cached_bundles
++from openpilot.sunnypilot.models.fetcher import ModelFetcher, ModelParser, get_cached_bundles
+ from openpilot.sunnypilot.models import helpers
+ from openpilot.sunnypilot.models.helpers import (ACTIVE_BUNDLE_KEYS, get_active_bundle, get_active_source, get_selected_bundle,
+                                                   resolve_bundle_by_ref, validate_active_bundles)
+@@ -171,6 +171,10 @@ class ManagerDownloadTestBase(OpenpilotTestCase):
+     self.params = self.manager.params = mock.MagicMock()
+     self.params.get.return_value = b'0'  # not cancelled
+     self.manager._download_ref = b'0'
++    self.fetcher = self.manager.model_fetcher = mock.MagicMock()
++    self.fetcher.lists_jetlink_big_models.return_value = False
++    self.fetcher.jetlink_enabled.return_value = False
++    self.fetcher._jetlink_hooks.return_value = None
+     self.pm = self.manager.pm = mock.MagicMock()
+     self.pm.send.side_effect = self._record_progress
+     self.manager.selected_bundle = None
+@@ -274,6 +278,25 @@ class ManagerDownloadTestBase(OpenpilotTestCase):
+ 
+ 
+ class TestManagerDownload(ManagerDownloadTestBase):
++  def test_jetlink_catalog_selection_updates_slot_without_downloading(self):
++    bundle = ModelParser.parse_models({"bundles": [{
++      **manifest_bundle("remote", "remote-ref", is_big=True), "models": [],
++    }]})[0]
++    self.manager.source_models = {"qcom": [], "chestnut": [bundle]}
++    self.fetcher.lists_jetlink_big_models.return_value = True
++    self.fetcher.jetlink_enabled.return_value = True
++    self.manager.params, store = self._make_params_with_store()
++    self.params = self.manager.params
++    store["ModelManager_DownloadRef"] = "remote-ref"
++    store["ModelManager_ActiveBundleChestnut"] = {"ref": "native-ref"}
++    assert resolve_bundle_by_ref("remote-ref", self.manager.source_models) is not None
++    with mock.patch.object(self.manager, "download", side_effect=AssertionError("Jetlink models are not downloaded by the model manager")):
++      self.manager._process_download_requests()
++    self.fetcher.jetlink_enabled.assert_called_once_with()
++    assert store["Jetlink_BigModel"] == {"ref": "remote-ref", "displayName": "REMOTE"}
++    assert store["ModelManager_ActiveBundleChestnut"] == {"ref": "native-ref"}
++    assert store["ModelManager_DownloadRef"] is None
++
+   def test_download(self):
+     artifact = self.download_file()
+     assert self.read_path() == WHOLE_BODY
+@@ -622,6 +645,46 @@ class TestModelFetcher(OpenpilotTestCase):
+       assert [bundle.ref for bundle in fetcher.get_bundles_for_source("qcom")] == ["aaa"]
+       assert [bundle.ref for bundle in fetcher.get_bundles_for_source("chestnut")] == ["bbb"]
+ 
++  def test_jetlink_catalog_replaces_big_catalog_and_is_cached(self):
++    fetcher = ModelFetcher(manifest_params({"bundles": []}))
++    hooks = mock.MagicMock()
++    hooks.lists_big_models.return_value = True
++    catalog = {"bundles": [{**manifest_bundle("remote", "remote-ref", is_big=True), "models": []}]}
++    hooks.big_catalog.return_value = catalog
++    with mock.patch.object(fetcher, "_jetlink_hooks", return_value=hooks), \
++         mock.patch.object(fetcher, "jetlink_enabled", return_value=True), \
++         mock.patch.object(fetcher.jetlink_model_cache, "set") as cache_set, \
++         mock.patch.object(fetcher, "_fetch_and_cache_models", side_effect=AssertionError("should use Jetlink catalog")):
++      bundles = fetcher.get_bundles_for_source("chestnut")
++    assert [bundle.ref for bundle in bundles] == ["remote-ref"]
++    cache_set.assert_called_once_with(catalog)
++    hooks.big_catalog.assert_called_once_with(helpers.REQUIRED_JSON_VERSION)
++
++  def test_jetlink_mode_off_keeps_native_catalog_and_cache(self):
++    fetcher = ModelFetcher(manifest_params({"bundles": [manifest_bundle("small", "aaa")] }))
++    hooks = mock.MagicMock()
++    hooks.lists_big_models.return_value = True
++    with mock.patch.object(fetcher, "_jetlink_hooks", return_value=hooks), \
++         mock.patch.object(fetcher, "jetlink_enabled", return_value=False), \
++         mock.patch.object(fetcher.jetlink_model_cache, "get", side_effect=AssertionError("Jetlink cache used while off")), \
++         mock.patch.object(fetcher.jetlink_model_cache, "set", side_effect=AssertionError("Jetlink cache changed while off")):
++      assert [bundle.ref for bundle in fetcher.get_bundles_for_source("chestnut")] == ["bbb"]
++    hooks.big_catalog.assert_not_called()
++
++  def test_jetlink_catalog_failure_keeps_cached_big_catalog(self):
++    params = mock.MagicMock()
++    params.get.side_effect = {"Jetlink_ModelCache": {"bundles": [{
++      **manifest_bundle("remote", "remote-ref", is_big=True), "models": [],
++    }]}}.get
++    fetcher = ModelFetcher(params)
++    hooks = mock.MagicMock()
++    hooks.lists_big_models.return_value = True
++    hooks.big_catalog.return_value = None
++    with mock.patch.object(fetcher, "_jetlink_hooks", return_value=hooks), \
++         mock.patch.object(fetcher, "jetlink_enabled", return_value=True), \
++         mock.patch.object(fetcher, "_fetch_and_cache_models", side_effect=AssertionError("must keep cached catalog")):
++      assert [bundle.ref for bundle in fetcher.get_bundles_for_source("chestnut")] == ["remote-ref"]
++
+   def test_unusable_cache_is_refetched(self):
+     stale = {**manifest_bundle("small", "aaa"), "minimum_selector_version": "16"}  # parses to zero valid bundles
+     corrupt = {"short_name": "broken"}  # missing required fields
+diff --git a/openpilot/sunnypilot/selfdrive/selfdrived/events.py b/openpilot/sunnypilot/selfdrive/selfdrived/events.py
+index aee262783432fe969a082df8a7df956bf4dedbb8..241f3f0291945e0f97564e694eb86621b1021acc 100644
+--- a/openpilot/sunnypilot/selfdrive/selfdrived/events.py
++++ b/openpilot/sunnypilot/selfdrive/selfdrived/events.py
+@@ -249,6 +249,20 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
+       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 0.1),
+   },
+ 
++  EventNameSP.jetlinkReady: {
++    ET.PERMANENT: Alert(
++      "Jetlink Ready", "Switches when disengaged",
++      AlertStatus.normal, AlertSize.mid,
++      Priority.LOW, VisualAlert.none, AudibleAlert.none, 0.2),
++  },
++
++  EventNameSP.jetlinkLost: {
++    ET.PERMANENT: Alert(
++      "Jetlink Unavailable", "Using local model",
++      AlertStatus.userPrompt, AlertSize.mid,
++      Priority.MID, VisualAlert.none, AudibleAlert.prompt, 0.2),
++  },
++
+   EventNameSP.bigModelReady: {
+     ET.PERMANENT: Alert(
+       "Big Model Ready",
+diff --git a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+index 494a0426c423345585bf6399385d5d15e152a9cc..142df0b7cad71a2e32bb209fef4b39e4425c61bd 100755
+--- a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
+@@ -210,12 +210,13 @@ def device_schema():
+ 
+ def readable_settings() -> set[str]:
+   keys = collect_all_keys(generate_schema()) - EXCLUDED_SETTINGS
+-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink"))}
++  # Only connection and iOS charging preferences are public. Other Jetlink keys contain internal state.
++  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
+ 
+ 
+ def writable_settings() -> set[str]:
+   keys = setting_definitions(generate_schema()).keys() - BLOCKED_PARAMS
+-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink"))}
++  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
+ 
+ 
+ def decode_setting(value: str, compression: bool) -> bytes:
+@@ -311,7 +312,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
+ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
+   definitions = setting_definitions(device_schema())
+   allowed = {key for key in definitions if key not in BLOCKED_PARAMS
+-             and (not key.startswith(("Jetlink", "Offroad_Jetlink")))}
++             and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone"))}
+   saved = False
+   for key, value in params_to_update.items():
+     # Never accept arbitrary parameter names, internal state or credentials.
+@@ -342,6 +343,19 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
+             params.put(key, delay, block=True)
+             saved = True
+         continue
++      if key in ("JetlinkLink", "JetlinkChargePhone"):
++        if (params.get("IsOffroad") is not True or params.get_bool("IsEngaged")
++            or not capabilities["jetlink_available"]):
++          continue
++        if key == "JetlinkChargePhone":
++          if params.get("JetlinkLink") == 2 and raw_value.lower() in (b"0", b"1", b"true", b"false"):
++            params.put_bool(key, raw_value.lower() in (b"1", b"true"), block=True)
++            saved = True
++          continue
++        if raw_value in (b"0", b"1", b"2"):
++          params.put(key, int(raw_value), block=True)
++          saved = True
++        continue
+       if key in ("RecordFront", "RecordAudio"):
+         if params.get("IsOffroad") is None or params.get_bool("IsEngaged"):
+           continue
+diff --git a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+index 6b3c581e9e10c65ee4ed2a57b44b5f0e278ede20..13365c5cc8fcbc2ae4749854f089f09a1bab0009 100644
+--- a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
++++ b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
+@@ -17,7 +17,7 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
+     self.saved_params = []
+     self.capabilities_patch = patch.object(sunnylinkd, "generate_capabilities", return_value={
+       "hyundai_steering_angle_source_available": True,
+-      "brand": "hyundai", "torque_allowed": True,
++      "jetlink_available": True, "brand": "hyundai", "torque_allowed": True,
+     })
+     self.capabilities_patch.start()
+ 
+@@ -113,6 +113,59 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
+         assert options[1]["value"] == (45 if metric else 48)
+         assert options[1]["label"] == ("45 km/h" if metric else "30 mph")
+ 
++  def test_real_settings_roundtrip(self):
++    import json
++    device = sunnylinkd.Params()
++    with patch.object(sunnylinkd, "params", device):
++      device.put_bool("IsOffroad", True, block=True)
++      device.put_bool("IsEngaged", False, block=True)
++      device.put_bool("ShowAdvancedControls", True, block=True)
++      device.put_bool("AlwaysOnDMLock", True, block=True)
++      device.put_bool("AlwaysOnDM", True, block=True)
++      settings = {"LagdToggle": "False", "LagdToggleDelay": "0.25", "JetlinkLink": "2", "NarupilotSteeringAngleSource": "MDPS"}
++      sunnylinkd.saveParams({k: base64.b64encode(gzip.compress(v.encode())).decode() for k, v in settings.items()}, compression=True)
++      assert device.get("LagdToggle") is False
++      assert abs(device.get("LagdToggleDelay") - 0.25) < 1e-6
++      reply = sunnylinkd.getParams(list(settings))
++      assert isinstance(reply, dict)
++      assert {k: base64.b64decode(reply[k]).decode() for k in settings} == settings
++      metadata = json.loads(gzip.decompress(base64.b64decode(sunnylinkd.getParamsMetadata())))
++      assert metadata["capabilities"]["jetlink_available"]
++      assert set(settings) <= sunnylinkd.writable_settings()
++      sunnylinkd.saveParams({"JetlinkChargePhone": "MQ=="})
++      assert device.get_bool("JetlinkChargePhone")
++      device.put("JetlinkLink", 1, block=True)
++      sunnylinkd.saveParams({"JetlinkChargePhone": "MA=="})
++      assert device.get_bool("JetlinkChargePhone")
++      device.put("JetlinkLink", 2, block=True)
++      version = device.get("ParamsVersion")
++      assert version is not None and version >= 2
++      device.put_bool("IsOffroad", False, block=True)
++      sunnylinkd.saveParams({"AlwaysOnDM": "MA==", "JetlinkLink": "MQ==", "LagdToggleDelay": "MC41MQ=="})
++      assert device.get_bool("AlwaysOnDM")
++      assert device.get("JetlinkLink") == 2
++      assert device.get("ParamsVersion") == version
++
++  def test_jetlink_mode_is_validated_on_device(self):
++    for offroad, engaged, available, raw, expected in (
++      (True, False, True, b"0", True), (True, False, True, b"1", True),
++      (True, False, True, b"2", True), (True, False, True, b"3", False),
++      (True, False, True, b"01", False), (False, False, True, b"1", False),
++      (None, False, True, b"1", False), (True, True, True, b"1", False),
++      (True, False, False, b"1", False),
++    ):
++      device = MagicMock()
++      device.get.side_effect = lambda name, offroad=offroad, engaged=engaged, **_: {"IsOffroad": offroad, "IsEngaged": engaged}.get(name)
++      device.get_bool.return_value = engaged
++      with (patch.object(sunnylinkd, "params", device),
++            patch.object(sunnylinkd, "generate_capabilities", return_value={"jetlink_available": available})):
++        sunnylinkd.saveParams({"JetlinkLink": base64.b64encode(gzip.compress(raw)).decode()}, compression=True)
++      writes = [c for c in device.put.call_args_list if c.args[0] == "JetlinkLink"]
++      assert bool(writes) == expected
++      if expected:
++        assert writes[0].args == ("JetlinkLink", int(raw))
++        assert writes[0].kwargs == {"block": True}
++
+   def test_delay_values_are_validated(self):
+     device = MagicMock()
+     device.get.side_effect = lambda name, **_: {"LagdToggle": False, "ShowAdvancedControls": True}.get(name)
+diff --git a/openpilot/sunnypilot/sunnylink/capabilities.py b/openpilot/sunnypilot/sunnylink/capabilities.py
+index 7574bad8ff59141852f89deb0559c61a5b3bf80e..eb43e3cbe92a7089314fad466205d445ae3cbfda 100644
+--- a/openpilot/sunnypilot/sunnylink/capabilities.py
++++ b/openpilot/sunnypilot/sunnylink/capabilities.py
+@@ -5,6 +5,8 @@ This file is part of sunnypilot and is licensed under the MIT License.
+ See the LICENSE.md file in the root directory for more details.
+ """
+ import json
++import importlib.util
++import os
+ 
+ from openpilot.cereal import custom, messaging
+ from opendbc.car.structs import car
+@@ -49,6 +51,7 @@ CAPABILITY_FIELDS = (
+   "toyota_enhanced_bsm_available",
+   "toyota_tss2",
+   "custom_model_active",
++  "jetlink_available",
+ )
+ 
+ CAPABILITY_LABELS: dict[str, str] = {
+@@ -75,6 +78,7 @@ CAPABILITY_LABELS: dict[str, str] = {
+   "toyota_enhanced_bsm_available": "Toyota Enhanced BSM available",
+   "toyota_tss2": "Toyota TSS2 platform",
+   "custom_model_active": "Non-Default model selected",
++  "jetlink_available": "Jetlink USB support available",
+ }
+ 
+ # Fields read from the car (CarParams*, CarPlatformBundle). Until a car is seen these stay at
+@@ -171,6 +175,7 @@ def generate_capabilities(params: Params | None = None) -> dict:
+ 
+   # Hardware + boolean params (no CarParams dependency)
+   caps["device_type"] = HARDWARE.get_device_type()
++  caps["jetlink_available"] = os.path.isfile("/AGNOS") and importlib.util.find_spec("jetlink") is not None
+   caps["is_release"] = False  # params.get_bool("IsReleaseBranch")
+   caps["is_sp_release"] = params.get_bool("IsReleaseSpBranch")
+   caps["is_development"] = params.get_bool("IsDevelopmentBranch")
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
+index c1b875926c4b8b03ffe9cf31b5255c26ff5f77b0..de96280f997ebb2e4079f19a9f857bc2a1877605 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui.json
++++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
+@@ -2248,6 +2248,78 @@
+           ]
+         }
+       ]
++    },
++    {
++      "id": "jetlink",
++      "label": "Jetlink",
++      "icon": "device",
++      "order": 11,
++      "remote_configurable": true,
++      "description": "USB connection for Jetlink",
++      "sections": [
++        {
++          "id": "jetlink",
++          "title": "Jetlink",
++          "description": "USB connection for Jetlink",
++          "items": [
++            {
++              "key": "JetlinkLink",
++              "widget": "multiple_button",
++              "title": "USB connection",
++              "description": "Use the harness or power port. Do not supply power through USB-C. Connecting may temporarily disable ADB.",
++              "options": [
++                {
++                  "value": 0,
++                  "label": "Off"
++                },
++                {
++                  "value": 1,
++                  "label": "USB"
++                },
++                {
++                  "value": 2,
++                  "label": "iOS"
++                }
++              ],
++              "visibility": [
++                {
++                  "type": "capability",
++                  "field": "jetlink_available",
++                  "equals": true
++                }
++              ],
++              "enablement": [
++                {
++                  "type": "offroad_only"
++                }
++              ]
++            },
++            {
++              "key": "JetlinkChargePhone",
++              "widget": "toggle",
++              "title": "Charge phone over USB",
++              "description": "Off by default. Reconnect the direct cable after changing this option. Some phones may lose the link when charging.",
++              "visibility": [
++                {
++                  "type": "capability",
++                  "field": "jetlink_available",
++                  "equals": true
++                },
++                {
++                  "type": "param",
++                  "key": "JetlinkLink",
++                  "equals": 2
++                }
++              ],
++              "enablement": [
++                {
++                  "type": "offroad_only"
++                }
++              ]
++            }
++          ]
++        }
++      ]
+     }
+   ],
+   "vehicle_settings": {
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/jetlink.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/jetlink.yaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..41e1b35419280524bfe66a4c97d3d59c70af6a82
+--- /dev/null
++++ b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/jetlink.yaml
+@@ -0,0 +1,41 @@
++id: jetlink
++label: Jetlink
++icon: device
++order: 11
++remote_configurable: true
++description: USB connection for Jetlink
++sections:
++- id: jetlink
++  title: Jetlink
++  description: USB connection for Jetlink
++  items:
++  - key: JetlinkLink
++    widget: multiple_button
++    title: USB connection
++    description: 'Use the harness or power port. Do not supply power through USB-C. Connecting may temporarily disable ADB.'
++    options:
++    - value: 0
++      label: 'Off'
++    - value: 1
++      label: USB
++    - value: 2
++      label: iOS
++    visibility:
++    - type: capability
++      field: jetlink_available
++      equals: true
++    enablement:
++    - $ref: '#/macros/offroad'
++  - key: JetlinkChargePhone
++    widget: toggle
++    title: Charge phone over USB
++    description: Off by default. Reconnect the direct cable after changing this option. Some phones may lose the link when charging.
++    visibility:
++    - type: capability
++      field: jetlink_available
++      equals: true
++    - type: param
++      key: JetlinkLink
++      equals: 2
++    enablement:
++    - $ref: '#/macros/offroad'
+diff --git a/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py b/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py
+index 797bf4255889cc18e0d41d1ad64b1f67a455a9ef..bc91e1427aef9cd375d4d6f17406fcaf5e59da84 100644
+--- a/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py
++++ b/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py
+@@ -125,10 +125,10 @@ class TestRefResolution(OpenpilotTestCase):
+ class TestCompiledShape(OpenpilotTestCase):
+   def test_panels_present(self, compiled):
+     assert isinstance(compiled["panels"], list)
+-    assert len(compiled["panels"]) == 9
++    assert len(compiled["panels"]) == 10
+     panel_ids = {p["id"] for p in compiled["panels"]}
+     assert {"steering", "cruise", "display", "visuals", "toggles",
+-            "device", "software", "developer", "models"} <= panel_ids
++            "device", "software", "developer", "models", "jetlink"} == panel_ids
+ 
+   def test_vehicle_settings_consistent_shape(self, compiled):
+     """Each brand in vehicle_settings must have {title, description, items}."""
+@@ -165,8 +165,8 @@ class TestSourceTreeIntegrity(OpenpilotTestCase):
+     pages_dir = os.path.join(DEFAULT_SRC, "pages")
+     assert os.path.isdir(pages_dir), "pages/ directory missing"
+     page_files = sorted(fn for fn in os.listdir(pages_dir) if fn.endswith(".yaml"))
+-    # 9 panels + 1 vehicle = 10
+-    assert len(page_files) == 10, f"expected 10 pages, found {len(page_files)}: {page_files}"
++    # 10 panels + 1 vehicle = 11
++    assert len(page_files) == 11, f"expected 11 pages, found {len(page_files)}: {page_files}"
+ 
+   def test_every_page_has_id(self):
+     pages_dir = os.path.join(DEFAULT_SRC, "pages")
+diff --git a/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py b/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..34df8639891557ecc8762fd688adb650cdf41e9d
+--- /dev/null
++++ b/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
+@@ -0,0 +1,117 @@
++"""Server-side checks for the settings actually exposed by SunnyLink."""
++import json
++from pathlib import Path
++import unittest
++
++from openpilot.sunnypilot.sunnylink.settings_access import setting_definitions, setting_allowed
++
++
++class FakeParams:
++  def __init__(self, **values):
++    self.values = values
++
++  def get(self, key, return_default=False):
++    return self.values.get(key)
++
++
++class TestSettingsAccess(unittest.TestCase):
++  @classmethod
++  def setUpClass(cls):
++    path = Path(__file__).resolve().parents[1] / "settings_ui.json"
++    cls.definitions = setting_definitions(json.loads(path.read_text()))
++
++  def setUp(self):
++    self.params = FakeParams(IsOffroad=True, IsEngaged=False, LagdToggle=False, ShowAdvancedControls=True,
++                             NeuralNetworkLateralControl=False, EnforceTorqueControl=False,
++                             LateralJerkTorqueController=False)
++    self.caps = {"brand": "hyundai", "torque_allowed": True, "hyundai_steering_angle_source_available": True,
++                     "jetlink_available": True}
++
++  def allowed(self, key, value):
++    return setting_allowed(self.definitions.get(key, ({}, [])), value, self.params, self.caps)
++
++  def test_private_and_nonremote_keys(self):
++    for key in ("LiveParametersMdpsV1", "NarupilotMdpsRoute", "Jetlink_BigModel", "Jetlink_ModelCache",
++                "GithubSshKeys", "ModelManager_DownloadRef"):
++      self.assertNotIn(key, self.definitions)
++
++  def test_source_and_transport_require_offroad_and_capability(self):
++    for key, good, cap in (("NarupilotSteeringAngleSource", b"MDPS", "hyundai_steering_angle_source_available"),
++                           ("JetlinkLink", b"2", "jetlink_available")):
++      with self.subTest(key=key):
++        self.assertTrue(self.allowed(key, good))
++        self.params.values["IsOffroad"] = False
++        self.assertFalse(self.allowed(key, good))
++        self.params.values["IsOffroad"] = True
++        self.params.values["IsEngaged"] = True
++        self.assertFalse(self.allowed(key, good))
++        self.params.values["IsEngaged"] = False
++        self.caps[cap] = False
++        self.assertFalse(self.allowed(key, good))
++        self.caps[cap] = True
++        self.assertFalse(self.allowed(key, b"999"))
++
++  def test_speed_mode_can_be_changed_from_off(self):
++    self.params.values["SpeedLimitMode"] = 0
++    self.assertTrue(self.allowed("SpeedLimitMode", b"2"))
++    self.assertFalse(self.allowed("SpeedLimitMode", b"3"))
++
++  def test_phone_charging_requires_ios(self):
++    for mode in (0, 1, 2):
++      self.params.values["JetlinkLink"] = mode
++      self.assertEqual(self.allowed("JetlinkChargePhone", b"1"), mode == 2)
++    self.params.values["IsEngaged"] = True
++    self.assertFalse(self.allowed("JetlinkChargePhone", b"1"))
++
++  def test_delay_bounds_and_dependencies(self):
++    self.assertTrue(self.allowed("LagdToggleDelay", b"0.25"))
++    for value in (b"nan", b"inf", b"-1", b"0.51", b"0.055"):
++      self.assertFalse(self.allowed("LagdToggleDelay", value))
++    self.params.values["LagdToggle"] = True
++    self.assertFalse(self.allowed("LagdToggleDelay", b"0.25"))
++    self.params.values["LagdToggle"] = False
++    self.params.values["ShowAdvancedControls"] = False
++    self.assertFalse(self.allowed("LagdToggleDelay", b"0.25"))
++
++  def test_lateral_mutual_exclusion(self):
++    # The models panel is not remotely configurable, so NNLC cannot be enabled here.
++    self.assertFalse(self.allowed("NeuralNetworkLateralControl", b"1"))
++    self.assertTrue(self.allowed("EnforceTorqueControl", b"1"))
++    self.params.values["NeuralNetworkLateralControl"] = True
++    self.assertFalse(self.allowed("EnforceTorqueControl", b"1"))
++    self.assertFalse(self.allowed("LateralJerkTorqueController", b"1"))
++    self.params.values["NeuralNetworkLateralControl"] = False
++    self.assertFalse(self.allowed("LateralJerkTorqueController", b"1"))
++    self.params.values["EnforceTorqueControl"] = True
++    self.assertTrue(self.allowed("LateralJerkTorqueController", b"1"))
++
++  def test_option_rules_and_attestation(self):
++    schema = {"panels": [
++      {"remote_configurable": False, "items": [{"key": "local", "widget": "toggle"}]},
++      {"remote_configurable": True, "sections": [
++        {"attestation_required": True, "items": [{"key": "test", "widget": "toggle"}]},
++        {"enablement": [{"type": "offroad_only"}], "items": [
++          {"key": "choice", "widget": "multiple_button", "options": [
++            {"value": 0}, {"value": 1, "enablement": [{"type": "capability", "field": "torque_allowed", "equals": True}]}
++          ]}
++        ]}
++      ]}
++    ]}
++    definitions = setting_definitions(schema)
++    self.assertNotIn("local", definitions)
++    self.assertNotIn("test", definitions)
++    self.assertTrue(setting_allowed(definitions["choice"], b"1", self.params, self.caps))
++    self.caps["torque_allowed"] = False
++    self.assertFalse(setting_allowed(definitions["choice"], b"1", self.params, self.caps))
++    self.assertFalse(setting_allowed(definitions["choice"], b"2", self.params, self.caps))
++
++  def test_unknown_state_fails_closed(self):
++    self.params.values.pop("IsEngaged")
++    self.assertFalse(self.allowed("JetlinkLink", b"1"))
++    self.params.values["IsEngaged"] = False
++    self.caps.pop("jetlink_available")
++    self.assertFalse(self.allowed("JetlinkLink", b"1"))
++
++
++if __name__ == "__main__":
++  unittest.main()
+diff --git a/openpilot/system/hardware/hardwared.py b/openpilot/system/hardware/hardwared.py
+index d45018fc2f3101809c599ee6f48741e32b5b4594..58b9c89e0790f95e7315ead2b927eb12daebc631 100755
+--- a/openpilot/system/hardware/hardwared.py
++++ b/openpilot/system/hardware/hardwared.py
+@@ -10,6 +10,7 @@ import time
+ from collections import OrderedDict, namedtuple
+ 
+ import openpilot.cereal.messaging as messaging
++from openpilot import jetlink_adapter
+ from openpilot.cereal import log
+ from openpilot.cereal.services import SERVICE_LIST
+ from openpilot.common.utils import strip_deprecated_keys
+@@ -216,6 +217,8 @@ def hardware_thread(end_event, hw_queue) -> None:
+   off_ts: float | None = None
+   started_ts: float | None = None
+   started_seen = False
++  shutdown_since = None
++  hooks = jetlink_adapter.hooks()
+   startup_blocked_ts: float | None = None
+   thermal_status = ThermalStatus.ok
+ 
+@@ -371,6 +374,9 @@ def hardware_thread(end_event, hw_queue) -> None:
+     # must be at an engageable thermal band to go onroad
+     startup_conditions["device_temp_engageable"] = thermal_status < ThermalStatus.overheated
+ 
++    startup_conditions["not_powering_off"] = shutdown_since is None
++    reason = hooks.reason()
++    set_offroad_alert_if_changed("Offroad_JetlinkUnavailable", reason is not None, extra_text=reason)
+     startup_conditions["not_flashing_chestnut"] = not chestnut.flashing
+ 
+     # user-forced status
+@@ -448,7 +454,11 @@ def hardware_thread(end_event, hw_queue) -> None:
+     msg.deviceState.somPowerDrawW = som_power_draw
+ 
+     # Check if we need to shut down
+-    if power_monitor.should_shutdown(onroad_conditions["ignition"], in_car, off_ts, started_seen):
++    should_shutdown = power_monitor.should_shutdown(onroad_conditions["ignition"], in_car, off_ts, started_seen)
++    if should_shutdown and shutdown_since is None:
++      shutdown_since = time.monotonic()
++    capped = shutdown_since is not None and time.monotonic() - shutdown_since > 30.
++    if hooks.shutdown_step(should_shutdown, f"offroad since {off_ts}") or capped:
+       cloudlog.warning(f"shutting device down, offroad since {off_ts}")
+       params.put_bool("DoShutdown", True, block=True)
+ 
+diff --git a/openpilot/system/manager/process.py b/openpilot/system/manager/process.py
+index 2c0da34419c692c92f2fe813631ad7247483a604..6a6d458871c43603037e6f429e387608936896cd 100644
+--- a/openpilot/system/manager/process.py
++++ b/openpilot/system/manager/process.py
+@@ -177,6 +177,74 @@ class PythonProcess(ManagerProcess):
+     self.shutting_down = False
+ 
+ 
++class JetlinkProcess(PythonProcess):
++  """Keep USB ownership outside the lifetime of the SDK child."""
++  def __init__(self, name, module, should_run):
++    super().__init__(name, module, should_run)
++    self.lease = None
++    self.retry_after = 0.
++    self.recover = os.path.isfile('/AGNOS')
++    self.failed_mode = None
++
++  def start(self) -> None:
++    if self.proc is not None and (self.proc.exitcode is not None or self.shutting_down):
++      self.stop()
++      self.retry_after = time.monotonic() + 5
++      return
++    if not os.path.isfile('/AGNOS'):
++      super().start()
++      return
++    try:
++      if self.lease is None:
++        from jetlink.comma import gadget
++        from openpilot.jetlink_adapter import UsbLease
++        self.lease = UsbLease(Params(), gadget)
++      now = time.monotonic()
++      if now < self.retry_after:
++        return
++      params = self.lease.params
++      mode = params.get('JetlinkLink')
++      if mode == self.failed_mode:
++        if self.recover:
++          self.stop(block=False)
++        return
++      self.failed_mode = None
++      self.recover = True
++      if self.lease.ready(self.proc, now, mode, not params.get_bool('IsOffroad')):
++        super().start()
++      elif self.lease.failed:
++        cloudlog.error("Jetlink USB initialization failed, restoring ADB")
++        self.failed_mode = mode
++        self.stop(block=False)
++    except Exception:
++      cloudlog.exception("Jetlink USB acquisition failed")
++      self.stop(block=False)
++      self.retry_after = time.monotonic() + 30
++
++  def stop(self, retry=True, block=True, sig=None):
++    result = super().stop(retry, block, sig)
++    if self.failed_mode is not None and self.lease is not None and self.lease.params.get('JetlinkLink') != self.failed_mode:
++      self.failed_mode = None
++    if self.proc is None and self.recover:
++      try:
++        if self.lease is None:
++          from openpilot.jetlink_adapter import UsbLease
++          params = Params()
++          if not params.get(UsbLease.KEY):
++            self.recover = False
++            return result
++          from jetlink.comma import gadget
++          self.lease = UsbLease(params, gadget)
++        self.lease.restore()
++        self.lease.failed = False
++        self.recover = False
++      except Exception:
++        if self.lease is not None:
++          self.lease.pending = False
++        cloudlog.exception("Jetlink USB restore pending")
++    return result
++
++
+ class DaemonProcess(ManagerProcess):
+   """Python process that has to stay running across manager restart.
+   This is used for athena so you don't lose SSH access when restarting manager."""
+diff --git a/openpilot/system/manager/process_config.py b/openpilot/system/manager/process_config.py
+index 44c9a7203f2ec5906c557e6a0a08c9929160b398..54ea2a2a9b7e766ae0e5108881ea272f671aabde 100644
+--- a/openpilot/system/manager/process_config.py
++++ b/openpilot/system/manager/process_config.py
+@@ -3,10 +3,11 @@ import operator
+ import platform
+ 
+ from opendbc.car.structs import car
++from openpilot import jetlink_adapter
+ from openpilot.cereal import custom
+ from openpilot.common.params import Params
+ from openpilot.common.hardware import PC, COMMA_HARDWARE
+-from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
++from openpilot.system.manager.process import JetlinkProcess, PythonProcess, NativeProcess, DaemonProcess
+ from openpilot.common.hardware.hw import Paths
+ 
+ from openpilot.sunnypilot.mapd.mapd_manager import MAPD_PATH
+@@ -110,6 +111,7 @@ def and_(*fns):
+   return lambda *args: operator.and_(*(fn(*args) for fn in fns))
+ 
+ procs = [
++  JetlinkProcess(jetlink_adapter.OWNER, "openpilot.jetlink_adapter", jetlink_adapter.should_run),
+   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid", always_run),
+ 
+   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
+diff --git a/tools/release/release_files.py b/tools/release/release_files.py
+index 3f2249799968aea21a6ba8943eecd0f0d751f430..a420568b446962c689f1c4c5c5a691598b351fbf 100755
+--- a/tools/release/release_files.py
++++ b/tools/release/release_files.py
+@@ -8,6 +8,7 @@ HERE = os.path.abspath(os.path.dirname(__file__))
+ ROOT = os.path.abspath(os.path.join(HERE, "../.."))
+ 
+ blacklist = [
++  r"^jetlink_repo/(?!(?:jetlink/|LICENSE$|pyproject\.toml$|README\.md$))",
+   ".git/",
+   ".venv/",
+   ".github/workflows/",

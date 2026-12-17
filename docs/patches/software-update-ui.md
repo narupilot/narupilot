@@ -93,3 +93,28 @@ Mici 업데이트 버튼에서 확인 중에만 기존 확인 아이콘을 회�
 - [`1.0.2.patch`](../../narupilot/patches/versions/software-update-ui/1.0.2.patch)
 - SHA-256: `8280b2b49e526becb804b1c66cfc4512ad86febbefd7f4ccbbd5857ad6bb5f2c`
 - 원본 커밋: `73704daa5c4e8f8445200cab914ded2dcd1bedae`
+
+<a id="version-1-0-3"></a>
+## 버전 1.0.3
+
+### 변경 사항
+
+Software에 고급 설정 DisableUpdates를 복원합니다. 오프로드 및 비제어 상태를 확인창을 열 때와 저장 직전에 재확인하고 변경 시 재부팅합니다. 설치·다운로드 동작은 유지합니다.
+
+### 의존성
+
+`runtime-channel-contract@1.0.1`
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.3.patch`](../../narupilot/patches/versions/software-update-ui/1.0.3.patch)
+- SHA-256: `7f0bfa2107f603c41b0540e798a20f62a03470432f0077210a52f0278c213211`
+- 원본 커밋: `5a914410f0eaaecd61df8e2c04ad4b6c568a96b8`

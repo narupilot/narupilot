@@ -2,6 +2,7 @@
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.mici.widgets.button import BigMultiToggle
+from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import SettingToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -25,7 +26,16 @@ class JetlinkLayoutMici(NavScroller):
       description=tr("Connect a Jetson, computer, or Android phone over USB, or an iPhone or iPad over USB."),
     )
     self._mode_toggle.set_value(tr(link_mode(ui_state.params.get(LINK_PARAM))))
-    self._scroller.add_widgets([self._mode_toggle, self._status_info])
+    def ios():
+      return ui_state.params.get(LINK_PARAM) == LINK_MODES.index("iOS")
+
+    def charge_allowed():
+      return ios() and ui_state.is_offroad() and ui_state.params.get("IsOffroad") is True and ui_state.params.get("IsEngaged") is False
+
+    charge = SettingToggle(tr("charge phone"), "JetlinkChargePhone", charge_allowed,
+                           tr("Reconnect the direct cable after changing this setting. Some phones may lose the link when charging."))
+    charge.set_visible(ios)
+    self._scroller.add_widgets([self._mode_toggle, self._status_info, charge])
 
   def _select_mode(self, value: str):
     if not ui_state.is_offroad() or ui_state.params.get("IsOffroad") is not True or ui_state.params.get_bool("IsEngaged"):
