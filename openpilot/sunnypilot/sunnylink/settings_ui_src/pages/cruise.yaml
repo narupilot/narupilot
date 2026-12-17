@@ -15,6 +15,19 @@ sections:
     widget: toggle
     title: Disengage Cruise on Accelerator Pedal
     description: When enabled, pressing the accelerator pedal will disengage longitudinal control.
+  - key: InitialCruiseSpeedKph
+    widget: option
+    title: Initial max speed
+    description: Initial cruise speed stored in km/h. Resume restores the previous maximum.
+    min: 40
+    max: 145
+    step: 5
+    unit: km/h
+    visibility:
+    - $ref: '#/macros/longitudinal'
+    - type: capability
+      field: pcm_cruise
+      equals: false
   - key: LongitudinalPersonality
     widget: multiple_button
     title: Driving Personality
