@@ -133,7 +133,8 @@ class SettingChoice(BigButton):
 
 
 class SettingMultiChoice(BigMultiToggle):
-  def __init__(self, title, key, choices, allowed=available, description=""):
+  def __init__(self, title, key, choices, allowed=available, description="", *, option_allowed=lambda _: True):
+    self._option_allowed = option_allowed
     self._key = key
     self._choices = choices
     self._allowed = allowed
@@ -144,6 +145,8 @@ class SettingMultiChoice(BigMultiToggle):
   def _refresh(self):
     raw = ui_state.params.get(self._key, return_default=True)
     value = next((label for label, candidate in self._choices if candidate == raw), self._choices[0][0])
+    # BigMultiToggle indexes the current label even while capability data is changing.
+    self._options = [label for label, v in self._choices if label == value or self._option_allowed(v)]
     if value != self.get_value():
       self.set_value(value)
 
@@ -156,7 +159,7 @@ class SettingMultiChoice(BigMultiToggle):
       self._refresh()
       return
     choice = next((candidate for candidate in self._choices if candidate[0] == label), None)
-    if choice is None:
+    if choice is None or not self._option_allowed(choice[1]):
       self._refresh()
       return
     value = choice[1]
@@ -247,9 +250,9 @@ class MadsPage(VehicleSettingsPage):
                                 "Use the main cruise switch to toggle automatic lane centering."),
                   SettingToggle("unified engagement mode", "MadsUnifiedEngagementMode", allowed,
                                 "Engage lateral and longitudinal control together."),
-                  SettingChoice("steering mode on brake", "MadsSteeringMode",
-                                [("remain active", 0), ("pause", 1), ("disengage", 2)], allowed,
-                                description="Choose how automatic lane centering behaves when you press the brake pedal."))
+                  SettingMultiChoice("steering mode on brake", "MadsSteeringMode",
+                                     [("remain active", 0), ("pause", 1), ("disengage", 2)], allowed,
+                                     description="Choose how automatic lane centering behaves when you press the brake pedal."))
 
   def show_event(self):
     super().show_event()
@@ -341,19 +344,60 @@ class TorquePage(VehicleSettingsPage):
 class LateralPage(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
-    def editable():
-      return policy.offroad(ui_state) and policy.torque_allowed(ui_state)
-
+    self._controller = BigMultiToggle("lateral controller", ["Default", "Torque", "Neural Network"],
+                                      select_callback=self._select_controller,
+                                      description="Default uses the vehicle tuning. Torque enforces torque control. " +
+                                                  "Neural Network requires a compatible model and lateral jerk control off.")
+    self._controller.set_enabled(self._editable)
+    self._refresh_controller()
     self._scroller.add_widgets([
-      SettingToggle("enforce torque lateral control", "EnforceTorqueControl",
-                    lambda: editable() and (param_on("EnforceTorqueControl") or not param_on("NeuralNetworkLateralControl")),
-                    "Enforce torque lateral control. Turn off neural network lateral control first."),
-      SettingToggle("neural network lateral control", "NeuralNetworkLateralControl",
-                    lambda: editable() and (param_on("NeuralNetworkLateralControl") or
-                                            not (param_on("EnforceTorqueControl") or param_on("LateralJerkTorqueController"))),
-                    "Use neural network lateral control. Incompatible with torque override and lateral jerk control."),
+      self._controller,
       submenu("torque tuning", TorquePage(), "Advanced torque controller settings.", visible=torque_selected),
     ])
+
+  @staticmethod
+  def _editable():
+    return policy.offroad(ui_state) and policy.torque_allowed(ui_state)
+
+  @staticmethod
+  def _nnlc_allowed():
+    cp_sp = ui_state.CP_SP
+    return (cp_sp is not None and cp_sp.neuralNetworkLateralControl.model.name not in ("", "MOCK")
+            and not param_on("LateralJerkTorqueController"))
+
+  def _refresh_controller(self):
+    torque = param_on("EnforceTorqueControl")
+    neural = param_on("NeuralNetworkLateralControl")
+    value = "Default" if torque == neural else ("Torque" if torque else "Neural Network")
+    options = ["Default", "Torque"]
+    if value == "Neural Network" or self._nnlc_allowed():
+      options.append("Neural Network")
+    self._controller._options = options
+    if self._controller.get_value() != value:
+      self._controller.set_value(value)
+
+  def _update_state(self):
+    super()._update_state()
+    self._refresh_controller()
+
+  def _select_controller(self, label):
+    try:
+      if not self._editable() or label not in ("Default", "Torque", "Neural Network"):
+        return
+      if label == "Neural Network" and not self._nnlc_allowed():
+        return
+      # Disable the old override first. Never present two enabled modes to the car interface.
+      for key, mode in (("EnforceTorqueControl", "Torque"), ("NeuralNetworkLateralControl", "Neural Network")):
+        if mode != label and param_on(key):
+          ui_state.params.put_bool(key, False, block=True)
+      if not self._editable():
+        return
+      if label == "Torque" and not param_on("NeuralNetworkLateralControl"):
+        ui_state.params.put_bool("EnforceTorqueControl", True, block=True)
+      elif label == "Neural Network" and self._nnlc_allowed() and not param_on("EnforceTorqueControl"):
+        ui_state.params.put_bool("NeuralNetworkLateralControl", True, block=True)
+    finally:
+      self._refresh_controller()
 
 
 class SteeringLayoutMici(VehicleSettingsPage):
@@ -424,12 +468,12 @@ class SpeedLimitPage(VehicleSettingsPage):
       return "%" if ui_state.params.get("SpeedLimitOffsetType") == 2 else (" km/h" if ui_state.is_metric else " mph")
 
     self._scroller.add_widgets([
-      SettingChoice("speed limit mode", "SpeedLimitMode", [("off", 0), ("info", 1), ("warning", 2), ("assist", 3)],
-                    option_allowed=lambda value: value != 3 or policy.assist_allowed(ui_state),
-                    description="Show the speed limit, warn when exceeding it, or assist with speed control on supported vehicles."),
-      SettingChoice("speed limit source", "SpeedLimitPolicy", [("car only", 0), ("map only", 1), ("car priority", 2),
-                                                              ("map priority", 3), ("combined", 4)],
-                    description="Choose vehicle or map data, a preferred source with fallback, or combined limits."),
+      SettingMultiChoice("speed limit mode", "SpeedLimitMode", [("off", 0), ("info", 1), ("warning", 2), ("assist", 3)],
+                         option_allowed=lambda value: value != 3 or policy.assist_allowed(ui_state),
+                         description="Show the speed limit, warn when exceeding it, or assist with speed control on supported vehicles."),
+      SettingMultiChoice("speed limit source", "SpeedLimitPolicy", [("car only", 0), ("map only", 1), ("car priority", 2),
+                                                                   ("map priority", 3), ("combined", 4)],
+                         description="Choose vehicle or map data, a preferred source with fallback, or combined limits."),
       SettingMultiChoice("speed limit offset", "SpeedLimitOffsetType", [("off", 0), ("fixed", 1), ("percent", 2)],
                          description="Adjust the limit by a fixed speed or a percentage."),
     ])
@@ -556,10 +600,10 @@ class BrandPage(VehicleSettingsPage):
               and not param_on("ToyotaEnforceStockLongitudinal"))
 
     self.children(lambda: vehicle_brand() == "hyundai",
-                  SettingChoice("custom longitudinal tuning", "HyundaiLongitudinalTuning",
-                                [("off", 0), ("dynamic", 1), ("predictive", 2)], hyundai_tuning_allowed,
-                                description="Choose default, dynamic or predictive Hyundai longitudinal tuning. " +
-                                            "Change while offroad with sunnypilot longitudinal control enabled."))
+                  SettingMultiChoice("custom longitudinal tuning", "HyundaiLongitudinalTuning",
+                                     [("off", 0), ("dynamic", 1), ("predictive", 2)], hyundai_tuning_allowed,
+                                     description="Choose default, dynamic or predictive Hyundai longitudinal tuning. " +
+                                                 "Change while offroad with sunnypilot longitudinal control enabled."))
     self.children(lambda: vehicle_brand() == "subaru",
                   SettingToggle("stop and go (beta)", "SubaruStopAndGo", subaru_stop_allowed,
                                 "Experimental auto-resume for supported Subaru Global platforms. Change while offroad."),
@@ -569,10 +613,10 @@ class BrandPage(VehicleSettingsPage):
                   SettingToggle("cooperative steering (beta)", "TeslaCoopSteering", lambda: brand_offroad("tesla"),
                                 "Allows limited driver steering input while engaged. Steering oscillations may occur below 48 km/h during turns. " +
                                 "Disable if these occur. Works above 23 km/h."),
-                  SettingChoice("MADS screen activation", "TeslaMadsScreenButton",
-                                [("off", 0), ("3 fingers", 1), ("4 fingers", 2), ("5 fingers", 3)], tesla_screen_allowed,
-                                description="Use a multi-finger press on the infotainment screen to toggle MADS. " +
-                                            "Higher finger counts reduce accidental activation. Setting off resets MADS settings to default."))
+                  SettingMultiChoice("MADS screen activation", "TeslaMadsScreenButton",
+                                     [("off", 0), ("3 fingers", 1), ("4 fingers", 2), ("5 fingers", 3)], tesla_screen_allowed,
+                                     description="Use a multi-finger press on the infotainment screen to toggle MADS. " +
+                                                 "Higher finger counts reduce accidental activation. Setting off resets MADS settings to default."))
     self.children(lambda: vehicle_brand() == "toyota",
                   ToyotaToggle("enforce factory longitudinal control", "ToyotaEnforceStockLongitudinal",
                                toyota_available,

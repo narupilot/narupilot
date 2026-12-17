@@ -452,3 +452,28 @@ SAS는 원본 상태를 사용하고 MDPS는 조향각과 시간차로 계산한
 - [`1.3.11.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.11.patch)
 - SHA-256: `94271c667ef3476ba00cf957ca5cfc3c1fee82f2a1660f6c748265d836d12208`
 - 원본 커밋: `2277e8d7fb8beb6db479d99d8dd53652a429b80e`
+
+<a id="version-1-3-12"></a>
+## 버전 1.3.12
+
+### 변경 사항
+
+Vehicle UI 1.4.1에 맞춰 의존 버전을 고정합니다. 이전 버전의 기능 패치 본문은 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.12.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.12.patch)
+- SHA-256: `3cc6c7f2191c9fe20d8fb9239982727ada11e1ed658b00ca8c6a309daa5e6fc1`
+- 원본 커밋: `7075678a0b301605a4969f8d1553c5590f999a9a`
