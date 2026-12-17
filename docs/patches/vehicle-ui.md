@@ -44,3 +44,30 @@ Steering·Cruise 하위 메뉴, 길게 누르기 설명, 현재 선택값 표시
 - [`1.3.1.patch`](../../narupilot/patches/versions/vehicle-ui/1.3.1.patch)
 - SHA-256: `3985175aa1b09566c055dafd39d0c726d99a17279e56e3613b4e1f000ef8176e`
 - 원본 커밋: `cfa96471aab0c35e47dfd1341295946ec13110fc`
+
+<a id="version-1-4-1"></a>
+## 버전 1.4.1
+
+### 변경 사항
+
+Mici Vehicle의 브레이크 조향 모드, 현대 종방향 튜닝, Tesla MADS 화면 활성화, 제한속도 모드와 출처를 순정 BigMultiToggle로 순환합니다. Assist를 지원하지 않는 차량은 해당 선택지를 건너뜁니다.
+
+Lateral Controller의 Default는 두 강제 설정을 끈 차량 기본값입니다. Torque와 Neural Network는 기존 EnforceTorqueControl과 NeuralNetworkLateralControl 중 하나만 켭니다. 전환할 때 이전 설정부터 해제하고 차량의 토크 지원과 오프로드 상태를 재확인합니다. 지원 모델이 없거나 횡방향 저크 제어가 켜져 있으면 Neural Network로 진입하지 않습니다. 기존 선택은 읽기만으로 변경하지 않으며 Torque 튜닝의 노출 조건과 SunnyLink 키를 유지합니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+기존 주행 제어·학습 알고리즘, 안전 제한 및 운전자 모니터링을 변경하지 않습니다.
+
+### 검증 결과
+
+패치 스택 재생과 설정 회귀 시험을 수행했습니다. 실제 SunnyLink 서버 및 차량·기기 검증은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.4.1.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.1.patch)
+- SHA-256: `c013b8bba3ffd801fe477bf2056c0253b43da3c3bfa1b51e4a13b72453791736`
+- 원본 커밋: `ffc523910510e9a0e41df8b6fa0ed09c7f3af90c`

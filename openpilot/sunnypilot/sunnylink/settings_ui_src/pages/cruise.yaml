@@ -15,12 +15,25 @@ sections:
     widget: toggle
     title: Disengage Cruise on Accelerator Pedal
     description: When enabled, pressing the accelerator pedal will disengage longitudinal control.
+  - key: InitialCruiseSpeedKph
+    widget: option
+    title: Initial max speed
+    description: Initial cruise speed stored in km/h. Resume restores the previous maximum.
+    min: 40
+    max: 145
+    step: 5
+    unit: km/h
+    visibility:
+    - $ref: '#/macros/longitudinal'
+    - type: capability
+      field: pcm_cruise
+      equals: false
   - key: LongitudinalPersonality
     widget: multiple_button
     title: Driving Personality
-    description: Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive
-      with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. On supported cars, you can
-      cycle through these personalities with your steering wheel distance button.
+    description: Standard is recommended. Aggressive follows closer, with firmer gas and braking. Relaxed follows at the
+      same distance as Standard, with gentler acceleration. On supported cars, you can cycle through these personalities
+      with your steering wheel distance button.
     options:
     - value: 0
       label: Aggressive

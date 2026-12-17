@@ -5,7 +5,7 @@
 ## 신뢰 경계와 현재 차단
 
 - staging 수용, 기준선 재빌드와 쓰기 권한을 가진 workflow는 GitHub의 `main-source`에서만 실행합니다. `narupilot-automation` environment의 `NARUPILOT_AUTOMATION_TOKEN`은 신뢰된 main-source job에서 필요한 ref/tag 쓰기에만 사용합니다.
-- 예약·수동 staging intake는 같은 workflow 경로를 사용합니다. 수동 실행은 현재 staging SHA 일치만 확인합니다. 임의 source SHA, 패치 집합, 채널·대상 ref 또는 검증 생략 값을 입력할 수 없습니다.
+- 예약·수동 staging intake는 같은 workflow 경로를 사용합니다. [채널 선택 정책](upstream-policy.md)에 따라 현재 Dev만 게시합니다. 동결 중에는 별도 Stable 재빌드·승인 작업을 실행하지 않습니다. 수동 실행은 현재 staging SHA 일치만 확인합니다. 임의 source SHA, 패치 집합, 채널·대상 ref 또는 검증 생략 값을 입력할 수 없습니다.
 - 실패, 취소, 필수 검증 누락, 입력 경쟁 변경은 게시 실패로 처리합니다. 기존 정상 source ref와 artifact를 유지하고, 보호 규칙 완화나 force push를 사용하지 않습니다.
 - 채널별 자동 검증이 통과하면 해당 `dev` 또는 `main` 배포 ref와 공개 릴리스를 갱신합니다. provenance는 실기기 검증을 수행하지 않았음을 `device_validation_status: not_performed`로 표시하며, CI 성공을 실기기 시험으로 표현하지 않습니다.
 
@@ -127,6 +127,15 @@ ARM64 산출물에는 기본 주행·운전자 모니터링과 해상도별 영�
 `dev`/`main`은 검증된 채널 산출물에서만 생성·갱신됩니다. publisher는 신뢰된 main-source workflow에서 정확한 채널 artifact와 source merge SHA를 검증한 뒤 일반 non-force push를 사용합니다. 경쟁 push나 보호 규칙 거부 시 실패하며 이전 ref를 유지합니다. 산출물 메타데이터는 `device_validation_status: not_performed`를 기록합니다. comma four에서 실제 설치·업데이트·롤백까지 확인하는 자동/실기기 검증은 현재 없습니다.
 
 이번 cutover 전에 저장소 소유자가 구형 `dev-prebuilt`/`main-prebuilt`를 대상으로 하는 설치 기기가 없음을 확인했습니다. 이에 따라 구형 ref 호환성을 남기지 않고 `dev`/`main`을 새 배포 ref로 사용합니다. 이후 구형 ref를 다시 사용하는 배포가 생기면 기기 보유 여부와 대상 전환을 확인하기 전에는 ref를 제거하지 않습니다. 공식 설치 서비스의 HTTP 응답 및 바이너리 설정 확인은 실제 기기 설치·업데이트·롤백 검증과 구분하며, 이번 작업에서는 실기기 검증을 수행하지 않습니다.
+
+### 2026-12-16 Stable UI 게시 기록
+
+[승인 #146](https://github.com/narupilot/narupilot/pull/146) 이후 [Dev 목록 동기화 #147](https://github.com/narupilot/narupilot/pull/147)로 문서 참조가 이동해 첫 실행이 중단됐습니다. 이때 승인 목록과 게시 전 제품 트리가 달라 복구 검사도 실패했습니다. 두 참조가 확정된 뒤 [승인 기준선 재빌드](https://github.com/narupilot/narupilot/actions/runs/49694003139)로 Linux와 ARM64/AGNOS 검증을 통과하고 [#148](https://github.com/narupilot/narupilot/pull/148)을 일반 병합했습니다.
+
+- 원본 `3c60e59e` → 후보 `a1a85a55` → 소스 병합 `2cdce190` → 설치용 `main`의 `6f877a41`
+- [Release 484141943](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-stable-a1a85a5588002f4f264bc52ef393242148cd92ff)의 `prebuilt.tar.gz` SHA-256은 `30776742a333ff4e5aadf2ad83f7ca8aa73124287e2c8e592ffc4ee69968def4`입니다. 실기기 상태는 `not_performed`입니다.
+
+공개 파일 3개의 SHA-256 및 출처 증명과 설치 트리를 대조했습니다. [게시 후 복구 검사](https://github.com/narupilot/narupilot/actions/runs/49696101886)도 추가 게시 없이 성공했습니다.
 
 ## 장애 대응
 
