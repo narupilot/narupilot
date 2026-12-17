@@ -32,6 +32,49 @@ LaneChangeDirection = log.LaneChangeDirection
 ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
 
 
+class SteeringSubMaster(messaging.SubMaster):
+  """A steering handover is complete only with a response for the new source."""
+  angle_source = "unknown"
+  parameter_source = "unknown"
+  saw_mdps = False
+  handover_pending = False
+  switched_at = 0
+  parameters_at = 0
+
+  def update_msgs(self, cur_time, msgs):
+    super().update_msgs(cur_time, msgs)
+    for event in msgs:
+      if event is None:
+        continue
+      if event.which() == "carState":
+        source = str(event.narupilotSteeringSource)
+        if source != self.angle_source:
+          if self.angle_source in ("sas", "mdps") and source in ("sas", "mdps"):
+            self.handover_pending = True
+          self.angle_source = source
+          self.switched_at = event.logMonoTime
+          self.saw_mdps |= source == "mdps"
+      elif event.which() == "vehicleParameters" and event.valid:
+        self.parameter_source = str(event.narupilotSteeringSource)
+        self.parameters_at = event.logMonoTime
+        self.saw_mdps |= self.parameter_source == "mdps"
+
+  def prepare_torque_history(self, controller, active: bool, curvature: float, speed: float) -> None:
+    # reset() retains the delay deque. During handover torque v1 appends
+    # inactive targets and v0 keeps old ones. Replace both before first use.
+    if active and self.handover_pending and self.steering_pair_ready():
+      history = controller.lat_accel_request_buffer
+      history.extend([curvature * speed ** 2] * controller.lat_accel_request_buffer_len)
+      self.handover_pending = False
+
+  def steering_pair_ready(self) -> bool:
+    # Preserve SAS-only operation and unmarked legacy replay.
+    if not self.saw_mdps:
+      return True
+    return (self.angle_source in ("sas", "mdps") and self.angle_source == self.parameter_source
+            and self.parameters_at >= self.switched_at)
+
+
 class Controls(ControlsExt):
   def __init__(self) -> None:
     self.params = Params()
@@ -44,7 +87,7 @@ class Controls(ControlsExt):
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP, self.CP_SP)
 
-    self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
+    self.sm = SteeringSubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance'] + self.sm_services_ext,
                                   poll='selfdriveState')
@@ -102,7 +145,7 @@ class Controls(ControlsExt):
 
       self.LaC.extension.update_model_v2(self.sm['modelV2'])
 
-      self.LaC.extension.update_lateral_lag(self.lat_delay)
+      self.LaC.extension.update_lateral_lag(self.sm["lateralDelay"].lateralDelay)
 
     long_plan = self.sm['longitudinalPlan']
     model_v2 = self.sm['modelV2']
@@ -116,7 +159,7 @@ class Controls(ControlsExt):
     # Get which state to use for active lateral control
     _lat_active = self.get_lat_active(self.sm)
 
-    CC.latActive = _lat_active and not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
+    CC.latActive = _lat_active and self.sm.steering_pair_ready() and not CS.steerFaultTemporary and not CS.steerFaultPermanent and \
                    (not standstill or self.CP.steerAtStandstill)
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and \
                     (self.CP.openpilotLongitudinalControl or not self.CP_SP.pcmCruiseSpeed)
@@ -148,6 +191,8 @@ class Controls(ControlsExt):
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
+    if isinstance(self.LaC, (LatControlTorque, LatControlTorqueV0)):
+      self.sm.prepare_torque_history(self.LaC, CC.latActive, self.curvature, CS.vEgo)
     steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
                                                      self.steer_limited_by_safety, self.desired_curvature,
                                                      self.calibrated_pose, curvature_limited, lat_delay)

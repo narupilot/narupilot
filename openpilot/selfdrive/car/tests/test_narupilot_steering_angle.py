@@ -368,3 +368,72 @@ def test_ioniq5_closed_loop_native_eps_recovery():
   assert any(baseline[:200]) and not any(baseline[200:216]) and any(baseline[216:])
   assert run("sas") == baseline
   assert run("mdps") == baseline
+
+
+def test_steering_handover_requires_fresh_matching_parameters():
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.controls.controlsd import SteeringSubMaster
+
+  sm = SteeringSubMaster(["carState", "vehicleParameters"], poll="carState")
+
+  def receive(service, source, stamp, valid=True):
+    msg = messaging.new_message(service)
+    msg.valid = valid
+    msg.logMonoTime = stamp
+    msg.narupilotSteeringSource = source
+    sm.update_msgs(stamp * 1e-9, [msg.as_reader()])
+    return sm.steering_pair_ready()
+
+  assert receive("carState", "unknown", 1)
+  assert receive("carState", "sas", 2)
+  assert receive("vehicleParameters", "sas", 3)
+  assert not receive("carState", "mdps", 5)
+  assert not receive("vehicleParameters", "sas", 6)
+  assert not receive("vehicleParameters", "mdps", 7, False)
+  assert receive("vehicleParameters", "mdps", 8)
+  assert receive("carState", "mdps", 9)
+  assert not receive("carState", "sas", 10)
+  assert not receive("carState", "mdps", 11)
+  assert not receive("vehicleParameters", "mdps", 10)
+  assert receive("vehicleParameters", "mdps", 12)
+  assert not receive("carState", "sas", 13)
+  assert receive("vehicleParameters", "sas", 14)
+
+
+def test_torque_delay_history_is_replaced_once_per_actual_handover():
+  from collections import deque
+  from openpilot.cereal import messaging
+  from openpilot.selfdrive.controls.controlsd import SteeringSubMaster
+
+  sm = SteeringSubMaster(["carState", "vehicleParameters"], poll="carState")
+  history = deque([1., 2., 3.], maxlen=3)
+  ctrl = SimpleNamespace(lat_accel_request_buffer=history, lat_accel_request_buffer_len=3)
+
+  def receive(service, source, stamp, valid=True):
+    msg = messaging.new_message(service)
+    msg.valid = valid
+    msg.logMonoTime = stamp
+    msg.narupilotSteeringSource = source
+    sm.update_msgs(stamp * 1e-9, [msg.as_reader()])
+
+  receive("carState", "sas", 1)
+  receive("vehicleParameters", "sas", 2)
+  sm.prepare_torque_history(ctrl, True, .01, 10.)
+  assert list(history) == [1., 2., 3.]
+  for i, source in enumerate(("mdps", "sas", "mdps")):
+    t = 10 * (i + 1)
+    history.extend([1., 2., 3.])
+    receive("carState", source, t)
+    receive("vehicleParameters", source, t + 1, False)
+    sm.prepare_torque_history(ctrl, True, .01, 10.)
+    assert list(history) == [1., 2., 3.]
+    receive("vehicleParameters", source, t + 2)
+    sm.prepare_torque_history(ctrl, False, .01, 10.)
+    history.append(7.)
+    receive("carState", source, t + 3)
+    sm.prepare_torque_history(ctrl, True, -.0025, 20.)
+    assert list(history) == [-1.] * 3
+    history.append(4.)
+    sm.prepare_torque_history(ctrl, False, .01, 10.)
+    sm.prepare_torque_history(ctrl, True, .01, 10.)
+    assert list(history) == [-1., -1., 4.]
