@@ -1,6 +1,6 @@
-From ff9ead9711a8a75f9a6639226c4685b6238d72a8 Mon Sep 17 00:00:00 2001
+From cefcada27157fa48624b16708d4ce3f2a5e94221 Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Thu, 17 Dec 2026 12:43:02 +0900
+Date: Thu, 17 Dec 2026 12:48:28 +0900
 Subject: [PATCH] narupilot vehicle-ui@1.4.0
 
 ---
@@ -18,14 +18,15 @@ Subject: [PATCH] narupilot vehicle-ui@1.4.0
  .../ui/tests/test_mici_settings_sp.py         |  34 ++
  .../ui/tests/test_mici_vehicle_policy.py      |  55 ++
  .../selfdrive/ui/tests/test_vehicle_policy.py | 109 ++++
- .../sunnypilot/sunnylink/settings_access.py   | 114 ++++
- .../sunnypilot/sunnylink/settings_ui.json     | 167 ++++--
+ .../sunnypilot/sunnylink/settings_access.py   | 113 ++++
+ .../sunnypilot/sunnylink/settings_ui.json     | 189 ++++--
+ .../settings_ui_src/pages/cruise.yaml         |  13 +
  .../settings_ui_src/pages/device.yaml         |   4 +-
  .../settings_ui_src/pages/display.yaml        |  26 +-
  .../settings_ui_src/pages/models.yaml         |  29 +-
  .../settings_ui_src/pages/steering.yaml       |  24 +
  .../settings_ui_src/pages/visuals.yaml        |   6 +
- 21 files changed, 1327 insertions(+), 125 deletions(-)
+ 22 files changed, 1361 insertions(+), 125 deletions(-)
  create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
  create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/vehicle_policy.py
  create mode 100644 openpilot/selfdrive/ui/mici/layouts/settings/visuals.py
@@ -1380,10 +1381,10 @@ index 0000000000000000000000000000000000000000..7477c40f1d216273fce47053d3e96691
 +    assert not allowed()
 diff --git a/openpilot/sunnypilot/sunnylink/settings_access.py b/openpilot/sunnypilot/sunnylink/settings_access.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d3c738703406a18e01c918e40c9fba9ed152a05
+index 0000000000000000000000000000000000000000..0a607b052d3d34c489ab330c2eed4aada6c67c87
 --- /dev/null
 +++ b/openpilot/sunnypilot/sunnylink/settings_access.py
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,113 @@
 +"""Server-side validation of SunnyLink setting definitions and values."""
 +import math
 +import operator
@@ -1407,8 +1408,7 @@ index 0000000000000000000000000000000000000000..1d3c738703406a18e01c918e40c9fba9
 +  def subpanels(nodes, inherited):
 +    for panel in nodes:
 +      trigger = panel.get("trigger_condition")
-+      if trigger is None and panel.get("trigger_key"):
-+        trigger = {"type": "param", "key": panel["trigger_key"], "equals": True}
++      # trigger_key can be the selector itself (SpeedLimitMode), not a boolean prerequisite.
 +      rules = inherited + rules_for(panel) + ([trigger] if trigger else [])
 +      items(panel.get("items", []), rules)
 +
@@ -1499,7 +1499,7 @@ index 0000000000000000000000000000000000000000..1d3c738703406a18e01c918e40c9fba9
 +  except (KeyError, ValueError, TypeError, OverflowError):
 +    return False
 diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
-index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802ea5832f4 100644
+index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..98e04a27848874268fe9e2f365c688874cdefcf5 100644
 --- a/openpilot/sunnypilot/sunnylink/settings_ui.json
 +++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
 @@ -565,6 +565,43 @@
@@ -1546,7 +1546,36 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
          }
        ]
      },
-@@ -1133,10 +1170,6 @@
+@@ -587,6 +624,28 @@
+               "title": "Disengage Cruise on Accelerator Pedal",
+               "description": "When enabled, pressing the accelerator pedal will disengage longitudinal control."
+             },
++            {
++              "key": "InitialCruiseSpeedKph",
++              "widget": "option",
++              "title": "Initial max speed",
++              "description": "Initial cruise speed stored in km/h. Resume restores the previous maximum.",
++              "min": 40,
++              "max": 145,
++              "step": 5,
++              "unit": "km/h",
++              "visibility": [
++                {
++                  "type": "capability",
++                  "field": "has_longitudinal_control",
++                  "equals": true
++                },
++                {
++                  "type": "capability",
++                  "field": "pcm_cruise",
++                  "equals": false
++                }
++              ]
++            },
+             {
+               "key": "LongitudinalPersonality",
+               "widget": "multiple_button",
+@@ -1133,10 +1192,6 @@
                "widget": "multiple_button",
                "title": "Onroad Brightness Delay",
                "options": [
@@ -1557,7 +1586,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
                  {
                    "value": 3,
                    "label": "3s"
-@@ -1145,6 +1178,10 @@
+@@ -1145,6 +1200,10 @@
                    "value": 5,
                    "label": "5s"
                  },
@@ -1568,7 +1597,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
                  {
                    "value": 10,
                    "label": "10s"
-@@ -1161,14 +1198,38 @@
+@@ -1161,14 +1220,38 @@
                    "value": 60,
                    "label": "1m"
                  },
@@ -1607,7 +1636,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
                  {
                    "value": 600,
                    "label": "10m"
-@@ -1231,23 +1292,23 @@
+@@ -1231,23 +1314,23 @@
                  },
                  {
                    "value": 70,
@@ -1636,7 +1665,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
                  },
                  {
                    "value": 120,
-@@ -1359,7 +1420,17 @@
+@@ -1359,7 +1442,17 @@
                "key": "ShowTurnSignals",
                "widget": "toggle",
                "title": "Display Turn Signals",
@@ -1655,7 +1684,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
              },
              {
                "key": "RoadNameToggle",
-@@ -1517,13 +1588,33 @@
+@@ -1517,13 +1610,33 @@
                "key": "GreenLightAlert",
                "widget": "toggle",
                "title": "Green Traffic Light Alert (Beta)",
@@ -1691,7 +1720,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
              },
              {
                "key": "RainbowMode",
-@@ -1619,7 +1710,12 @@
+@@ -1619,7 +1732,12 @@
              {
                "key": "OffroadMode",
                "widget": "toggle",
@@ -1705,7 +1734,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
              },
              {
                "key": "DeviceBootMode",
-@@ -1651,7 +1747,7 @@
+@@ -1651,7 +1769,7 @@
                "key": "MaxTimeOffroad",
                "widget": "option",
                "title": "Max Time Offroad",
@@ -1714,7 +1743,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
                "options": [
                  {
                    "value": 0,
-@@ -2045,14 +2141,11 @@
+@@ -2045,14 +2163,11 @@
                "key": "LaneTurnValue",
                "widget": "option",
                "title": "Adjust Lane Turn Speed",
@@ -1732,7 +1761,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
                "enablement": [
                  {
                    "type": "param",
-@@ -2065,36 +2158,6 @@
+@@ -2065,36 +2180,6 @@
                    "equals": true
                  }
                ]
@@ -1769,7 +1798,7 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
              }
            ]
          },
-@@ -2154,8 +2217,8 @@
+@@ -2154,8 +2239,8 @@
                "unit": "meters",
                "enablement": [
                  {
@@ -1780,6 +1809,30 @@ index 6e462ce95118fd386e1e3411dd309eac2c4d5a1e..2841303caa56553e2a619a1185778802
                    "equals": true
                  }
                ]
+diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml
+index 582554f6ffe4a3544282636da241514be2a5dba9..da656d9f1b480fe09c58b41694109075f8391c90 100644
+--- a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml
++++ b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/cruise.yaml
+@@ -15,6 +15,19 @@ sections:
+     widget: toggle
+     title: Disengage Cruise on Accelerator Pedal
+     description: When enabled, pressing the accelerator pedal will disengage longitudinal control.
++  - key: InitialCruiseSpeedKph
++    widget: option
++    title: Initial max speed
++    description: Initial cruise speed stored in km/h. Resume restores the previous maximum.
++    min: 40
++    max: 145
++    step: 5
++    unit: km/h
++    visibility:
++    - $ref: '#/macros/longitudinal'
++    - type: capability
++      field: pcm_cruise
++      equals: false
+   - key: LongitudinalPersonality
+     widget: multiple_button
+     title: Driving Personality
 diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/device.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/device.yaml
 index bf5f7883abc875c13a4acebec97a087d24cecb18..78734414f73cd2f2f78ed1c22a4930d85f395c21 100644
 --- a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/device.yaml

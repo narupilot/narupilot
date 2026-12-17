@@ -1,6 +1,6 @@
-From 23bcdbaf94ddb565ec37ef7093632370e799d7cf Mon Sep 17 00:00:00 2001
+From 2277e8d7fb8beb6db479d99d8dd53652a429b80e Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Thu, 17 Dec 2026 12:43:03 +0900
+Date: Thu, 17 Dec 2026 12:48:29 +0900
 Subject: [PATCH] narupilot steering-angle-source@1.3.11
 
 ---
@@ -14,12 +14,12 @@ Subject: [PATCH] narupilot steering-angle-source@1.3.11
  .../selfdrive/locationd/test/test_paramsd.py  | 118 +++++
  .../ui/mici/layouts/settings/vehicle.py       |  58 +++
  .../selfdrive/car/narupilot_steering_angle.py | 177 +++++++
- .../sunnypilot/sunnylink/athena/sunnylinkd.py | 117 ++++-
- .../sunnylink/athena/tests/test_sunnylinkd.py |  92 +++-
+ .../sunnypilot/sunnylink/athena/sunnylinkd.py | 145 +++++-
+ .../sunnylink/athena/tests/test_sunnylinkd.py | 104 ++++-
  .../sunnypilot/sunnylink/capabilities.py      |   5 +
  .../sunnypilot/sunnylink/settings_ui.json     |  28 ++
  .../settings_ui_src/pages/vehicle.yaml        |  15 +
- 15 files changed, 1249 insertions(+), 40 deletions(-)
+ 15 files changed, 1286 insertions(+), 43 deletions(-)
  create mode 100644 openpilot/selfdrive/car/tests/test_narupilot_steering_angle.py
  create mode 100644 openpilot/sunnypilot/selfdrive/car/narupilot_steering_angle.py
 
@@ -1295,7 +1295,7 @@ index 0000000000000000000000000000000000000000..16cd2ea31c6e7ab42fdc10102db15d5f
 +    result.steerFaultTemporary = True
 +  return result
 diff --git a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
-index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a105eb40a 100755
+index 4eb586b2832932524e5a912c81c6a3715963dfd1..494a0426c423345585bf6399385d5d15e152a9cc 100755
 --- a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
 +++ b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
 @@ -10,6 +10,7 @@ from __future__ import annotations
@@ -1338,11 +1338,31 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
  }
  
  
-@@ -170,10 +185,35 @@ def toggleLogUpload(enabled: bool):
+@@ -170,10 +185,55 @@ def toggleLogUpload(enabled: bool):
    DISALLOW_LOG_UPLOAD.clear() if enabled and DISALLOW_LOG_UPLOAD.is_set() else DISALLOW_LOG_UPLOAD.set()
  
  
 +EXCLUDED_SETTINGS = BLOCKED_PARAMS
++
++
++def device_schema():
++  # Use the same displayed 5-unit steps and integer km/h storage as the Mici picker.
++  from openpilot.common.constants import CV
++  from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, V_CRUISE_MAX
++  schema = generate_schema()
++  metric = params.get_bool("IsMetric")
++  conversion = 1 if metric else CV.KPH_TO_MPH
++  for panel in schema["panels"]:
++    for section in panel.get("sections", []):
++      for item in section.get("items", []):
++        if item.get("key") == "InitialCruiseSpeedKph":
++          unit = "km/h" if metric else "mph"
++          item["unit"] = unit
++          item["options"] = [{"value": round(n / conversion), "label": f"{n} {unit}"}
++                             for n in range(round(V_CRUISE_INITIAL * conversion), round(V_CRUISE_MAX * conversion) + 1, 5)]
++          for field in ("min", "max", "step"):
++            item.pop(field)
++  return schema
 +
 +
 +def readable_settings() -> set[str]:
@@ -1376,9 +1396,12 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
  
  
  @dispatcher.add_method
-@@ -187,6 +227,11 @@ def getParamsMetadata() -> str:
+@@ -185,8 +245,13 @@ def getParamsMetadata() -> str:
+   runtime capabilities.
+   """
    try:
-     schema = generate_schema()
+-    schema = generate_schema()
++    schema = device_schema()
      schema["capabilities"] = generate_capabilities()
 +    for panel in schema["panels"]:
 +      for section in panel.get("sections", []):
@@ -1388,7 +1411,7 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
      schema["capability_labels"] = CAPABILITY_LABELS
      schema["car_capability_fields"] = CAR_CAPABILITY_FIELDS
      schema["default_model"] = DEFAULT_MODEL
-@@ -202,7 +247,7 @@ def getParamsMetadata() -> str:
+@@ -202,7 +267,7 @@ def getParamsMetadata() -> str:
  @dispatcher.add_method(params_keys=list_of(PARAM_KEY), compression=boolean)
  def getParams(params_keys: list[str], compression: bool = False) -> str | dict[str, str]:
    params = Params()
@@ -1397,7 +1420,7 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
  
    try:
      zero_values: dict[int, bytes] = {
-@@ -219,6 +264,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
+@@ -219,6 +284,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
      params_dict: dict[str, list[dict[str, str | bool | int]]] = {"params": []}
      for key in param_keys_validated:
        value = get_param_as_byte(key)
@@ -1405,7 +1428,7 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
        if value is None:
          value = get_param_as_byte(key, get_default=True)
        if value is None:
-@@ -228,7 +274,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
+@@ -228,7 +294,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
        params_dict["params"].append({
          "key": key,
          "value": base64.b64encode(gzip.compress(value) if compression else value).decode('utf-8'),
@@ -1414,11 +1437,11 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
          "is_compressed": compression
        })
  
-@@ -243,17 +289,74 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
+@@ -243,23 +309,82 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
  
  @dispatcher.add_method(params_to_update=dict_of(PARAM_KEY, BASE64), compression=boolean)
  def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
-+  definitions = setting_definitions(generate_schema())
++  definitions = setting_definitions(device_schema())
 +  allowed = {key for key in definitions if key not in BLOCKED_PARAMS
 +             and (not key.startswith(("Jetlink", "Offroad_Jetlink")))}
 +  saved = False
@@ -1435,6 +1458,8 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
 +      capabilities = generate_capabilities(params)
 +      if not setting_allowed(definitions[key], raw_value, params, capabilities):
 +        cloudlog.warning(f"sunnylinkd.saveParams: setting unavailable or invalid '{key}'")
++        continue
++      if key == "InitialCruiseSpeedKph" and not setting_allowed(setting_definitions(device_schema())[key], raw_value, params, capabilities):
 +        continue
 +      if key == "AlwaysOnDM" and params.get_bool("AlwaysOnDMLock"):
 +        continue
@@ -1491,8 +1516,16 @@ index 4eb586b2832932524e5a912c81c6a3715963dfd1..1135bea3bfa216ae7eadb12af370447a
    # Increment version counter for frontend change detection
    try:
      current = int(params.get("ParamsVersion") or "0")
+-    params.put("ParamsVersion", str(current + 1), block=True)
++    params.put("ParamsVersion", current + 1, block=True)
+   except Exception:
+-    pass
++    cloudlog.exception("sunnylinkd.saveParams: version update failed")
+ 
+ 
+ def startLocalProxy(global_end_event: threading.Event, remote_ws_uri: str, local_port: int) -> dict[str, int]:
 diff --git a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
-index 2f58dd45cae24d26bb20c0f6df61d03db308fc5b..ea0aac036654a527d8fab69a7947456beef85434 100644
+index 2f58dd45cae24d26bb20c0f6df61d03db308fc5b..6b3c581e9e10c65ee4ed2a57b44b5f0e278ede20 100644
 --- a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
 +++ b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
 @@ -4,6 +4,10 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
@@ -1538,7 +1571,7 @@ index 2f58dd45cae24d26bb20c0f6df61d03db308fc5b..ea0aac036654a527d8fab69a7947456b
      }
  
      sunnylinkd.saveParams(allowed_params)
-@@ -43,21 +54,88 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
+@@ -43,21 +54,100 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
      # verify content
      assert len(self.saved_params) == 2
      keys_saved = [p[0] for p in self.saved_params]
@@ -1593,6 +1626,18 @@ index 2f58dd45cae24d26bb20c0f6df61d03db308fc5b..ea0aac036654a527d8fab69a7947456b
 -    assert self.saved_params[0][1] == "10"
 +    assert self.saved_params[0][0] == "QuietMode"
 +    assert self.saved_params[0][1] == "MQ=="
++
++  def test_cruise_picker_uses_display_units_and_integer_kph(self):
++    device = sunnylinkd.Params()
++    with patch.object(sunnylinkd, "params", device):
++      for metric, first, last, count in ((True, 40, 145, 22), (False, 40, 145, 14)):
++        device.put_bool("IsMetric", metric, block=True)
++        options = sunnylinkd.setting_definitions(sunnylinkd.device_schema())["InitialCruiseSpeedKph"][0]["options"]
++        assert len(options) == count
++        assert options[0]["value"] == first
++        assert options[-1]["value"] == last
++        assert options[1]["value"] == (45 if metric else 48)
++        assert options[1]["label"] == ("45 km/h" if metric else "30 mph")
 +
 +  def test_delay_values_are_validated(self):
 +    device = MagicMock()
@@ -1677,10 +1722,10 @@ index 1904576792e4f4de760da9f8f5c2c74cabfc47a3..7574bad8ff59141852f89deb0559c61a
  
    return caps
 diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
-index 2841303caa56553e2a619a1185778802ea5832f4..76ab39f486536d6b3499cac68fe20193730ad853 100644
+index 98e04a27848874268fe9e2f365c688874cdefcf5..c1b875926c4b8b03ffe9cf31b5255c26ff5f77b0 100644
 --- a/openpilot/sunnypilot/sunnylink/settings_ui.json
 +++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
-@@ -2233,6 +2233,34 @@
+@@ -2255,6 +2255,34 @@
        "title": "Hyundai / Kia / Genesis Settings",
        "description": "",
        "items": [

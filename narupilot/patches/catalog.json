@@ -290,8 +290,8 @@
         {
           "version": "1.4.0",
           "file": "versions/vehicle-ui/1.4.0.patch",
-          "sha256": "efcbdeb6e0be0575e44115e4f92de70da23eba543060d7453cf87cb351845d39",
-          "source_commit": "ff9ead9711a8a75f9a6639226c4685b6238d72a8",
+          "sha256": "902a94e571ee7b41ba2cc4cc852d6718bbd89a66422c4cacbb7594b9fc35dc43",
+          "source_commit": "cefcada27157fa48624b16708d4ce3f2a5e94221",
           "depends_on": [],
           "approval": {
             "status": "experimental"
@@ -501,8 +501,8 @@
         {
           "version": "1.3.11",
           "file": "versions/steering-angle-source/1.3.11.patch",
-          "sha256": "cf410e8ddff133a1e0959c0502f39b6244b5c578e4971f363f3b41bec8315b44",
-          "source_commit": "23bcdbaf94ddb565ec37ef7093632370e799d7cf",
+          "sha256": "94271c667ef3476ba00cf957ca5cfc3c1fee82f2a1660f6c748265d836d12208",
+          "source_commit": "2277e8d7fb8beb6db479d99d8dd53652a429b80e",
           "depends_on": [
             "vehicle-ui@1.4.0"
           ],
@@ -816,8 +816,8 @@
         {
           "version": "1.1.7",
           "file": "versions/jetlink/1.1.7.patch",
-          "sha256": "fcffc8544df48918c70172c10925c5ebc75eb5696f9feb217b6b66c3ceebe968",
-          "source_commit": "5b3ca6e586cbe864b006411960cab944c48bcf58",
+          "sha256": "83c5c4475c002bf2f9e1b8978a40aad5bad9ffc7b7f8c62c0d451ae1749516bd",
+          "source_commit": "84cf0cf25ed869f68578cd480805cd994f3bea7b",
           "depends_on": [
             "vehicle-ui@1.4.0",
             "steering-angle-source@1.3.11"
@@ -1044,8 +1044,8 @@
         {
           "version": "1.0.15",
           "file": "versions/mirror/1.0.15.patch",
-          "sha256": "9dec645966ce2d17741ae9742fa01f8bc88272dedccae057f379f6225f8cb037",
-          "source_commit": "a72d0b171717a33a09609da010d3e90e1ef25fb3",
+          "sha256": "53288e8516ca180a027b62b08289999f370331de1dfa32d01544edbce784125b",
+          "source_commit": "fb8f726b10a0334b4f22b70a695a20b99d1a2d5e",
           "depends_on": [
             "vehicle-ui@1.4.0",
             "steering-angle-source@1.3.11",

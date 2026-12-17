@@ -26,3 +26,16 @@ sections:
       equals: true
     enablement:
     - $ref: '#/macros/offroad'
+  - key: JetlinkChargePhone
+    widget: toggle
+    title: Charge phone over USB
+    description: Off by default. Reconnect the direct cable after changing this option. Some phones may lose the link when charging.
+    visibility:
+    - type: capability
+      field: jetlink_available
+      equals: true
+    - type: param
+      key: JetlinkLink
+      equals: 2
+    enablement:
+    - $ref: '#/macros/offroad'

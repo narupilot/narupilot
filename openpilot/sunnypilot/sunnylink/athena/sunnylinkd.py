@@ -194,15 +194,35 @@ VIRTUAL_MIRROR_KEY = "NarupilotMirrorEnabled"
 EXCLUDED_SETTINGS = BLOCKED_PARAMS
 
 
+def device_schema():
+  # Use the same displayed 5-unit steps and integer km/h storage as the Mici picker.
+  from openpilot.common.constants import CV
+  from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, V_CRUISE_MAX
+  schema = generate_schema()
+  metric = params.get_bool("IsMetric")
+  conversion = 1 if metric else CV.KPH_TO_MPH
+  for panel in schema["panels"]:
+    for section in panel.get("sections", []):
+      for item in section.get("items", []):
+        if item.get("key") == "InitialCruiseSpeedKph":
+          unit = "km/h" if metric else "mph"
+          item["unit"] = unit
+          item["options"] = [{"value": round(n / conversion), "label": f"{n} {unit}"}
+                             for n in range(round(V_CRUISE_INITIAL * conversion), round(V_CRUISE_MAX * conversion) + 1, 5)]
+          for field in ("min", "max", "step"):
+            item.pop(field)
+  return schema
+
+
 def readable_settings() -> set[str]:
   keys = collect_all_keys(generate_schema()) - EXCLUDED_SETTINGS
-  # Only the connection preference is public. Other Jetlink keys contain internal state.
-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink"}
+  # Only connection and iOS charging preferences are public. Other Jetlink keys contain internal state.
+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
 
 
 def writable_settings() -> set[str]:
   keys = setting_definitions(generate_schema()).keys() - BLOCKED_PARAMS
-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink"}
+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
 
 
 def decode_setting(value: str, compression: bool) -> bytes:
@@ -234,7 +254,7 @@ def getParamsMetadata() -> str:
   runtime capabilities.
   """
   try:
-    schema = generate_schema()
+    schema = device_schema()
     schema["capabilities"] = generate_capabilities()
     for panel in schema["panels"]:
       for section in panel.get("sections", []):
@@ -309,9 +329,9 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
 
 @dispatcher.add_method(params_to_update=dict_of(PARAM_KEY, BASE64), compression=boolean)
 def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
-  definitions = setting_definitions(generate_schema())
+  definitions = setting_definitions(device_schema())
   allowed = {key for key in definitions if key not in BLOCKED_PARAMS
-             and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink")}
+             and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone"))}
   saved = False
   for key, value in params_to_update.items():
     # Never accept arbitrary parameter names, internal state or credentials.
@@ -324,6 +344,8 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
       capabilities = generate_capabilities(params)
       if not setting_allowed(definitions[key], raw_value, params, capabilities):
         cloudlog.warning(f"sunnylinkd.saveParams: setting unavailable or invalid '{key}'")
+        continue
+      if key == "InitialCruiseSpeedKph" and not setting_allowed(setting_definitions(device_schema())[key], raw_value, params, capabilities):
         continue
       if key == "AlwaysOnDM" and params.get_bool("AlwaysOnDMLock"):
         continue
@@ -346,9 +368,14 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
             params.put(key, delay, block=True)
             saved = True
         continue
-      if key == "JetlinkLink":
+      if key in ("JetlinkLink", "JetlinkChargePhone"):
         if (params.get("IsOffroad") is not True or params.get_bool("IsEngaged")
             or not capabilities["jetlink_available"]):
+          continue
+        if key == "JetlinkChargePhone":
+          if params.get("JetlinkLink") == 2 and raw_value.lower() in (b"0", b"1", b"true", b"false"):
+            params.put_bool(key, raw_value.lower() in (b"1", b"true"), block=True)
+            saved = True
           continue
         if raw_value in (b"0", b"1", b"2"):
           params.put(key, int(raw_value), block=True)
@@ -394,9 +421,9 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
   # Increment version counter for frontend change detection
   try:
     current = int(params.get("ParamsVersion") or "0")
-    params.put("ParamsVersion", str(current + 1), block=True)
+    params.put("ParamsVersion", current + 1, block=True)
   except Exception:
-    pass
+    cloudlog.exception("sunnylinkd.saveParams: version update failed")
 
 
 def startLocalProxy(global_end_event: threading.Event, remote_ws_uri: str, local_port: int) -> dict[str, int]:

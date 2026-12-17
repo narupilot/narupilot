@@ -450,5 +450,5 @@ SAS는 원본 상태를 사용하고 MDPS는 조향각과 시간차로 계산한
 ### 실제 패치 파일
 
 - [`1.3.11.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.11.patch)
-- SHA-256: `cf410e8ddff133a1e0959c0502f39b6244b5c578e4971f363f3b41bec8315b44`
-- 원본 커밋: `23bcdbaf94ddb565ec37ef7093632370e799d7cf`
+- SHA-256: `94271c667ef3476ba00cf957ca5cfc3c1fee82f2a1660f6c748265d836d12208`
+- 원본 커밋: `2277e8d7fb8beb6db479d99d8dd53652a429b80e`

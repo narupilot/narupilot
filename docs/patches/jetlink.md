@@ -353,7 +353,7 @@ ADB 양쪽 초기값, 소유자 잠금, 실패·종료 복구, NCM 및 기존 �
 
 ### 변경 사항
 
-SunnyLink에 JetlinkLink 연결 설정을 추가합니다. 0은 끄기(기본), 1은 USB, 2는 iOS입니다. SDK와 AGNOS 가용성, 오프로드, 비제어 및 허용된 정수값을 확인합니다. USB 전원 경고를 표시합니다. 모델 선택은 기존 관리자가 담당합니다. 외부 추론·ADB 소유권 처리는 그대로 유지합니다.
+SunnyLink에 JetlinkLink 연결 설정을 추가합니다. 0은 끄기(기본), 1은 USB, 2는 iOS입니다. SDK와 AGNOS 가용성, 오프로드, 비제어 및 허용된 정수값을 확인합니다. USB 전원 경고를 표시합니다. iOS에서만 직결 휴대폰 충전(JetlinkChargePhone, 기본 꺼짐)을 설정할 수 있습니다. 케이블을 다시 연결해야 하며 기종에 따라 연결이 끊어질 수 있습니다. 모델 선택은 기존 관리자가 담당합니다. 외부 추론·ADB 소유권 처리는 그대로 유지합니다.
 
 ### 의존성
 
@@ -370,5 +370,5 @@ SunnyLink에 JetlinkLink 연결 설정을 추가합니다. 0은 끄기(기본), 
 ### 실제 패치 파일
 
 - [`1.1.7.patch`](../../narupilot/patches/versions/jetlink/1.1.7.patch)
-- SHA-256: `fcffc8544df48918c70172c10925c5ebc75eb5696f9feb217b6b66c3ceebe968`
-- 원본 커밋: `5b3ca6e586cbe864b006411960cab944c48bcf58`
+- SHA-256: `83c5c4475c002bf2f9e1b8978a40aad5bad9ffc7b7f8c62c0d451ae1749516bd`
+- 원본 커밋: `84cf0cf25ed869f68578cd480805cd994f3bea7b`

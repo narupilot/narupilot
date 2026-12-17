@@ -21,8 +21,7 @@ def setting_definitions(schema: dict) -> dict[str, tuple[dict, list[dict]]]:
   def subpanels(nodes, inherited):
     for panel in nodes:
       trigger = panel.get("trigger_condition")
-      if trigger is None and panel.get("trigger_key"):
-        trigger = {"type": "param", "key": panel["trigger_key"], "equals": True}
+      # trigger_key can be the selector itself (SpeedLimitMode), not a boolean prerequisite.
       rules = inherited + rules_for(panel) + ([trigger] if trigger else [])
       items(panel.get("items", []), rules)
 

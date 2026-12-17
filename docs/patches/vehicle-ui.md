@@ -271,7 +271,7 @@ Mici에서 실제 소비하는 설정을 복원합니다. 기존 파라미터와
 | Vehicle | HyundaiLongitudinalTuning, SubaruStopAndGo, SubaruStopAndGoManualParkingBrake, TeslaCoopSteering, TeslaMadsScreenButton, ToyotaEnforceStockLongitudinal, ToyotaStopAndGoHack, ToyotaEnhancedBsm, ToyotaTSS2Smooth | 브랜드, 차량 지원 플래그, 종방향 제어, 제어 활성 여부와 Toyota 확인 절차를 적용합니다. |
 | Software | DisableUpdates | software-update-ui 1.0.3에서 제공하며 고급 설정, 오프로드 및 재부팅 확인이 필요합니다. |
 
-Driving과 Vehicle이 공유하는 차선 경고·초기 속도·주행 성향은 기존 키를 유지합니다. BSM 지연은 순정 NUDGE(0)를 초과하는 값에만 허용합니다. 수동 지연은 0.05~0.50초, 0.01초 단위이며 기본 0.20초입니다. 자동 학습 기본값은 켜짐입니다. 화면에 표시하는 총 지연은 액추에이터 지연을 포함합니다.
+Driving과 Vehicle이 공유하는 차선 경고·초기 속도·주행 성향은 기존 키를 유지합니다. SunnyLink 초기 속도는 Mici의 5 km/h 또는 5 mph 간격을 따르며 정수 km/h로 저장합니다. BSM 지연은 순정 NUDGE(0)를 초과하는 값에만 허용합니다. 수동 지연은 0.05~0.50초, 0.01초 단위이며 기본 0.20초입니다. 자동 학습 기본값은 켜짐입니다. 화면에 표시하는 총 지연은 액추에이터 지연을 포함합니다.
 
 Mici 전용 렌더러가 없는 TorqueBar 선택, ShowTurnSignals, RoadNameToggle, StandstillTimer, RocketFuel, ChevronInfo, DevUIInfo, TrueVEgoUI, HideVEgoUI, GreenLightAlert, LeadDepartAlert는 추가하지 않습니다. 언어 정보, 기기 인증, 네트워크 자격증명, 모델 캐시·즐겨찾기 및 센서 학습값은 일반 원격 입력이 아닙니다. QuickBootToggle은 prebuilt 파일 관리용이고 EnableGithubRunner는 기기 소비 경로가 확인되지 않았습니다. 기존 모델 패널의 원격 비활성 정책을 유지하며 지연 설정만 원격 Steering에서 제공합니다.
 
@@ -290,5 +290,5 @@ Mici 전용 렌더러가 없는 TorqueBar 선택, ShowTurnSignals, RoadNameToggl
 ### 실제 패치 파일
 
 - [`1.4.0.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.0.patch)
-- SHA-256: `efcbdeb6e0be0575e44115e4f92de70da23eba543060d7453cf87cb351845d39`
-- 원본 커밋: `ff9ead9711a8a75f9a6639226c4685b6238d72a8`
+- SHA-256: `902a94e571ee7b41ba2cc4cc852d6718bbd89a66422c4cacbb7594b9fc35dc43`
+- 원본 커밋: `cefcada27157fa48624b16708d4ce3f2a5e94221`

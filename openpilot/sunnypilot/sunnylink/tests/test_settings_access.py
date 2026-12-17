@@ -52,6 +52,18 @@ class TestSettingsAccess(unittest.TestCase):
         self.caps[cap] = True
         self.assertFalse(self.allowed(key, b"999"))
 
+  def test_speed_mode_can_be_changed_from_off(self):
+    self.params.values["SpeedLimitMode"] = 0
+    self.assertTrue(self.allowed("SpeedLimitMode", b"2"))
+    self.assertFalse(self.allowed("SpeedLimitMode", b"3"))
+
+  def test_phone_charging_requires_ios(self):
+    for mode in (0, 1, 2):
+      self.params.values["JetlinkLink"] = mode
+      self.assertEqual(self.allowed("JetlinkChargePhone", b"1"), mode == 2)
+    self.params.values["IsEngaged"] = True
+    self.assertFalse(self.allowed("JetlinkChargePhone", b"1"))
+
   def test_delay_bounds_and_dependencies(self):
     self.assertTrue(self.allowed("LagdToggleDelay", b"0.25"))
     for value in (b"nan", b"inf", b"-1", b"0.51", b"0.055"):

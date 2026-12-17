@@ -625,6 +625,28 @@
               "description": "When enabled, pressing the accelerator pedal will disengage longitudinal control."
             },
             {
+              "key": "InitialCruiseSpeedKph",
+              "widget": "option",
+              "title": "Initial max speed",
+              "description": "Initial cruise speed stored in km/h. Resume restores the previous maximum.",
+              "min": 40,
+              "max": 145,
+              "step": 5,
+              "unit": "km/h",
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                },
+                {
+                  "type": "capability",
+                  "field": "pcm_cruise",
+                  "equals": false
+                }
+              ]
+            },
+            {
               "key": "LongitudinalPersonality",
               "widget": "multiple_button",
               "title": "Driving Personality",
@@ -2282,6 +2304,29 @@
                   "type": "capability",
                   "field": "jetlink_available",
                   "equals": true
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "offroad_only"
+                }
+              ]
+            },
+            {
+              "key": "JetlinkChargePhone",
+              "widget": "toggle",
+              "title": "Charge phone over USB",
+              "description": "Off by default. Reconnect the direct cable after changing this option. Some phones may lose the link when charging.",
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "jetlink_available",
+                  "equals": true
+                },
+                {
+                  "type": "param",
+                  "key": "JetlinkLink",
+                  "equals": 2
                 }
               ],
               "enablement": [

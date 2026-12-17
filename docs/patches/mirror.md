@@ -416,5 +416,5 @@ SunnyLink의 NarupilotMirrorEnabled는 실행 중인 송신기에서 읽고 쓰�
 ### 실제 패치 파일
 
 - [`1.0.15.patch`](../../narupilot/patches/versions/mirror/1.0.15.patch)
-- SHA-256: `9dec645966ce2d17741ae9742fa01f8bc88272dedccae057f379f6225f8cb037`
-- 원본 커밋: `a72d0b171717a33a09609da010d3e90e1ef25fb3`
+- SHA-256: `53288e8516ca180a027b62b08289999f370331de1dfa32d01544edbce784125b`
+- 원본 커밋: `fb8f726b10a0334b4f22b70a695a20b99d1a2d5e`

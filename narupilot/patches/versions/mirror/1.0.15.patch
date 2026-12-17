@@ -1,6 +1,6 @@
-From a72d0b171717a33a09609da010d3e90e1ef25fb3 Mon Sep 17 00:00:00 2001
+From fb8f726b10a0334b4f22b70a695a20b99d1a2d5e Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Thu, 17 Dec 2026 12:43:08 +0900
+Date: Thu, 17 Dec 2026 12:48:33 +0900
 Subject: [PATCH] narupilot mirror@1.0.15
 
 ---
@@ -8886,7 +8886,7 @@ index 0000000000000000000000000000000000000000..63ffe6d22d9655a4ed463a0ce6751628
 +        self.assertIs(sunnylink.read_enabled(), True)
 +        task.result(timeout=3)
 diff --git a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
-index cdfb106c67082c2963f9fc2d9e1c3105e326d065..3059ca1b55eb44536795873e6d06abdfada2d420 100755
+index 142df0b7cad71a2e32bb209fef4b39e4425c61bd..3b69bccb8478304c667815af510ec623c3e854e9 100755
 --- a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
 +++ b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
 @@ -40,6 +40,11 @@ from openpilot.sunnypilot.sunnylink.capabilities import generate_capabilities, C
@@ -8909,7 +8909,7 @@ index cdfb106c67082c2963f9fc2d9e1c3105e326d065..3059ca1b55eb44536795873e6d06abdf
  EXCLUDED_SETTINGS = BLOCKED_PARAMS
  
  
-@@ -214,6 +220,8 @@ def decode_setting(value: str, compression: bool) -> bytes:
+@@ -234,6 +240,8 @@ def decode_setting(value: str, compression: bool) -> bytes:
  @dispatcher.add_method
  def getParamsAllKeys() -> list[str]:
    keys = readable_settings() & {k.decode("utf-8") for k in Params().all_keys()}
@@ -8918,7 +8918,7 @@ index cdfb106c67082c2963f9fc2d9e1c3105e326d065..3059ca1b55eb44536795873e6d06abdf
    return sorted(keys)
  
  
-@@ -261,11 +269,22 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
+@@ -281,11 +289,22 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
        ParamKeyType.BYTES.value: b"",
      }
  
@@ -8943,7 +8943,7 @@ index cdfb106c67082c2963f9fc2d9e1c3105e326d065..3059ca1b55eb44536795873e6d06abdf
        if value is None:
          value = get_param_as_byte(key, get_default=True)
        if value is None:
-@@ -308,8 +327,14 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
+@@ -330,8 +349,14 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
          continue
        if key == "AlwaysOnDM" and params.get_bool("AlwaysOnDMLock"):
          continue
@@ -8960,7 +8960,7 @@ index cdfb106c67082c2963f9fc2d9e1c3105e326d065..3059ca1b55eb44536795873e6d06abdf
          if key == "LagdToggle":
            if raw_value in (b"0", b"1"):
 diff --git a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
-index 4392c89723b68aef219f3008839b53799ef9fbb4..8051d1a0f714e3858c8eae3486b458b98d3b5f39 100644
+index 13365c5cc8fcbc2ae4749854f089f09a1bab0009..dcf61b54f7683141fbc72358238ebe3b3adc1132 100644
 --- a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
 +++ b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
 @@ -16,7 +16,7 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
@@ -8972,7 +8972,7 @@ index 4392c89723b68aef219f3008839b53799ef9fbb4..8051d1a0f714e3858c8eae3486b458b9
        "jetlink_available": True, "brand": "hyundai", "torque_allowed": True,
      })
      self.capabilities_patch.start()
-@@ -147,6 +147,31 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
+@@ -166,6 +166,31 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
          assert writes[0].args == ("JetlinkLink", int(raw))
          assert writes[0].kwargs == {"block": True}
  
@@ -9004,7 +9004,7 @@ index 4392c89723b68aef219f3008839b53799ef9fbb4..8051d1a0f714e3858c8eae3486b458b9
    def test_delay_values_are_validated(self):
      device = MagicMock()
      device.get.side_effect = lambda name, **_: {"LagdToggle": False, "ShowAdvancedControls": True}.get(name)
-@@ -183,6 +208,16 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
+@@ -202,6 +227,16 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
          sunnylinkd.saveParams({"RecordFront": "MA=="})
        device.put_bool.assert_not_called()
  
@@ -9054,10 +9054,10 @@ index eb43e3cbe92a7089314fad466205d445ae3cbfda..3d5207b1e47011283373799141fddb1a
    caps["is_release"] = False  # params.get_bool("IsReleaseBranch")
    caps["is_sp_release"] = params.get_bool("IsReleaseSpBranch")
 diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
-index 3bcb133a928875e7adca0caaccbe326adc443441..50b993953efa5494a0c379b7830f04ac52382c7e 100644
+index de96280f997ebb2e4079f19a9f857bc2a1877605..fa6b6b144085e0f8e217063e6e7914220cfc3d88 100644
 --- a/openpilot/sunnypilot/sunnylink/settings_ui.json
 +++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
-@@ -1733,6 +1733,24 @@
+@@ -1755,6 +1755,24 @@
                  }
                ]
              },
@@ -9104,7 +9104,7 @@ index 78734414f73cd2f2f78ed1c22a4930d85f395c21..5065f47c6c6846d6a1117df994d1a3cc
      widget: toggle
      title: Quiet Mode
 diff --git a/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py b/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
-index 9b8f60d20c013cda567ab3ac2af195aa350a0579..45fc5afb5a902a6292e52f055c8c32899f04bbd8 100644
+index 34df8639891557ecc8762fd688adb650cdf41e9d..846171e022bfdcc32cee73a5c38391ac983b6b4d 100644
 --- a/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
 +++ b/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
 @@ -25,7 +25,7 @@ class TestSettingsAccess(unittest.TestCase):

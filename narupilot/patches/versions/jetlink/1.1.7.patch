@@ -1,6 +1,6 @@
-From 5b3ca6e586cbe864b006411960cab944c48bcf58 Mon Sep 17 00:00:00 2001
+From 84cf0cf25ed869f68578cd480805cd994f3bea7b Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Thu, 17 Dec 2026 12:43:06 +0900
+Date: Thu, 17 Dec 2026 12:49:35 +0900
 Subject: [PATCH] narupilot jetlink@1.1.7
 
 ---
@@ -19,7 +19,7 @@ Subject: [PATCH] narupilot jetlink@1.1.7
  .../ui/mici/layouts/settings/developer.py     |   3 +-
  .../selfdrive/ui/mici/onroad/hud_renderer.py  |  51 ++++-
  .../ui/sunnypilot/layouts/settings/models.py  |  13 +-
- .../ui/sunnypilot/mici/layouts/jetlink.py     |  68 +++++++
+ .../ui/sunnypilot/mici/layouts/jetlink.py     |  78 ++++++++
  .../sunnypilot/mici/layouts/jetlink_state.py  |  48 +++++
  .../ui/sunnypilot/mici/layouts/models.py      |  19 +-
  .../selfdrive/ui/sunnypilot/model_info.py     |  16 +-
@@ -32,17 +32,18 @@ Subject: [PATCH] narupilot jetlink@1.1.7
  openpilot/sunnypilot/models/manager.py        |  43 ++++-
  .../models/tests/test_manager_download.py     |  65 ++++++-
  .../sunnypilot/selfdrive/selfdrived/events.py |  14 ++
- .../sunnypilot/sunnylink/athena/sunnylinkd.py |  15 +-
- .../sunnylink/athena/tests/test_sunnylinkd.py |  48 ++++-
+ .../sunnypilot/sunnylink/athena/sunnylinkd.py |  20 +-
+ .../sunnylink/athena/tests/test_sunnylinkd.py |  55 +++++-
  .../sunnypilot/sunnylink/capabilities.py      |   5 +
- .../sunnypilot/sunnylink/settings_ui.json     |  49 +++++
- .../settings_ui_src/pages/jetlink.yaml        |  28 +++
- .../sunnylink/tests/test_settings_access.py   | 105 +++++++++++
+ .../sunnypilot/sunnylink/settings_ui.json     |  72 +++++++
+ .../settings_ui_src/pages/jetlink.yaml        |  41 ++++
+ .../tests/test_compile_settings_ui.py         |   8 +-
+ .../sunnylink/tests/test_settings_access.py   | 117 ++++++++++++
  openpilot/system/hardware/hardwared.py        |  12 +-
  openpilot/system/manager/process.py           |  68 +++++++
  openpilot/system/manager/process_config.py    |   4 +-
  tools/release/release_files.py                |   1 +
- 38 files changed, 1267 insertions(+), 41 deletions(-)
+ 39 files changed, 1341 insertions(+), 45 deletions(-)
  create mode 120000 jetlink
  create mode 160000 jetlink_repo
  create mode 100644 openpilot/jetlink_adapter.py
@@ -836,14 +837,15 @@ index 3a152eb40e7105c63259e4f59c8633115fa5bf31..072d4fe1d7226f06353af05c5753cb5a
        item.action_item.set_value(name, color)
 diff --git a/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink.py b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4719f52d07f6fcf3822ae811664166d1952f903c
+index 0000000000000000000000000000000000000000..3bacce206158cd435a055bee2469622e5e66e83d
 --- /dev/null
 +++ b/openpilot/selfdrive/ui/sunnypilot/mici/layouts/jetlink.py
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,78 @@
 +"""Mici settings for Jetlink's supported USB transports."""
 +import raylib_nb as rl
 +
 +from openpilot.selfdrive.ui.mici.widgets.button import BigMultiToggle
++from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import SettingToggle
 +from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 +from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 +from openpilot.selfdrive.ui.ui_state import ui_state
@@ -867,7 +869,16 @@ index 0000000000000000000000000000000000000000..4719f52d07f6fcf3822ae811664166d1
 +      description=tr("Connect a Jetson, computer, or Android phone over USB, or an iPhone or iPad over USB."),
 +    )
 +    self._mode_toggle.set_value(tr(link_mode(ui_state.params.get(LINK_PARAM))))
-+    self._scroller.add_widgets([self._mode_toggle, self._status_info])
++    def ios():
++      return ui_state.params.get(LINK_PARAM) == LINK_MODES.index("iOS")
++
++    def charge_allowed():
++      return ios() and ui_state.is_offroad() and ui_state.params.get("IsOffroad") is True and ui_state.params.get("IsEngaged") is False
++
++    charge = SettingToggle(tr("charge phone"), "JetlinkChargePhone", charge_allowed,
++                           tr("Reconnect the direct cable after changing this setting. Some phones may lose the link when charging."))
++    charge.set_visible(ios)
++    self._scroller.add_widgets([self._mode_toggle, self._status_info, charge])
 +
 +  def _select_mode(self, value: str):
 +    if not ui_state.is_offroad() or ui_state.params.get("IsOffroad") is not True or ui_state.params.get_bool("IsEngaged"):
@@ -1612,41 +1623,46 @@ index aee262783432fe969a082df8a7df956bf4dedbb8..241f3f0291945e0f97564e694eb86621
      ET.PERMANENT: Alert(
        "Big Model Ready",
 diff --git a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
-index 1135bea3bfa216ae7eadb12af370447a105eb40a..cdfb106c67082c2963f9fc2d9e1c3105e326d065 100755
+index 494a0426c423345585bf6399385d5d15e152a9cc..142df0b7cad71a2e32bb209fef4b39e4425c61bd 100755
 --- a/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
 +++ b/openpilot/sunnypilot/sunnylink/athena/sunnylinkd.py
-@@ -190,12 +190,13 @@ EXCLUDED_SETTINGS = BLOCKED_PARAMS
+@@ -210,12 +210,13 @@ def device_schema():
  
  def readable_settings() -> set[str]:
    keys = collect_all_keys(generate_schema()) - EXCLUDED_SETTINGS
 -  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink"))}
-+  # Only the connection preference is public. Other Jetlink keys contain internal state.
-+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink"}
++  # Only connection and iOS charging preferences are public. Other Jetlink keys contain internal state.
++  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
  
  
  def writable_settings() -> set[str]:
    keys = setting_definitions(generate_schema()).keys() - BLOCKED_PARAMS
 -  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink"))}
-+  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink"}
++  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
  
  
  def decode_setting(value: str, compression: bool) -> bytes:
-@@ -291,7 +292,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
+@@ -311,7 +312,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
  def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
-   definitions = setting_definitions(generate_schema())
+   definitions = setting_definitions(device_schema())
    allowed = {key for key in definitions if key not in BLOCKED_PARAMS
 -             and (not key.startswith(("Jetlink", "Offroad_Jetlink")))}
-+             and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key == "JetlinkLink")}
++             and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone"))}
    saved = False
    for key, value in params_to_update.items():
      # Never accept arbitrary parameter names, internal state or credentials.
-@@ -320,6 +321,14 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
+@@ -342,6 +343,19 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
              params.put(key, delay, block=True)
              saved = True
          continue
-+      if key == "JetlinkLink":
++      if key in ("JetlinkLink", "JetlinkChargePhone"):
 +        if (params.get("IsOffroad") is not True or params.get_bool("IsEngaged")
 +            or not capabilities["jetlink_available"]):
++          continue
++        if key == "JetlinkChargePhone":
++          if params.get("JetlinkLink") == 2 and raw_value.lower() in (b"0", b"1", b"true", b"false"):
++            params.put_bool(key, raw_value.lower() in (b"1", b"true"), block=True)
++            saved = True
 +          continue
 +        if raw_value in (b"0", b"1", b"2"):
 +          params.put(key, int(raw_value), block=True)
@@ -1656,7 +1672,7 @@ index 1135bea3bfa216ae7eadb12af370447a105eb40a..cdfb106c67082c2963f9fc2d9e1c3105
          if params.get("IsOffroad") is None or params.get_bool("IsEngaged"):
            continue
 diff --git a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
-index ea0aac036654a527d8fab69a7947456beef85434..4392c89723b68aef219f3008839b53799ef9fbb4 100644
+index 6b3c581e9e10c65ee4ed2a57b44b5f0e278ede20..13365c5cc8fcbc2ae4749854f089f09a1bab0009 100644
 --- a/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
 +++ b/openpilot/sunnypilot/sunnylink/athena/tests/test_sunnylinkd.py
 @@ -17,7 +17,7 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
@@ -1668,9 +1684,9 @@ index ea0aac036654a527d8fab69a7947456beef85434..4392c89723b68aef219f3008839b5379
      })
      self.capabilities_patch.start()
  
-@@ -101,6 +101,52 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
-     assert self.saved_params[0][0] == "QuietMode"
-     assert self.saved_params[0][1] == "MQ=="
+@@ -113,6 +113,59 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
+         assert options[1]["value"] == (45 if metric else 48)
+         assert options[1]["label"] == ("45 km/h" if metric else "30 mph")
  
 +  def test_real_settings_roundtrip(self):
 +    import json
@@ -1691,7 +1707,14 @@ index ea0aac036654a527d8fab69a7947456beef85434..4392c89723b68aef219f3008839b5379
 +      metadata = json.loads(gzip.decompress(base64.b64decode(sunnylinkd.getParamsMetadata())))
 +      assert metadata["capabilities"]["jetlink_available"]
 +      assert set(settings) <= sunnylinkd.writable_settings()
++      sunnylinkd.saveParams({"JetlinkChargePhone": "MQ=="})
++      assert device.get_bool("JetlinkChargePhone")
++      device.put("JetlinkLink", 1, block=True)
++      sunnylinkd.saveParams({"JetlinkChargePhone": "MA=="})
++      assert device.get_bool("JetlinkChargePhone")
++      device.put("JetlinkLink", 2, block=True)
 +      version = device.get("ParamsVersion")
++      assert version is not None and version >= 2
 +      device.put_bool("IsOffroad", False, block=True)
 +      sunnylinkd.saveParams({"AlwaysOnDM": "MA==", "JetlinkLink": "MQ==", "LagdToggleDelay": "MC41MQ=="})
 +      assert device.get_bool("AlwaysOnDM")
@@ -1759,10 +1782,10 @@ index 7574bad8ff59141852f89deb0559c61a5b3bf80e..eb43e3cbe92a7089314fad466205d445
    caps["is_sp_release"] = params.get_bool("IsReleaseSpBranch")
    caps["is_development"] = params.get_bool("IsDevelopmentBranch")
 diff --git a/openpilot/sunnypilot/sunnylink/settings_ui.json b/openpilot/sunnypilot/sunnylink/settings_ui.json
-index 76ab39f486536d6b3499cac68fe20193730ad853..3bcb133a928875e7adca0caaccbe326adc443441 100644
+index c1b875926c4b8b03ffe9cf31b5255c26ff5f77b0..de96280f997ebb2e4079f19a9f857bc2a1877605 100644
 --- a/openpilot/sunnypilot/sunnylink/settings_ui.json
 +++ b/openpilot/sunnypilot/sunnylink/settings_ui.json
-@@ -2226,6 +2226,55 @@
+@@ -2248,6 +2248,78 @@
            ]
          }
        ]
@@ -1811,6 +1834,29 @@ index 76ab39f486536d6b3499cac68fe20193730ad853..3bcb133a928875e7adca0caaccbe326a
 +                  "type": "offroad_only"
 +                }
 +              ]
++            },
++            {
++              "key": "JetlinkChargePhone",
++              "widget": "toggle",
++              "title": "Charge phone over USB",
++              "description": "Off by default. Reconnect the direct cable after changing this option. Some phones may lose the link when charging.",
++              "visibility": [
++                {
++                  "type": "capability",
++                  "field": "jetlink_available",
++                  "equals": true
++                },
++                {
++                  "type": "param",
++                  "key": "JetlinkLink",
++                  "equals": 2
++                }
++              ],
++              "enablement": [
++                {
++                  "type": "offroad_only"
++                }
++              ]
 +            }
 +          ]
 +        }
@@ -1820,10 +1866,10 @@ index 76ab39f486536d6b3499cac68fe20193730ad853..3bcb133a928875e7adca0caaccbe326a
    "vehicle_settings": {
 diff --git a/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/jetlink.yaml b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/jetlink.yaml
 new file mode 100644
-index 0000000000000000000000000000000000000000..c544389ca2fb1c720ae0e1bfeff45720fab8918f
+index 0000000000000000000000000000000000000000..41e1b35419280524bfe66a4c97d3d59c70af6a82
 --- /dev/null
 +++ b/openpilot/sunnypilot/sunnylink/settings_ui_src/pages/jetlink.yaml
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,41 @@
 +id: jetlink
 +label: Jetlink
 +icon: device
@@ -1852,12 +1898,53 @@ index 0000000000000000000000000000000000000000..c544389ca2fb1c720ae0e1bfeff45720
 +      equals: true
 +    enablement:
 +    - $ref: '#/macros/offroad'
++  - key: JetlinkChargePhone
++    widget: toggle
++    title: Charge phone over USB
++    description: Off by default. Reconnect the direct cable after changing this option. Some phones may lose the link when charging.
++    visibility:
++    - type: capability
++      field: jetlink_available
++      equals: true
++    - type: param
++      key: JetlinkLink
++      equals: 2
++    enablement:
++    - $ref: '#/macros/offroad'
+diff --git a/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py b/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py
+index 797bf4255889cc18e0d41d1ad64b1f67a455a9ef..bc91e1427aef9cd375d4d6f17406fcaf5e59da84 100644
+--- a/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py
++++ b/openpilot/sunnypilot/sunnylink/tests/test_compile_settings_ui.py
+@@ -125,10 +125,10 @@ class TestRefResolution(OpenpilotTestCase):
+ class TestCompiledShape(OpenpilotTestCase):
+   def test_panels_present(self, compiled):
+     assert isinstance(compiled["panels"], list)
+-    assert len(compiled["panels"]) == 9
++    assert len(compiled["panels"]) == 10
+     panel_ids = {p["id"] for p in compiled["panels"]}
+     assert {"steering", "cruise", "display", "visuals", "toggles",
+-            "device", "software", "developer", "models"} <= panel_ids
++            "device", "software", "developer", "models", "jetlink"} == panel_ids
+ 
+   def test_vehicle_settings_consistent_shape(self, compiled):
+     """Each brand in vehicle_settings must have {title, description, items}."""
+@@ -165,8 +165,8 @@ class TestSourceTreeIntegrity(OpenpilotTestCase):
+     pages_dir = os.path.join(DEFAULT_SRC, "pages")
+     assert os.path.isdir(pages_dir), "pages/ directory missing"
+     page_files = sorted(fn for fn in os.listdir(pages_dir) if fn.endswith(".yaml"))
+-    # 9 panels + 1 vehicle = 10
+-    assert len(page_files) == 10, f"expected 10 pages, found {len(page_files)}: {page_files}"
++    # 10 panels + 1 vehicle = 11
++    assert len(page_files) == 11, f"expected 11 pages, found {len(page_files)}: {page_files}"
+ 
+   def test_every_page_has_id(self):
+     pages_dir = os.path.join(DEFAULT_SRC, "pages")
 diff --git a/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py b/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b8f60d20c013cda567ab3ac2af195aa350a0579
+index 0000000000000000000000000000000000000000..34df8639891557ecc8762fd688adb650cdf41e9d
 --- /dev/null
 +++ b/openpilot/sunnypilot/sunnylink/tests/test_settings_access.py
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,117 @@
 +"""Server-side checks for the settings actually exposed by SunnyLink."""
 +import json
 +from pathlib import Path
@@ -1910,6 +1997,18 @@ index 0000000000000000000000000000000000000000..9b8f60d20c013cda567ab3ac2af195aa
 +        self.assertFalse(self.allowed(key, good))
 +        self.caps[cap] = True
 +        self.assertFalse(self.allowed(key, b"999"))
++
++  def test_speed_mode_can_be_changed_from_off(self):
++    self.params.values["SpeedLimitMode"] = 0
++    self.assertTrue(self.allowed("SpeedLimitMode", b"2"))
++    self.assertFalse(self.allowed("SpeedLimitMode", b"3"))
++
++  def test_phone_charging_requires_ios(self):
++    for mode in (0, 1, 2):
++      self.params.values["JetlinkLink"] = mode
++      self.assertEqual(self.allowed("JetlinkChargePhone", b"1"), mode == 2)
++    self.params.values["IsEngaged"] = True
++    self.assertFalse(self.allowed("JetlinkChargePhone", b"1"))
 +
 +  def test_delay_bounds_and_dependencies(self):
 +    self.assertTrue(self.allowed("LagdToggleDelay", b"0.25"))

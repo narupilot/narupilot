@@ -101,6 +101,18 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
     assert self.saved_params[0][0] == "QuietMode"
     assert self.saved_params[0][1] == "MQ=="
 
+  def test_cruise_picker_uses_display_units_and_integer_kph(self):
+    device = sunnylinkd.Params()
+    with patch.object(sunnylinkd, "params", device):
+      for metric, first, last, count in ((True, 40, 145, 22), (False, 40, 145, 14)):
+        device.put_bool("IsMetric", metric, block=True)
+        options = sunnylinkd.setting_definitions(sunnylinkd.device_schema())["InitialCruiseSpeedKph"][0]["options"]
+        assert len(options) == count
+        assert options[0]["value"] == first
+        assert options[-1]["value"] == last
+        assert options[1]["value"] == (45 if metric else 48)
+        assert options[1]["label"] == ("45 km/h" if metric else "30 mph")
+
   def test_real_settings_roundtrip(self):
     import json
     device = sunnylinkd.Params()
@@ -120,7 +132,14 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
       metadata = json.loads(gzip.decompress(base64.b64decode(sunnylinkd.getParamsMetadata())))
       assert metadata["capabilities"]["jetlink_available"]
       assert set(settings) <= sunnylinkd.writable_settings()
+      sunnylinkd.saveParams({"JetlinkChargePhone": "MQ=="})
+      assert device.get_bool("JetlinkChargePhone")
+      device.put("JetlinkLink", 1, block=True)
+      sunnylinkd.saveParams({"JetlinkChargePhone": "MA=="})
+      assert device.get_bool("JetlinkChargePhone")
+      device.put("JetlinkLink", 2, block=True)
       version = device.get("ParamsVersion")
+      assert version is not None and version >= 2
       device.put_bool("IsOffroad", False, block=True)
       sunnylinkd.saveParams({"AlwaysOnDM": "MA==", "JetlinkLink": "MQ==", "LagdToggleDelay": "MC41MQ=="})
       assert device.get_bool("AlwaysOnDM")
