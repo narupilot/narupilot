@@ -296,6 +296,16 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.4.1",
+          "file": "versions/vehicle-ui/1.4.1.patch",
+          "sha256": "c013b8bba3ffd801fe477bf2056c0253b43da3c3bfa1b51e4a13b72453791736",
+          "source_commit": "ffc523910510e9a0e41df8b6fa0ed09c7f3af90c",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -505,6 +515,18 @@
           "source_commit": "2277e8d7fb8beb6db479d99d8dd53652a429b80e",
           "depends_on": [
             "vehicle-ui@1.4.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.3.12",
+          "file": "versions/steering-angle-source/1.3.12.patch",
+          "sha256": "3cc6c7f2191c9fe20d8fb9239982727ada11e1ed658b00ca8c6a309daa5e6fc1",
+          "source_commit": "7075678a0b301605a4969f8d1553c5590f999a9a",
+          "depends_on": [
+            "vehicle-ui@1.4.1"
           ],
           "approval": {
             "status": "experimental"
@@ -825,6 +847,19 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.1.8",
+          "file": "versions/jetlink/1.1.8.patch",
+          "sha256": "65ad24139b08258293be096f8587380fda0da8b1a7e575fce5e6333fd51fabb0",
+          "source_commit": "e7b6d6e505c5322c5268cf4da324740052f96250",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "steering-angle-source@1.3.12"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -1050,6 +1085,20 @@
             "vehicle-ui@1.4.0",
             "steering-angle-source@1.3.11",
             "jetlink@1.1.7"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.16",
+          "file": "versions/mirror/1.0.16.patch",
+          "sha256": "9e7e1465139ddacff1af36db27522d017edeae5e032e032501d8abfa2c951948",
+          "source_commit": "3064cf1ba358b17d38ce472dd310e25fbc83bcc8",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "steering-angle-source@1.3.12",
+            "jetlink@1.1.8"
           ],
           "approval": {
             "status": "experimental"
