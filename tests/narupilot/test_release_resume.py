@@ -181,6 +181,79 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
       with self.assertRaisesRegex(RuntimeError, "moved"):
         release_resume.discover_channel("dev")
 
+  def test_historical_stable_is_discovery_only_and_never_recovers(self):
+    target = {"channel": "stable", "historical_read_only": True, "source_sha": "a" * 40,
+              "staging_sha": "b" * 40, "staging_version": "sunnypilot v1 (staging)",
+              "branch": "main-source", "branch_tip_sha": "c" * 40, "merge_sha": "d" * 40}
+    latest = {"source_sha": "e" * 40, "staging_sha": "f" * 40, "staging_version": "sunnypilot v2 (staging)"}
+    with (patch.object(release_resume, "candidate_for", return_value=target) as candidate,
+          patch.object(release_resume, "latest_ledger_baseline", return_value=latest),
+          patch.object(release_resume, "verify_accepted_staging", return_value=None),
+          patch.object(release_resume, "verify_merged_pr_and_checks"),
+          patch.object(release_resume, "verify_historical_staging") as historical_stage,
+          patch.object(release_resume, "git", return_value="c" * 40),
+          patch.object(release_resume, "ref_sha", return_value="c" * 40),
+          patch.object(release_resume, "public_artifact_for", return_value=None) as public,
+          patch.object(release_resume, "verify_candidate_patchset") as fingerprint,
+          patch.object(release_resume, "artifact_for", side_effect=AssertionError("no recovery")),
+          patch.object(release_resume.prebuilt_ref, "deployment_ref_matches", return_value=False) as matches,
+          patch.object(release_resume, "publish_release", side_effect=AssertionError("no publication"))):
+      with self.assertRaisesRegex(RuntimeError, "already published"):
+        release_resume.discover_channel("stable")
+      public.return_value = {"trusted_workflow_sha": "1" * 40, "provenance": {}}
+      with self.assertRaisesRegex(RuntimeError, "installation ref differs"):
+        release_resume.discover_channel("stable")
+      matches.return_value = True
+      self.assertIsNone(release_resume.discover_channel("stable"))
+      candidate.assert_called_with("stable", allow_published_historical=True)
+      historical_stage.assert_called_with(target)
+      fingerprint.assert_called_with({**target, "branch_tip_sha": target["merge_sha"]}, "1" * 40)
+
+  def test_historical_staging_fetch_and_api_fallback(self):
+    target = {"staging_sha": "a" * 40, "source_sha": "b" * 40,
+              "staging_version": "sunnypilot v1.0.0 (staging)"}
+    message = f"master commit: {target['source_sha']}\nversion: {target['staging_version']}"
+    with (patch.object(release_resume, "ensure_sunnypilot_remote"),
+          patch.object(release_resume.subprocess, "run") as run,
+          patch.object(release_resume, "git", return_value=target["staging_sha"]) as git,
+          patch.object(release_resume, "verify_current_staging") as verify,
+          patch.object(release_resume, "gh_json", return_value={"sha": target["staging_sha"], "message": message}) as api):
+      run.return_value.returncode = 0
+      release_resume.verify_historical_staging(target)
+      run.assert_called_with(["git", "fetch", "--no-tags", "sunnypilot", target["staging_sha"]],
+                             text=True, capture_output=True)
+      verify.assert_called_once()
+      api.assert_not_called()
+      run.return_value.returncode = 1
+      release_resume.verify_historical_staging(target)
+      api.assert_called_once_with(f"repos/sunnypilot/sunnypilot/git/commits/{target['staging_sha']}")
+      git.assert_called_with("merge-base", "--is-ancestor", target["source_sha"], "refs/remotes/sunnypilot/master")
+      api.return_value = {"sha": "c" * 40, "message": message}
+      with self.assertRaisesRegex(RuntimeError, "different commit"):
+        release_resume.verify_historical_staging(target)
+
+  def test_stale_candidate_cannot_be_a_publication_target(self):
+    merged = {"candidate_sha": "a" * 40, "source_sha": "b" * 40, "staging_sha": "c" * 40}
+    baseline = {"source_sha": "d" * 40, "staging_sha": "e" * 40, "staging_version": "sunnypilot v2 (staging)"}
+    marker = f"Narupilot-Model-Build-Contract: {release_resume.prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}"
+    def git(*args):
+      if args[0] == "rev-parse":
+        return "f" * 40
+      if args[0] == "rev-list":
+        return "f" * 40
+      if args[0] == "show":
+        return marker
+      return ""
+    with (patch.object(release_resume, "ref_sha", return_value="f" * 40),
+          patch.object(release_resume, "git", side_effect=git),
+          patch.object(release_resume, "merged_candidate_from_tip", return_value=merged),
+          patch.object(release_resume, "latest_ledger_baseline", return_value=baseline)):
+      for channel in ("dev", "stable"):
+        with self.assertRaisesRegex(RuntimeError, "latest accepted"):
+          release_resume.candidate_for(channel)
+      with self.assertRaisesRegex(RuntimeError, "latest accepted"):
+        release_resume.candidate_for("dev", allow_published_historical=True)
+
   def test_exact_review_is_discovery_only(self):
     stage = "d" * 40
     target = {"source_sha": "a" * 40, "staging_sha": "b" * 40, "staging_version": "v", "channel": "dev"}
