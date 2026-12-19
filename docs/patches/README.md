@@ -6,6 +6,7 @@
 
 ## 제품 패치
 
+- [opendbc-integration — 차량 인터페이스 연동](opendbc-integration.md)
 - [speed-source-selection — 속도 소스 선택](speed-source-selection.md)
 - [steering-delay — 조향 지연 선택](steering-delay.md)
 - [mirror — 인증된 로컬 영상 송출](mirror.md)

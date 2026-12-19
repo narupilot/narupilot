@@ -1138,6 +1138,23 @@
           }
         }
       ]
+    },
+    {
+      "id": "opendbc-integration",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/opendbc-integration/1.0.0.patch",
+          "sha256": "25366460f08ef5bdf4171424ca6f8db15507c3d6e9bf14d5df31a86beaf01a40",
+          "source_commit": "23d829bcb0cbe00261c3cfa5f20c03bb032ef6b5",
+          "depends_on": [
+            "speed-source-selection@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {
