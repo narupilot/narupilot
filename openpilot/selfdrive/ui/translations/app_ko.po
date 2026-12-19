@@ -1165,3 +1165,55 @@ msgstr[0] "{}분 전"
 msgid "✓ SUBSCRIBED"
 msgstr "✓ 구독됨"
 
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Speed Source"
+msgstr "속도 소스"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Wheel Sensors"
+msgstr "휠 센서"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster"
+msgstr "계기판"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Selected: {}\nApplied: {}"
+msgstr "선택: {}\n적용: {}"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Unavailable"
+msgstr "확인 불가"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Start vehicle to identify"
+msgstr "차량 시동 후 확인"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Vehicle not supported"
+msgstr "지원하지 않는 차량"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Speed source status unavailable"
+msgstr "속도 소스 상태 확인 불가"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Disengage control to change"
+msgstr "제어 해제 후 변경 가능"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Choose wheel sensors or the instrument cluster. Disengage control to change."
+msgstr "휠 센서 또는 계기판을 선택합니다. 제어 해제 후 변경할 수 있습니다."
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Learning)"
+msgstr "계기판 (학습 중)"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Ready)"
+msgstr "계기판 (준비됨)"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Unavailable)"
+msgstr "계기판 (확인 불가)"

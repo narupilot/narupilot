@@ -1,0 +1,212 @@
+"""Optional read-only CAN observer. No control subscribers or actuator messages."""
+from collections import deque
+import hashlib
+import math
+import os
+from pathlib import Path
+import time
+
+from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, HYUNDAI_FD, MQB, RIVIAN, observation, quantum
+from opendbc.narupilot.speed import decode as decode
+from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
+from openpilot.selfdrive.locationd.speed_data.learner import Learner
+
+
+def cache_path(root: Path, platform: str, vin: str) -> Path | None:
+  if len(vin) != 17 or not vin.isalnum() or len(set(vin)) < 3:
+    return None
+  return root / (hashlib.sha256((platform + "\0" + vin).encode()).hexdigest() + ".json")
+
+
+def eligible(cs):
+  return (cs.canValid and str(cs.gearShifter) == 'drive' and not cs.standstill and not cs.espActive
+          and not cs.brakePressed and math.isfinite(cs.aEgo) and abs(cs.aEgo) < 3.5)
+
+
+LAYOUTS = {"honda-accord": HONDA, "honda-bosch": HONDA, "hyundai-canfd-byte8": HYUNDAI_FD,
+           "hyundai-can": HYUNDAI_CAN, "vw-mqb": MQB, "rivian": RIVIAN}
+
+
+class Observer:
+  def __init__(self, learner: Learner, bus: int):
+    self.learner = learner
+    self.bus = bus
+    self.layout = LAYOUTS[OBSERVE[learner.platform]]
+    self.pair = (self.layout.wheel, self.layout.cluster)
+    self.cluster_bus = 1 if self.layout == RIVIAN else bus
+    self.unit_at = -1.
+    self.wheels: deque[tuple[float, float]] = deque(maxlen=20)
+    self.consumed = -1.
+    self.last: dict[int, tuple[float, int, float]] = {}
+
+  def invalidate(self):
+    self.unit_at = -1.
+    self.wheels.clear()
+    self.last.clear()
+    self.learner.interrupt()
+
+  def receive(self, event):
+    if not event.valid:
+      self.invalidate()
+      return
+    for frame in event.can:
+      address = frame.address
+      if address not in (*self.pair, self.layout.unit):
+        continue
+      if frame.src != (self.bus if address == self.layout.wheel else self.cluster_bus):
+        continue
+      t = event.logMonoTime * 1e-9
+      if address == self.layout.unit:
+        if quantum(self.layout, frame.dat) != self.learner.quantum or t < self.unit_at:
+          self.invalidate()
+          continue
+        self.unit_at = t
+        if address != self.layout.cluster:
+          continue
+      row = observation(self.layout, address, frame.dat, self.learner.quantum)
+      if row is None:
+        self.invalidate()
+        continue
+      number, counter, modulus = row
+      prev = self.last.get(address)
+      limit = .23 if self.layout == HYUNDAI_CAN and address == self.layout.cluster else .15
+      if prev and (not 0 <= t-prev[0] <= limit or (modulus and (counter-prev[1]) % modulus != 1)):
+        self.invalidate()
+        continue
+      self.last[address] = (t, counter, number)
+      if address == self.pair[0]:
+        self.wheels.append((t, number))
+
+  def sample(self, now, valid, requested):
+    wheel = self.last.get(self.pair[0])
+    cluster = self.last.get(self.pair[1])
+    if (not valid or not wheel or not cluster or not 0 <= now-wheel[0] < .08
+        or not 0 <= now-cluster[0] < self.layout.max_age
+        or (self.layout == HYUNDAI_CAN and not 0 <= now-self.unit_at < .15)):
+      self.learner.interrupt()
+      return None, None
+    x, y = wheel[2], int(cluster[2])
+    # A 10 Hz cluster sample can span several 20 Hz display ticks.
+    if cluster[0] > self.consumed:
+      nearest = min(self.wheels, key=lambda item: abs(item[0]-cluster[0]), default=(wheel[0], x))
+      if abs(nearest[0]-cluster[0]) <= .03:
+        self.learner.observe(cluster[0], nearest[1], y*self.learner.quantum)
+        self.consumed = cluster[0]
+    # Display uses the current wheel sample, never the historical alignment buffer.
+    display = self.learner.display(x, y*self.learner.quantum) if requested else None
+    return y, display
+
+  def update_display(self, state, now, valid, identified, requested):
+    # Learn even with Wheel Sensors selected. A prior cannot authorize display.
+    raw_speed, available = self.sample(now, valid, identified)
+    state.observed = raw_speed is not None
+    state.validated = available is not None
+    state.active = requested and state.validated
+    state.clusterSpeed = available / 3.6 if state.active else 0.
+    return raw_speed
+
+
+def main():
+  from opendbc.narupilot.cluster import hyundai_fd_bus
+  from opendbc.car.structs import car
+  from openpilot.cereal import messaging
+  from openpilot.common.hardware import PC
+  from openpilot.common.hardware.hw import Paths
+  from openpilot.common.params import Params
+
+  parent = os.getppid()
+  params = Params()
+  raw = params.get("CarParams")
+  if not raw:
+    return
+  with car.CarParams.from_bytes(raw) as cp:
+    platform = observation_platform(cp)
+    layout = LAYOUTS.get(OBSERVE.get(platform, ""))
+    if layout is None:
+      return
+    if layout == HONDA:
+      from opendbc.car.honda.hondacan import CanBus as HondaBus
+      bus = HondaBus(cp).pt
+    elif layout == MQB:
+      from opendbc.car.volkswagen.values import CanBus as VWBus
+      bus = VWBus(cp).pt
+    elif layout in (HYUNDAI_CAN, RIVIAN):
+      bus = 0
+    else:
+      bus = hyundai_fd_bus(cp)
+      if bus is None:
+        return
+    cache = cache_path(Path(Paths.comma_home() if PC else "/data") / "speedd", platform, cp.carVin)
+  sm = messaging.SubMaster(['carState', 'deviceState'], poll='carState')
+  sock = messaging.sub_sock('can')
+  pm = messaging.PubMaster(['speedStateSP'])
+  start = time.monotonic()
+  while not sm.seen['deviceState'] and time.monotonic()-start < 3:
+    sm.update(100)
+  drive = sm['deviceState'].startedMonoTime
+  if not drive or not sm['deviceState'].started:
+    return
+  step = quantum(layout, b"")
+  if layout.unit is not None:
+    unit_bus = 1 if layout == RIVIAN else bus
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+      readings = [quantum(layout, f.dat) for e in messaging.drain_sock(sock) if e.valid for f in e.can
+                  if f.src == unit_bus and f.address == layout.unit]
+      if readings and readings[-1] is not None:
+        step = readings[-1]
+        break
+      time.sleep(.02)
+  if step is None:
+    return
+  if cache:
+    cache = cache.with_name(f"{cache.stem}-{'mph' if step > 1 else 'kph'}.json")
+  learner = Learner(platform, str(drive), quantum=step)
+  if cache:
+    learner.restore(cache)
+  observer = Observer(learner, bus)
+  publish = 0.
+  requested = False
+  last_read = -1.
+  try:
+    while os.getppid() == parent and sm['deviceState'].started and sm['deviceState'].startedMonoTime == drive:
+      sm.update(100)
+      for event in messaging.drain_sock(sock):
+        observer.receive(event)
+      now = time.monotonic()
+      if not sm.alive['deviceState'] and now-start > 6:
+        return
+      if now < publish:
+        continue
+      publish = now + .045
+      if now-last_read > .5:
+        requested = params.get("SpeedSource", return_default=True) == 1
+        last_read = now
+      valid = sm.all_checks(['carState','deviceState']) and eligible(sm['carState'])
+      msg = messaging.new_message('speedStateSP', valid=True)
+      state = msg.speedStateSP
+      state.platform = platform
+      # The UI can record a preference without a VIN. Never persist or apply
+      # personalized data without the vehicle-specific cache identity.
+      state.supported = supported(platform)
+      raw_speed = observer.update_display(state, now, valid, cache is not None, requested)
+      state.rawByte = (raw_speed or 0) if layout != MQB else 0
+      state.rawCode = raw_speed or 0
+      state.coverage = learner.coverage
+      state.progress = learner.progress
+      state.samples = learner.count
+      state.matchRate = learner.matches/max(1, learner.count)
+      state.meanError = learner.total/max(1, learner.count)
+      state.maxError = learner.worst * learner.quantum
+      state.trips = len(learner.trips)
+      state.shifted = learner.shifted
+      pm.send('speedStateSP', msg)
+      if cache:
+        learner.save(cache, now)
+  finally:
+    if cache:
+      learner.save(cache, time.monotonic(), closing=True)
+
+
+if __name__ == '__main__':
+  main()

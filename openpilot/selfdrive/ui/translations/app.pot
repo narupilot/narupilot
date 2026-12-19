@@ -1167,3 +1167,55 @@ msgstr ""
 msgid "camera starting"
 msgstr ""
 
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Speed Source"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Wheel Sensors"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Selected: {}\nApplied: {}"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Unavailable"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Start vehicle to identify"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Vehicle not supported"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Speed source status unavailable"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Disengage control to change"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Choose wheel sensors or the instrument cluster. Disengage control to change."
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Learning)"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Ready)"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Unavailable)"
+msgstr ""
