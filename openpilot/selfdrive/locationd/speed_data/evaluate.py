@@ -22,7 +22,7 @@ def align(data, delay_ms):
   x = np.interp(t, tw, data["wheel"])
   y = data["cluster"].astype(float)
   ok = (t > tw[0] + .3) & (t < tw[-1] - .3) & (tw[i] - tw[i-1] < .05)
-  ok &= (x >= 3) & (x <= 180) & (y >= 0) & (y < 255)
+  ok &= (x >= 3) & (x <= 255) & (y >= 0) & (y < 255)
   if "wheels" in data:
     ok &= np.ptp(data["wheels"][i], axis=1) < 3
   a = (np.interp(t + .25, tw, data["wheel"]) - np.interp(t - .25, tw, data["wheel"])) / 1.8
@@ -110,7 +110,7 @@ def train(rows):
   x, delta, device = np.asarray(pairs).T
   slope, bias = np.polyfit(x, delta, 1) if np.ptp(x) > 1 else (0., np.median(delta))
   knots, values = [], []
-  for k in np.arange(0., 181., 10.):
+  for k in np.arange(0., 256., 10.):
     near = abs(x-k) <= 6
     if len(np.unique(device[near])) >= 2:
       knots.append(k)

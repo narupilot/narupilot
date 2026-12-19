@@ -8,7 +8,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings import vehicle
 
 class FakeSubMaster(dict):
   def __init__(self):
-    super().__init__(speedStateSP=SimpleNamespace(platform="TEST", supported=True, active=False),
+    super().__init__(speedStateSP=SimpleNamespace(platform="TEST", supported=True, active=False, validated=False, observed=True),
                      carControl=SimpleNamespace(latActive=False, longActive=False))
     self.alive = {"speedStateSP": True}
     self.valid = {"speedStateSP": True}
@@ -34,7 +34,7 @@ class TestMiciSpeedSource(unittest.TestCase):
   def test_selected_and_applied_are_separate(self):
     assert "Selected: Instrument Cluster" in vehicle.speed_source_status()
     assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
-    self.sm["speedStateSP"].active = True
+    self.sm["speedStateSP"].validated = self.sm["speedStateSP"].active = True
     assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
 
   def test_stale_invalid_or_wrong_vehicle_status_is_unavailable(self):
@@ -117,22 +117,45 @@ class TestMiciSpeedSource(unittest.TestCase):
     self.sm["carControl"].longActive = True
     assert not vehicle.speed_source_change_allowed()
 
-  def test_ioniq5_hud_yields_to_alerts_navigation_and_set_speed(self):
-    from opendbc.car.hyundai.values import HyundaiFlags
+  def test_original_mici_hud_never_draws_an_extra_speed(self):
     from openpilot.selfdrive.ui.mici.onroad import hud_renderer
-    ui = self.state
-    ui.CP = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5", flags=int(HyundaiFlags.CANFD), safetyConfigs=[1])
-    ui.hide_v_ego_ui = ui.navigation_enabled = False
-    ui.nav_destination_set = True
-    hud = Mock(_can_draw_top_icons=True, is_cruise_set=False)
-    with patch.object(hud_renderer, "ui_state", ui):
-      for visible, hide, nav, temporary in ((True, False, False, False), (False, False, False, False),
-                                           (True, True, False, False), (True, False, True, False), (True, False, False, True)):
-        hud._can_draw_top_icons, hud.is_cruise_set = visible, temporary
-        ui.hide_v_ego_ui, ui.navigation_enabled = hide, nav
-        hud._draw_current_speed.reset_mock()
-        hud_renderer.HudRenderer._render(hud, Mock())
-        assert hud._draw_current_speed.called == (visible and not (hide or nav or temporary))
+    assert hud_renderer.FONT_SIZES.current_speed == 176 and hud_renderer.FONT_SIZES.speed_unit == 66
+    for cruise in (False, True):
+      hud = Mock(is_cruise_set=cruise)
+      hud_renderer.HudRenderer._render(hud, Mock())
+      hud._draw_current_speed.assert_not_called()
+      assert hud._draw_set_speed.called == cruise
+      hud._draw_model_source.assert_called_once()
+
+  def test_live_labels_keep_numeric_preference_and_interlock(self):
+    state = self.sm["speedStateSP"]
+    self.params.get.return_value = 0
+    with patch.object(vehicle.gui_app, "texture", return_value=Mock(width=64, height=64)), patch.object(vehicle.gui_app, "font", return_value=Mock()):
+      widget = vehicle.SettingMultiChoice("Speed Source", vehicle.SPEED_SOURCE_PARAM, vehicle.speed_source_choices(),
+                                         vehicle.speed_source_change_allowed,
+                                         option_allowed=lambda value: value == 0 or vehicle.speed_source_supported())
+      assert widget.get_value() == "Wheel Sensors"
+      widget._select("Instrument Cluster (Learning)")
+      self.params.put.assert_called_once_with("SpeedSource", 1, block=True)
+      self.params.get.return_value = 1
+      widget._refresh()
+      assert widget.get_value() == "Instrument Cluster (Learning)"
+      state.validated = True
+      widget._refresh()
+      assert widget.get_value() == "Instrument Cluster (Ready)"
+      assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
+      state.active = True
+      assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
+      state.observed = False
+      widget._refresh()
+      assert widget.get_value() == "Instrument Cluster (Learning)"
+      assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
+      self.sm.valid["speedStateSP"] = False
+      widget._refresh()
+      assert widget.get_value() == "Instrument Cluster (Unavailable)"
+      self.sm["carControl"].latActive = True
+      widget._select("Wheel Sensors")
+      self.params.put.assert_called_once()
 
   def test_default_and_cluster_preference_survive_manager_restart(self):
     import tempfile

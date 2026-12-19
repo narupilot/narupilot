@@ -1207,3 +1207,15 @@ msgstr ""
 #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 msgid "Choose wheel sensors or the instrument cluster. Disengage control to change."
 msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Learning)"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Ready)"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Unavailable)"
+msgstr ""

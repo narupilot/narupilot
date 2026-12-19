@@ -46,7 +46,8 @@ def speed_source_supported():
     return False
   if ui_state.is_onroad():
     state = speed_source_state()
-    return state is not None and state.supported
+    if state is not None:
+      return state.supported
   from openpilot.selfdrive.locationd.speed_data import observation_platform, supported
   return supported(observation_platform(cp))
 
@@ -61,12 +62,23 @@ def speed_source_change_allowed():
   return interlock and (speed_source_supported() or ui_state.params.get(SPEED_SOURCE_PARAM, return_default=True) == 1)
 
 
+def speed_source_choices():
+  state = speed_source_state()
+  if state is None or not state.supported:
+    label = tr("Instrument Cluster (Unavailable)")
+  elif state.validated and state.observed:
+    label = tr("Instrument Cluster (Ready)")
+  else:
+    label = tr("Instrument Cluster (Learning)")
+  return [(tr("Wheel Sensors"), 0), (label, 1)]
+
+
 def speed_source_status():
   requested = ui_state.params.get(SPEED_SOURCE_PARAM, return_default=True)
   selected = tr(SPEED_SOURCE_LABELS[1 if requested == 1 else 0])
   state = speed_source_state()
   if state is not None:
-    applied = tr(SPEED_SOURCE_LABELS[1 if state.active and state.supported else 0])
+    applied = tr(SPEED_SOURCE_LABELS[1 if state.active and state.supported and state.observed and state.validated else 0])
     status = tr("Selected: {}\nApplied: {}").format(selected, applied)
     if not state.supported:
       return status + "\n" + tr("Vehicle not supported")
@@ -204,12 +216,17 @@ class SettingMultiChoice(BigMultiToggle):
     self._refresh()
 
   def _refresh(self):
+    if self._key == SPEED_SOURCE_PARAM:
+      self._choices = speed_source_choices()
     raw = ui_state.params.get(self._key, return_default=True)
     value = next((label for label, candidate in self._choices if candidate == raw), self._choices[0][0])
     # BigMultiToggle indexes the current label even while capability data is changing.
     self._options = [label for label, v in self._choices if label == value or self._option_allowed(v)]
     if value != self.get_value():
       self.set_value(value)
+    if self._key == SPEED_SOURCE_PARAM:
+      # Use the stock long-title size to leave two lines for the status.
+      self._label.set_font_size(42)
 
   def _update_state(self):
     super()._update_state()
@@ -552,8 +569,7 @@ class CruiseLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
     self._initial_speed = initial_speed_button()
-    speed_source = SettingMultiChoice(tr("Speed Source").replace(" ", "\n", 1), SPEED_SOURCE_PARAM,
-                                      [(tr(label), value) for value, label in enumerate(SPEED_SOURCE_LABELS)],
+    speed_source = SettingMultiChoice(tr("Speed Source"), SPEED_SOURCE_PARAM, speed_source_choices(),
                                       speed_source_change_allowed,
                                       description=tr("Choose wheel sensors or the instrument cluster. Disengage control to change."),
                                       option_allowed=lambda value: value == 0 or speed_source_supported())

@@ -28,7 +28,7 @@ def align(data, delay):
   y = data["cluster"].astype(float)
   acceleration = (np.interp(t + .25, tw, data["wheel"]) - np.interp(t - .25, tw, data["wheel"])) / 1.8
   valid = (t > tw[0] + .3) & (t < tw[-1] - .3) & (tw[i] - tw[i-1] < .05)
-  valid &= (x >= 5) & (x <= 150) & (y < 255)
+  valid &= (x >= 5) & (x <= 255) & (y < 255)
   if delay is None:
     valid &= abs(acceleration) <= .35
   if "wheels" in data:
@@ -40,7 +40,7 @@ def signature(row):
   x, y, acceleration = row
   # Equal weight per speed band, using near-steady motion to reduce lag effects.
   offsets = []
-  for speed in range(20, 151, 10):
+  for speed in range(20, 256, 10):
     mask = (abs(x - speed) < 5) & (abs(acceleration) < 1.5)
     if mask.sum() >= 20:
       offsets.append(float(np.median(y[mask] - x[mask])))
@@ -65,7 +65,7 @@ def partition(signatures):
 
 def curve(group, rows):
   points = []
-  for speed in range(10, 151, 10):
+  for speed in range(10, 256, 10):
     offsets = []
     for device in group:
       x, y, _ = rows[device]
@@ -157,7 +157,7 @@ def generate(directory):
       model["held_out_same_device"] = summarize(own)
       model["held_out_alternatives"] = alternatives
       bands = {}
-      for label, low, high in (("5_40", 5, 40), ("40_80", 40, 80), ("80_150", 80, 150)):
+      for label, low, high in (("5_40", 5, 40), ("40_80", 40, 80), ("80_150", 80, 150), ("150_255", 150, 256)):
         bounds = (max(low, model["wheel"][0]), min(high, model["wheel"][-1]))
         if bounds[0] <= bounds[1]:
           scores = [s for d in group if d in second and (s := score(second[d], model, bounds)) is not None]
