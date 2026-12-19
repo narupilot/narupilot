@@ -8,7 +8,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings import vehicle
 
 class FakeSubMaster(dict):
   def __init__(self):
-    super().__init__(speedStateSP=SimpleNamespace(platform="TEST", supported=True, active=False, validated=False, observed=True),
+    super().__init__(speedStateSP=SimpleNamespace(platform="TEST", supported=True, active=False, validated=False, observed=True, partial=False, ready=False),
                      carControl=SimpleNamespace(latActive=False, longActive=False))
     self.alive = {"speedStateSP": True}
     self.valid = {"speedStateSP": True}
@@ -92,6 +92,15 @@ class TestMiciSpeedSource(unittest.TestCase):
       setattr(state, key, False)
       assert UIState.display_speed(ui, 10.5) == 10.
       setattr(state, key, True)
+    state.active = state.validated = False
+    state.returnOffset = .2
+    assert UIState.display_speed(ui, 10.5) == 10.2
+    state.observed = False
+    assert UIState.display_speed(ui, 10.5) == 10.
+    state.observed = True
+    state.returnOffset = float("nan")
+    assert UIState.display_speed(ui, 10.5) == 10.
+    state.returnOffset = .2
     sm.logMonoTime['speedStateSP'] -= 500000000
     assert UIState.display_speed(ui, 10.5) == 10.5
 
@@ -140,16 +149,23 @@ class TestMiciSpeedSource(unittest.TestCase):
       self.params.get.return_value = 1
       widget._refresh()
       assert widget.get_value() == "Instrument Cluster (Learning)"
-      state.validated = True
+      state.partial = True
+      state.observed = False
+      widget._refresh()
+      assert widget.get_value() == "Instrument Cluster (Partial)"
+      state.ready = True
       widget._refresh()
       assert widget.get_value() == "Instrument Cluster (Ready)"
       assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
-      state.active = True
+      state.validated = state.observed = state.active = True
       assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
       state.observed = False
       widget._refresh()
-      assert widget.get_value() == "Instrument Cluster (Learning)"
+      assert widget.get_value() == "Instrument Cluster (Ready)"
       assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
+      state.ready = state.partial = False
+      widget._refresh()
+      assert widget.get_value() == "Instrument Cluster (Learning)"
       self.sm.valid["speedStateSP"] = False
       widget._refresh()
       assert widget.get_value() == "Instrument Cluster (Unavailable)"

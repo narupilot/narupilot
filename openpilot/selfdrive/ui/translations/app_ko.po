@@ -1217,3 +1217,7 @@ msgstr "계기판 (준비됨)"
 #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 msgid "Instrument Cluster (Unavailable)"
 msgstr "계기판 (확인 불가)"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Instrument Cluster (Partial)"
+msgstr "계기판 (부분 적용)"

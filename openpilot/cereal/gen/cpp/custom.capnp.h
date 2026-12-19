@@ -4984,6 +4984,12 @@ public:
 
   inline  ::uint16_t getRawCode() const;
 
+  inline bool getPartial() const;
+
+  inline bool getReady() const;
+
+  inline float getReturnOffset() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -5063,6 +5069,15 @@ public:
 
   inline  ::uint16_t getRawCode();
   inline void setRawCode( ::uint16_t value);
+
+  inline bool getPartial();
+  inline void setPartial(bool value);
+
+  inline bool getReady();
+  inline void setReady(bool value);
+
+  inline float getReturnOffset();
+  inline void setReturnOffset(float value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -9923,6 +9938,48 @@ inline  ::uint16_t SpeedStateSP::Builder::getRawCode() {
 inline void SpeedStateSP::Builder::setRawCode( ::uint16_t value) {
   _builder.setDataField< ::uint16_t>(
       ::capnp::bounded<16>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getPartial() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getPartial() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setPartial(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getReady() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getReady() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setReady(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getReturnOffset() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getReturnOffset() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setReturnOffset(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace

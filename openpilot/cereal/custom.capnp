@@ -523,6 +523,9 @@ struct SpeedStateSP @0xc2243c65e0340384 {
   meanError @13 :Float32; # km/h
   maxError @14 :Float32; # km/h
   rawCode @15 :UInt16; # untruncated observed display code, including 10-bit MQB
+  partial @16 :Bool;
+  ready @17 :Bool;
+  returnOffset @18 :Float32; # m/s, decaying visual residual only on statistical withdrawal
 }
 
 struct CustomReserved12 @0x9ccdc8676701b412 {
