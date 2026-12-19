@@ -180,3 +180,95 @@ class TestSpeedLearning(unittest.TestCase):
     assert len(learner.window) == 20 and learner.window[-1][1:] == (40., 41.)
     obs.receive(SimpleNamespace(valid=True, logMonoTime=2000000000, can=[frame(777, (41 << 32) | (3 << 4))]))
     assert not obs.last and not learner.window
+
+
+def test_quantized_curve_keeps_the_validation_grid_and_cache(tmp_path):
+  learner = Learner("test", "first")
+  keys = [5, 15, 25, 35, 45]
+  learner.bins = {k: [k+min(k*.12, 2.4), 20.] for k in keys}
+  wheel = np.linspace(5, 45, 300)
+  raw = np.floor(wheel+np.minimum(.12*wheel, 2.4)+.5)
+  coarse = learner.refine(keys, wheel, raw, np.ones_like(wheel))
+  assert coarse.wheel == tuple(keys)
+  learner.lags = [150, 160, 150]
+  refined = learner.refine(keys, wheel, raw, np.ones_like(wheel))
+  assert refined.wheel[::2] == tuple(keys)
+  # Test at new speeds between the original samples.
+  held = np.linspace(5.02, 44.98, 400)
+  target = np.floor(held+np.minimum(.12*held, 2.4)+.5)
+
+  def misses(model):
+    return np.sum(np.floor(np.interp(held, model.wheel, model.cluster)+.5) != target)
+
+  assert misses(refined) < misses(coarse)
+  learner.candidate = refined
+  learner.trips = ["first", "second"]
+  path = tmp_path/"curve"
+  learner.save(path, 0)
+  restored = Learner("test", "third")
+  restored.restore(path)
+  assert restored.independent == refined and not restored.qualified
+  assert restored.validated_bins == {} and restored.display(20., 22.) is None
+  assert refined.forward(4.99) is None and refined.forward(45.01) is None
+  learner.bins = {k: [k+1., 20.] for k in keys}
+  assert learner.refine(keys, wheel, raw, np.ones_like(wheel)).wheel == tuple(keys)
+
+
+def test_unsigned_speed_domain_and_invalid_cluster_code(tmp_path):
+  path = tmp_path/"upper"
+  t = np.arange(0., 240., .1)
+  for trip in range(3):
+    learner = Learner("HYUNDAI_IONIQ_5", str(trip))
+    learner.restore(path)
+    assert not learner.qualified
+    for tt, w in zip(t, np.minimum(255., 230+26*np.sin(t*.21)), strict=True):
+      learner.observe(tt, w, round(w-1))
+    learner.save(path, 250.)
+  assert learner.qualified and learner.validated_bins[255] >= 20
+  shown = learner.display(255., 254.)
+  assert shown is not None and round(shown) == 254
+  assert learner.display(255., 255.) is None and learner.display(255.01, 254.) is None
+  learner.observe(240., 254., 255.)
+  assert not learner.window and not learner.qualified
+  learner.observe(241., 255.01, 254.)
+  assert not learner.window
+  learner.observe(242., 255., 254.)
+  assert len(learner.window) == 1
+  other = Learner("VOLKSWAGEN_GOLF_MK7", "first", quantum=.32)
+  other.observe(1., 254., 796*.32)
+  assert len(other.window) == 1
+
+
+def test_learning_is_independent_of_selection_and_auto_applies(tmp_path):
+  cache = tmp_path/"profile.json"
+  for trip in range(3):
+    learner = Learner("HYUNDAI_IONIQ_5", str(trip))
+    learner.restore(cache)
+    observer = Observer(learner, 1)
+    state = SimpleNamespace()
+    first = None
+    for t in np.arange(0., 240., .1):
+      wheel = 40+17*np.sin(t*.38)
+      raw = round(41+17*np.sin((t-.21)*.38))
+      observer.last = {160: (t, 0, wheel), 426: (t, 0, raw)}
+      observer.wheels.append((t, wheel))
+      observer.update_display(state, t, True, True, trip == 2)
+      if state.active and first is None:
+        first = t
+      if not state.active:
+        assert state.clusterSpeed == 0.
+    assert learner.candidate is not None
+    if trip < 2:
+      assert first is None
+    else:
+      assert first is not None and first >= 30.
+      observer.last = {160: (240., 0, 40.), 426: (240., 0, 41)}
+      observer.update_display(state, 240., True, True, False)
+      assert state.validated and not state.active
+      observer.update_display(state, 240., True, True, True)
+      assert state.active and abs(state.clusterSpeed*3.6-41.) < .1
+      observer.update_display(state, 240., True, False, True)
+      assert not state.active and not state.validated
+      observer.update_display(state, 241., True, True, True)
+      assert not state.observed and not state.active
+    learner.save(cache, 250.)

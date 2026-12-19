@@ -244,3 +244,28 @@ python -m openpilot.tools.replay.hyundai_lead_display --bus 1 /path/to/segments/
 - [`1.0.3.patch`](../../narupilot/patches/versions/hyundai-lead-display/1.0.3.patch)
 - SHA-256 `f6cf6c97b8469e71e88cb0cae6cb90e23db7e6dcc3933327be45d7b97b5ef7e9`
 - 원본 커밋 `ed19e9d1b418779cf2909a6b9adca1a17c89cc25`
+
+<a id="version-1-0-4"></a>
+## 버전 1.0.4
+
+### 변경 사항
+
+제품 변경 없이 `hyundai-lead-display@1.0.3`의 의존 버전을 갱신합니다.
+
+### 의존성
+
+`opendbc-integration@1.0.3`
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+제품 및 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.4.patch`](../../narupilot/patches/versions/hyundai-lead-display/1.0.4.patch)
+- SHA-256 `1bebda694f10161a1781c7aaf3d475cd04dae68597ba1b7f319894b336b479f6`
+- 원본 커밋 `44515ad06890ac5bd8c6a436dff31a6bf408aee4`

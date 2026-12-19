@@ -96,6 +96,15 @@ class Observer:
     display = self.learner.display(x, y*self.learner.quantum) if requested else None
     return y, display
 
+  def update_display(self, state, now, valid, identified, requested):
+    # Learn even with Wheel Sensors selected. A prior cannot authorize display.
+    raw_speed, available = self.sample(now, valid, identified)
+    state.observed = raw_speed is not None
+    state.validated = available is not None
+    state.active = requested and state.validated
+    state.clusterSpeed = available / 3.6 if state.active else 0.
+    return raw_speed
+
 
 def main():
   from opendbc.narupilot.cluster import hyundai_fd_bus
@@ -174,22 +183,18 @@ def main():
         requested = params.get("SpeedSource", return_default=True) == 1
         last_read = now
       valid = sm.all_checks(['carState','deviceState']) and eligible(sm['carState'])
-      raw_speed, display = observer.sample(now, valid, requested and cache is not None)
       msg = messaging.new_message('speedStateSP', valid=True)
       state = msg.speedStateSP
       state.platform = platform
       # The UI can record a preference without a VIN. Never persist or apply
       # personalized data without the vehicle-specific cache identity.
       state.supported = supported(platform)
-      state.active = display is not None
-      state.clusterSpeed = (display or 0.) / 3.6
-      state.observed = raw_speed is not None
+      raw_speed = observer.update_display(state, now, valid, cache is not None, requested)
       state.rawByte = (raw_speed or 0) if layout != MQB else 0
       state.rawCode = raw_speed or 0
       state.coverage = learner.coverage
       state.progress = learner.progress
       state.samples = learner.count
-      state.validated = learner.qualified
       state.matchRate = learner.matches/max(1, learner.count)
       state.meanError = learner.total/max(1, learner.count)
       state.maxError = learner.worst * learner.quantum
