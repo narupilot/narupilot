@@ -157,6 +157,10 @@ class UIState(UIStateSP):
       if 0 <= age < .15 and state.supported and state.platform == self.CP.carFingerprint:
         if self.sm.valid["carState"] and self.sm.alive["carState"]:
           original = self.sm["carState"].vEgo
+          offset = getattr(state, "returnOffset", 0.)
+          if (state.observed and not state.active and not state.validated and abs(offset) < 4
+              and 0 <= original + offset <= 75):
+            return original + offset
         if (state.validated and state.active and state.observed
             and 0 <= state.clusterSpeed <= 75 and abs(state.clusterSpeed - original) < 4):
           return state.clusterSpeed

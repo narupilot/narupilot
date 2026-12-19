@@ -37,6 +37,12 @@ class Observer:
     self.unit_at = -1.
     self.wheels: deque[tuple[float, float]] = deque(maxlen=20)
     self.consumed = -1.
+    self.offset = 0.
+    self.last_speed: float | None = None
+    self.last_display_time = -1.
+    self.last_bands: set[int] = set()
+    self.return_band: int | None = None
+    self.return_anchor = 0.
     self.last: dict[int, tuple[float, int, float]] = {}
 
   def invalidate(self):
@@ -96,13 +102,70 @@ class Observer:
     display = self.learner.display(x, y*self.learner.quantum) if requested else None
     return y, display
 
-  def update_display(self, state, now, valid, identified, requested):
+  def transition(self, now, wheel, target):
+    # Change only the display offset. While moving, never remove more
+    # correction against the direction of travel than the speed change.
+    previous = self.last_speed
+    dt = now-self.last_display_time
+    self.last_speed, self.last_display_time = wheel, now
+    if previous is None or not 0 <= dt < .15:
+      self.offset = 0.
+      return wheel
+    step = wheel-previous
+    rate = max(.9*abs(step), 2.*dt)
+    change = min(rate, max(-rate, target-wheel-self.offset))
+    if step and change*step < 0:
+      change = math.copysign(min(abs(change), .9*abs(step)), change)
+    self.offset += change
+    return wheel+self.offset
+
+  def update_display(self, state, now, valid, identified, requested, fallback=None):
     # Learn even with Wheel Sensors selected. A prior cannot authorize display.
     raw_speed, available = self.sample(now, valid, identified)
     state.observed = raw_speed is not None
+    state.ready = identified and self.learner.ready
+    state.partial = identified and self.learner.qualified and not state.ready
+    state.returnOffset = 0.
+    base = self.last[self.pair[0]][2] if raw_speed is not None and fallback is None else fallback
+    bands = self.learner.approved
+    if not identified or raw_speed is None or base is None or not math.isfinite(base) or not 0 <= base <= 255:
+      self.last_speed = self.return_band = None
+      self.offset = 0.
+      available = None
+    else:
+      c = int(base//10)*10+5
+      raw = raw_speed*self.learner.quantum
+      if available is not None:
+        # Use the same axis as the unmodified UI fallback (filtered vEgo).
+        available = self.learner.display(base, raw)
+      if not requested:
+        self.last_speed = self.return_band = None
+        self.offset = 0.
+      elif available is not None:
+        self.return_band = None
+        if self.last_speed is None and c in self.last_bands:
+          self.offset = available-base
+          self.last_speed, self.last_display_time = base, now
+        available = self.transition(now, base, available)
+      else:
+        # Decay only the previous visual offset on a statistical withdrawal
+        # within the SAME band. Never query a revoked model for a new target.
+        if c in self.last_bands:
+          self.return_anchor = self.offset
+        if (c not in bands and (c in self.last_bands or c == self.return_band)
+            and self.learner.reasons.get(c) in ("convergence", "accuracy")
+            and self.offset and abs(base+self.return_anchor-raw) <= 1.5*self.learner.quantum):
+          self.transition(now, base, base)
+          state.returnOffset = self.offset/3.6
+          self.return_band = c
+        else:
+          self.offset = 0.
+          self.return_band = None
+          self.last_speed, self.last_display_time = base, now
+    self.last_bands = bands.copy()
     state.validated = available is not None
-    state.active = requested and state.validated
-    state.clusterSpeed = available / 3.6 if state.active else 0.
+    state.active = requested and available is not None
+    state.clusterSpeed = available / 3.6 if requested and available is not None else 0.
     return raw_speed
 
 
@@ -189,7 +252,7 @@ def main():
       # The UI can record a preference without a VIN. Never persist or apply
       # personalized data without the vehicle-specific cache identity.
       state.supported = supported(platform)
-      raw_speed = observer.update_display(state, now, valid, cache is not None, requested)
+      raw_speed = observer.update_display(state, now, valid, cache is not None, requested, sm['carState'].vEgo*3.6)
       state.rawByte = (raw_speed or 0) if layout != MQB else 0
       state.rawCode = raw_speed or 0
       state.coverage = learner.coverage

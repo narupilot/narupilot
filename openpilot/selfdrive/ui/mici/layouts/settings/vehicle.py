@@ -66,8 +66,10 @@ def speed_source_choices():
   state = speed_source_state()
   if state is None or not state.supported:
     label = tr("Instrument Cluster (Unavailable)")
-  elif state.validated and state.observed:
+  elif getattr(state, "ready", False):
     label = tr("Instrument Cluster (Ready)")
+  elif getattr(state, "partial", False):
+    label = tr("Instrument Cluster (Partial)")
   else:
     label = tr("Instrument Cluster (Learning)")
   return [(tr("Wheel Sensors"), 0), (label, 1)]
