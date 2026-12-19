@@ -98,7 +98,7 @@ class Observer:
 
 
 def main():
-  from opendbc.car.hyundai.hyundaicanfd import CanBus
+  from opendbc.narupilot.cluster import hyundai_fd_bus
   from opendbc.car.structs import car
   from openpilot.cereal import messaging
   from openpilot.common.hardware import PC
@@ -124,7 +124,9 @@ def main():
     elif layout in (HYUNDAI_CAN, RIVIAN):
       bus = 0
     else:
-      bus = CanBus(cp).ECAN
+      bus = hyundai_fd_bus(cp)
+      if bus is None:
+        return
     cache = cache_path(Path(Paths.comma_home() if PC else "/data") / "speedd", platform, cp.carVin)
   sm = messaging.SubMaster(['carState', 'deviceState'], poll='carState')
   sock = messaging.sub_sock('can')
@@ -172,11 +174,13 @@ def main():
         requested = params.get("SpeedSource", return_default=True) == 1
         last_read = now
       valid = sm.all_checks(['carState','deviceState']) and eligible(sm['carState'])
-      raw_speed, display = observer.sample(now, valid, requested)
+      raw_speed, display = observer.sample(now, valid, requested and cache is not None)
       msg = messaging.new_message('speedStateSP', valid=True)
       state = msg.speedStateSP
       state.platform = platform
-      state.supported = supported(platform) and cache is not None
+      # The UI can record a preference without a VIN. Never persist or apply
+      # personalized data without the vehicle-specific cache identity.
+      state.supported = supported(platform)
       state.active = display is not None
       state.clusterSpeed = (display or 0.) / 3.6
       state.observed = raw_speed is not None
