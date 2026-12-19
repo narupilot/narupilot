@@ -37,7 +37,8 @@ class CountObserver(Observer):
 def replay(raw, schema, platform):
   if platform not in BUSES:
     return {"supported": False, "reason": "layout or bus not verified"}
-  layout = OBSERVER_LAYOUTS.get(OBSERVE.get(platform))
+  vehicle = "RIVIAN_R1" if platform == "RIVIAN_R1_GEN1" else platform
+  layout = OBSERVER_LAYOUTS.get(OBSERVE.get(vehicle))
   if layout is None:
     return {"supported": False, "reason": "no product profile"}
   bus = BUSES[platform]
@@ -64,7 +65,7 @@ def replay(raw, schema, platform):
               break
       if step is None:
         continue
-      learner = Learner(platform, "offline", quantum=step)
+      learner = Learner(vehicle, "offline", quantum=step)
       observer = CountObserver(learner, bus)
     observer.receive(event)
     if t - last_sample < .05:
@@ -94,7 +95,7 @@ def replay(raw, schema, platform):
     return {"supported": False, "reason": "unit not observed"}
   assert learner is not None
   counts["invalidations"] = observer.invalidations
-  result = {"supported_profile": supported(platform), "quantum": learner.quantum, "bus": bus,
+  result = {"supported_profile": supported(vehicle), "quantum": learner.quantum, "bus": bus,
             "cluster_bus": observer.cluster_bus, "counts": dict(counts), "learner_samples_in_window": len(learner.window),
             "learner_validated": learner.qualified, "learner_validation_count": learner.count,
             "approved": False}

@@ -49,7 +49,7 @@
     },
     "rivian": {
       "platforms": [
-        "RIVIAN_R1_GEN1"
+        "RIVIAN_R1"
       ],
       "identity_verified": true,
       "wheel": "PT 520 ESP_Status fused vehicle speed 0.01 km/h",

@@ -177,7 +177,7 @@ Honda Accord 5개 독립 장치의 [WHEEL_SPEEDS와 CAR_SPEED DBC](https://githu
 
 ### 변경 사항
 
-신호 해석은 opendbc speed-observation@1.1.0이 담당합니다. 기본 휠 표시와 개인화 적용 심사를 유지합니다. 구형 Sonata는 CLU11 단위를 확인하고 CLU15가 mph 계기에도 km/h로 들어오는 변환을 따릅니다. 5 Hz 수신을 고려해 계기만 230 ms로 제한하고 휠 80 ms, 단위 150 ms 검사를 유지합니다. Civic Bosch·2022와 CR-V 5G는 PT 버스와 Honda 체크섬·계기 카운터를 사용합니다. Golf Mk7은 0.32 km/h의 10비트 코드를 rawCode에 보존하며 8비트 rawByte는 0입니다. Rivian R1 Gen1은 개별 휠 대신 PT 0의 ESP 차량속도와 ADAS 1의 Cluster 신호만 사용합니다. 다른 버스로 자동 대체하지 않습니다.
+신호 해석은 opendbc speed-observation@1.1.0이 담당합니다. 기본 휠 표시와 개인화 적용 심사를 유지합니다. 구형 Sonata는 CLU11 단위를 확인하고 CLU15가 mph 계기에도 km/h로 들어오는 변환을 따릅니다. 5 Hz 수신을 고려해 계기만 230 ms로 제한하고 휠 80 ms, 단위 150 ms 검사를 유지합니다. Civic Bosch·2022와 CR-V 5G는 PT 버스와 Honda 체크섬·계기 카운터를 사용합니다. Golf Mk7은 0.32 km/h의 10비트 코드를 rawCode에 보존하며 8비트 rawByte는 0입니다. 공개 데이터의 RIVIAN_R1_GEN1은 고정 opendbc의 RIVIAN_R1에 대응합니다. GEN2 플래그가 있거나 플래그를 읽을 수 없으면 제외합니다. Rivian R1 Gen1은 개별 휠 대신 PT 0의 ESP 차량속도와 ADAS 1의 Cluster 신호만 사용합니다. 다른 버스로 자동 대체하지 않습니다.
 
 ### 안전 영향
 
@@ -217,5 +217,5 @@ python3 -m openpilot.selfdrive.locationd.speed_data.validation.replay_observer -
 ### 실제 패치 파일
 
 - [`1.1.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.1.0.patch)
-- SHA-256 `0b535da83f714fd93508d8ba92e6d1d5daf0d310621841dc0177250ba4c2b733`
-- 원본 커밋 `c972fea45f30390209dae18ef78d8d4951974fdf`
+- SHA-256 `f2fb5c63d6b66960321f820cac134df0a8235957e483c2ff2d3e9fc783f9934f`
+- 원본 커밋 `13fe46b866f26a95be0934d541299aca7ddf0b2d`

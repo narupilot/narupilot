@@ -16,12 +16,24 @@ def event(t, *frames):
 
 def test_expanded_display_still_requires_qualified_personal_model():
   for platform in ("HONDA_CIVIC_BOSCH", "HONDA_CIVIC_2022", "HONDA_CRV_5G", "HYUNDAI_SONATA",
-                   "RIVIAN_R1_GEN1", "VOLKSWAGEN_GOLF_MK7"):
+                   "RIVIAN_R1", "VOLKSWAGEN_GOLF_MK7"):
     assert supported(platform)
     learner = Learner(platform, 'first')
     assert not learner.qualified and learner.display(40., 41.) is None
   for platform in ("HYUNDAI_IONIQ_5", "KIA_SORENTO", "TOYOTA_RAV4_TSS2", "UNKNOWN"):
     assert not supported(platform)
+
+
+def test_profiles_match_pinned_fingerprints_and_exclude_second_generation():
+  from opendbc.car.rivian.values import RivianFlags
+  from opendbc.car.values import PLATFORMS
+  from openpilot.selfdrive.locationd.speed_data import OBSERVE, observation_platform
+  assert set(OBSERVE) <= set(PLATFORMS)
+  cp = SimpleNamespace(carFingerprint="RIVIAN_R1", flags=0)
+  assert supported(observation_platform(cp))
+  cp.flags = int(RivianFlags.GEN2)
+  assert observation_platform(cp) not in OBSERVE
+  assert observation_platform(SimpleNamespace(carFingerprint="RIVIAN_R1")) not in OBSERVE
 
 
 def test_mqb_is_not_truncated():
@@ -35,7 +47,7 @@ def test_mqb_is_not_truncated():
 
 
 def test_rivian_requires_separate_buses_and_matching_units():
-  obs = Observer(Learner("RIVIAN_R1_GEN1", "d", quantum=1.609344), 0)
+  obs = Observer(Learner("RIVIAN_R1", "d", quantum=1.609344), 0)
   wheel = frame(0, 520, "000e000000001770")
   cluster = frame(1, 1265, "802700000000")
   obs.receive(event(1., wheel, frame(0, 1265, "802700000000")))
@@ -61,7 +73,7 @@ def test_sonata_unit_timeout_and_slow_cluster():
 
 
 def test_priors_are_unit_specific_and_cannot_grant_display():
-  for platform in ("HONDA_CIVIC_BOSCH", "RIVIAN_R1_GEN1"):
+  for platform in ("HONDA_CIVIC_BOSCH", "RIVIAN_R1"):
     assert not Learner(platform, "metric").models
     learner = Learner(platform, "imperial", quantum=1.609344)
     assert learner.models and learner.previous is None

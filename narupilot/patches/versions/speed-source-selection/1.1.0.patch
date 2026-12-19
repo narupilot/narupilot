@@ -1,15 +1,14 @@
-From c972fea45f30390209dae18ef78d8d4951974fdf Mon Sep 17 00:00:00 2001
+From 13fe46b866f26a95be0934d541299aca7ddf0b2d Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Sat, 19 Dec 2026 18:18:34 +0900
+Date: Sat, 19 Dec 2026 18:27:18 +0900
 Subject: [PATCH] narupilot speed-source-selection@1.1.0
 
-narupilot/opendbc 0c7694c5e3bfba33f8d69bc00dedb4ad021185cb
 ---
  openpilot/cereal/custom.capnp                 |  18 +-
  openpilot/cereal/log.capnp                    |   2 +-
  openpilot/cereal/services.py                  |   1 +
  openpilot/common/params_keys.h                |   1 +
- .../locationd/speed_data/__init__.py          |  62 +++
+ .../locationd/speed_data/__init__.py          |  71 +++
  .../locationd/speed_data/evaluate.py          | 244 ++++++++++
  .../selfdrive/locationd/speed_data/extract.py |  58 +++
  .../selfdrive/locationd/speed_data/fetch.py   | 153 ++++++
@@ -20,11 +19,11 @@ narupilot/opendbc 0c7694c5e3bfba33f8d69bc00dedb4ad021185cb
  .../locationd/speed_data/profiles.json        |  59 +++
  .../selfdrive/locationd/speed_data/replay.py  |  76 +++
  .../speed_data/validation/__init__.py         |   0
- .../speed_data/validation/replay_observer.py  | 148 ++++++
+ .../speed_data/validation/replay_observer.py  | 149 ++++++
  .../speed_data/validation/verify_inputs.py    | 161 +++++++
  openpilot/selfdrive/locationd/speedd.py       | 203 ++++++++
  .../locationd/test/test_speed_cruise.py       | 171 +++++++
- .../locationd/test/test_speed_layouts.py      |  71 +++
+ .../locationd/test/test_speed_layouts.py      |  83 ++++
  .../selfdrive/locationd/test/test_speedd.py   | 181 +++++++
  .../ui/mici/layouts/settings/vehicle.py       |  75 ++-
  .../selfdrive/ui/mici/onroad/hud_renderer.py  |   2 +-
@@ -36,7 +35,7 @@ narupilot/opendbc 0c7694c5e3bfba33f8d69bc00dedb4ad021185cb
  openpilot/selfdrive/ui/translations/app_ko.po |  40 ++
  openpilot/selfdrive/ui/ui_state.py            |  13 +
  openpilot/system/manager/manager.py           |  15 +
- 31 files changed, 2906 insertions(+), 7 deletions(-)
+ 31 files changed, 2928 insertions(+), 7 deletions(-)
  create mode 100644 openpilot/selfdrive/locationd/speed_data/__init__.py
  create mode 100644 openpilot/selfdrive/locationd/speed_data/evaluate.py
  create mode 100644 openpilot/selfdrive/locationd/speed_data/extract.py
@@ -124,10 +123,10 @@ index c81c0ee5d0fc2768cbbe95dba97067b64449955a..f8dd01afccb9fa4be0c83a6b682ec3a6
      {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},
 diff --git a/openpilot/selfdrive/locationd/speed_data/__init__.py b/openpilot/selfdrive/locationd/speed_data/__init__.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..25e23f45141171df67e530d603166f5d969d0f19
+index 0000000000000000000000000000000000000000..25224d15ce2e39d38be8db9efa98cfc945165c4d
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/speed_data/__init__.py
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,71 @@
 +"""Display calibration only. All curve coordinates are in km/h."""
 +import json
 +import math
@@ -175,6 +174,15 @@ index 0000000000000000000000000000000000000000..25e23f45141171df67e530d603166f5d
 +except (OSError, ValueError, KeyError, TypeError, AttributeError):
 +  OBSERVE = {}
 +  VERIFIED = set()
++
++
++def observation_platform(cp) -> str:
++  platform = cp.carFingerprint
++  if platform == "RIVIAN_R1":
++    from opendbc.car.rivian.values import RivianFlags
++    if getattr(cp, 'flags', RivianFlags.GEN2) & RivianFlags.GEN2:
++      return ""
++  return platform
 +
 +
 +def supported(platform: str) -> bool:
@@ -1042,7 +1050,7 @@ index 0000000000000000000000000000000000000000..93e9741a62d25a8a7d0609f5541127f8
 +  main()
 diff --git a/openpilot/selfdrive/locationd/speed_data/priors.json b/openpilot/selfdrive/locationd/speed_data/priors.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..49b9d6dc753b03ea2a12c11e49db71b887daefb3
+index 0000000000000000000000000000000000000000..6a9f043f9f856c41881ac49ab47450aa99f6e4d2
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/speed_data/priors.json
 @@ -0,0 +1,454 @@
@@ -1482,7 +1490,7 @@ index 0000000000000000000000000000000000000000..49b9d6dc753b03ea2a12c11e49db71b8
 +        ]
 +      }
 +    ],
-+    "RIVIAN_R1_GEN1": [
++    "RIVIAN_R1": [
 +      {
 +        "cluster": [
 +          50.489,
@@ -1706,7 +1714,7 @@ index 0000000000000000000000000000000000000000..367598bf0151cdee16d570c0fc57f096
 +  main()
 diff --git a/openpilot/selfdrive/locationd/speed_data/profiles.json b/openpilot/selfdrive/locationd/speed_data/profiles.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..c94e664e8f60d9d07474bf0288a4df1320f5df98
+index 0000000000000000000000000000000000000000..ad861304bb66f71b49615555ffd78ea5aa671521
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/speed_data/profiles.json
 @@ -0,0 +1,59 @@
@@ -1761,7 +1769,7 @@ index 0000000000000000000000000000000000000000..c94e664e8f60d9d07474bf0288a4df13
 +    },
 +    "rivian": {
 +      "platforms": [
-+        "RIVIAN_R1_GEN1"
++        "RIVIAN_R1"
 +      ],
 +      "identity_verified": true,
 +      "wheel": "PT 520 ESP_Status fused vehicle speed 0.01 km/h",
@@ -1856,10 +1864,10 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/openpilot/selfdrive/locationd/speed_data/validation/replay_observer.py b/openpilot/selfdrive/locationd/speed_data/validation/replay_observer.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d98153f3c3ffc944ad7fa5ef9c389e7385e544c5
+index 0000000000000000000000000000000000000000..43c2082da865d5ff21414932923f613684f4a896
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/speed_data/validation/replay_observer.py
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,149 @@
 +"""Replay public CAN into the actual Observer and Learner; no carState available.
 +
 +CAN validity is optimistic. No display approval, ECU identity, or driving-state
@@ -1899,7 +1907,8 @@ index 0000000000000000000000000000000000000000..d98153f3c3ffc944ad7fa5ef9c389e73
 +def replay(raw, schema, platform):
 +  if platform not in BUSES:
 +    return {"supported": False, "reason": "layout or bus not verified"}
-+  layout = OBSERVER_LAYOUTS.get(OBSERVE.get(platform))
++  vehicle = "RIVIAN_R1" if platform == "RIVIAN_R1_GEN1" else platform
++  layout = OBSERVER_LAYOUTS.get(OBSERVE.get(vehicle))
 +  if layout is None:
 +    return {"supported": False, "reason": "no product profile"}
 +  bus = BUSES[platform]
@@ -1926,7 +1935,7 @@ index 0000000000000000000000000000000000000000..d98153f3c3ffc944ad7fa5ef9c389e73
 +              break
 +      if step is None:
 +        continue
-+      learner = Learner(platform, "offline", quantum=step)
++      learner = Learner(vehicle, "offline", quantum=step)
 +      observer = CountObserver(learner, bus)
 +    observer.receive(event)
 +    if t - last_sample < .05:
@@ -1956,7 +1965,7 @@ index 0000000000000000000000000000000000000000..d98153f3c3ffc944ad7fa5ef9c389e73
 +    return {"supported": False, "reason": "unit not observed"}
 +  assert learner is not None
 +  counts["invalidations"] = observer.invalidations
-+  result = {"supported_profile": supported(platform), "quantum": learner.quantum, "bus": bus,
++  result = {"supported_profile": supported(vehicle), "quantum": learner.quantum, "bus": bus,
 +            "cluster_bus": observer.cluster_bus, "counts": dict(counts), "learner_samples_in_window": len(learner.window),
 +            "learner_validated": learner.qualified, "learner_validation_count": learner.count,
 +            "approved": False}
@@ -2177,7 +2186,7 @@ index 0000000000000000000000000000000000000000..1163a07373acf85b8c310bd2254c5297
 +  main()
 diff --git a/openpilot/selfdrive/locationd/speedd.py b/openpilot/selfdrive/locationd/speedd.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..79f46975777ce290e11fcfb5439d9598e2e50b5c
+index 0000000000000000000000000000000000000000..8c942b863206178973cc14b3340eff5c1c3ec61c
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/speedd.py
 @@ -0,0 +1,203 @@
@@ -2191,7 +2200,7 @@ index 0000000000000000000000000000000000000000..79f46975777ce290e11fcfb5439d9598
 +
 +from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, HYUNDAI_FD, MQB, RIVIAN, observation, quantum
 +from opendbc.narupilot.speed import decode as decode
-+from openpilot.selfdrive.locationd.speed_data import OBSERVE, supported
++from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
 +from openpilot.selfdrive.locationd.speed_data.learner import Learner
 +
 +
@@ -2294,7 +2303,7 @@ index 0000000000000000000000000000000000000000..79f46975777ce290e11fcfb5439d9598
 +  if not raw:
 +    return
 +  with car.CarParams.from_bytes(raw) as cp:
-+    platform = cp.carFingerprint
++    platform = observation_platform(cp)
 +    layout = LAYOUTS.get(OBSERVE.get(platform, ""))
 +    if layout is None:
 +      return
@@ -2563,10 +2572,10 @@ index 0000000000000000000000000000000000000000..7f382d6068aa9842b509a19770654ae8
 +    assert error < 1e-10
 diff --git a/openpilot/selfdrive/locationd/test/test_speed_layouts.py b/openpilot/selfdrive/locationd/test/test_speed_layouts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..3a9106dcd4e40880127c404705074ec4d955698b
+index 0000000000000000000000000000000000000000..fde4cd527c54a57e5ca07436eadd129b68461064
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/test/test_speed_layouts.py
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,83 @@
 +from types import SimpleNamespace
 +
 +from openpilot.cereal import messaging
@@ -2585,12 +2594,24 @@ index 0000000000000000000000000000000000000000..3a9106dcd4e40880127c404705074ec4
 +
 +def test_expanded_display_still_requires_qualified_personal_model():
 +  for platform in ("HONDA_CIVIC_BOSCH", "HONDA_CIVIC_2022", "HONDA_CRV_5G", "HYUNDAI_SONATA",
-+                   "RIVIAN_R1_GEN1", "VOLKSWAGEN_GOLF_MK7"):
++                   "RIVIAN_R1", "VOLKSWAGEN_GOLF_MK7"):
 +    assert supported(platform)
 +    learner = Learner(platform, 'first')
 +    assert not learner.qualified and learner.display(40., 41.) is None
 +  for platform in ("HYUNDAI_IONIQ_5", "KIA_SORENTO", "TOYOTA_RAV4_TSS2", "UNKNOWN"):
 +    assert not supported(platform)
++
++
++def test_profiles_match_pinned_fingerprints_and_exclude_second_generation():
++  from opendbc.car.rivian.values import RivianFlags
++  from opendbc.car.values import PLATFORMS
++  from openpilot.selfdrive.locationd.speed_data import OBSERVE, observation_platform
++  assert set(OBSERVE) <= set(PLATFORMS)
++  cp = SimpleNamespace(carFingerprint="RIVIAN_R1", flags=0)
++  assert supported(observation_platform(cp))
++  cp.flags = int(RivianFlags.GEN2)
++  assert observation_platform(cp) not in OBSERVE
++  assert observation_platform(SimpleNamespace(carFingerprint="RIVIAN_R1")) not in OBSERVE
 +
 +
 +def test_mqb_is_not_truncated():
@@ -2604,7 +2625,7 @@ index 0000000000000000000000000000000000000000..3a9106dcd4e40880127c404705074ec4
 +
 +
 +def test_rivian_requires_separate_buses_and_matching_units():
-+  obs = Observer(Learner("RIVIAN_R1_GEN1", "d", quantum=1.609344), 0)
++  obs = Observer(Learner("RIVIAN_R1", "d", quantum=1.609344), 0)
 +  wheel = frame(0, 520, "000e000000001770")
 +  cluster = frame(1, 1265, "802700000000")
 +  obs.receive(event(1., wheel, frame(0, 1265, "802700000000")))
@@ -2630,7 +2651,7 @@ index 0000000000000000000000000000000000000000..3a9106dcd4e40880127c404705074ec4
 +
 +
 +def test_priors_are_unit_specific_and_cannot_grant_display():
-+  for platform in ("HONDA_CIVIC_BOSCH", "RIVIAN_R1_GEN1"):
++  for platform in ("HONDA_CIVIC_BOSCH", "RIVIAN_R1"):
 +    assert not Learner(platform, "metric").models
 +    learner = Learner(platform, "imperial", quantum=1.609344)
 +    assert learner.models and learner.previous is None
@@ -2826,7 +2847,7 @@ index 0000000000000000000000000000000000000000..593fb8f07565b7ff5f48c69bb5c2feae
 +    obs.receive(SimpleNamespace(valid=True, logMonoTime=2000000000, can=[frame(777, (41 << 32) | (3 << 4))]))
 +    assert not obs.last and not learner.window
 diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
-index ca382a6cc0059829f24ce6c71ca00983544f7507..bd7cd927ec17089ccc9f0a1abcdc8a14f4b648de 100644
+index ca382a6cc0059829f24ce6c71ca00983544f7507..b98016aea108386335f2f8eecb4a291e470c4584 100644
 --- a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 +++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 @@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
@@ -2871,8 +2892,8 @@ index ca382a6cc0059829f24ce6c71ca00983544f7507..bd7cd927ec17089ccc9f0a1abcdc8a14
 +  if ui_state.is_onroad():
 +    state = speed_source_state()
 +    return state is not None and state.supported
-+  from openpilot.selfdrive.locationd.speed_data import supported
-+  return supported(cp.carFingerprint)
++  from openpilot.selfdrive.locationd.speed_data import observation_platform, supported
++  return supported(observation_platform(cp))
 +
 +
 +def speed_source_change_allowed():
@@ -3212,7 +3233,7 @@ index 972755c037ffc6f4e6983bbdf24660ee0a26463e..bce7807766267fd794b509b52fb8799f
      return self.sm.recv_frame[service] > self._started_frame
  
 diff --git a/openpilot/system/manager/manager.py b/openpilot/system/manager/manager.py
-index c9ed8b8e8bcf3bb1cbdd120772b61e4db591b951..65511f7ce27c10673fea411b6f7d0355ae9ed419 100755
+index c9ed8b8e8bcf3bb1cbdd120772b61e4db591b951..8be3a8dec013b8ce709f0bdd1f06bb0959f3e39f 100755
 --- a/openpilot/system/manager/manager.py
 +++ b/openpilot/system/manager/manager.py
 @@ -2,6 +2,7 @@
@@ -3240,8 +3261,8 @@ index c9ed8b8e8bcf3bb1cbdd120772b61e4db591b951..65511f7ce27c10673fea411b6f7d0355
 +    if observer is not None and observer.poll() is not None:
 +      observer = None
 +    if started and sm.valid['carParams'] and observer is None and time.monotonic() >= observer_retry and 'speedd' not in ignore:
-+      from openpilot.selfdrive.locationd.speed_data import OBSERVE
-+      if sm['carParams'].carFingerprint in OBSERVE:
++      from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE
++      if observation_platform(sm['carParams']) in OBSERVE:
 +        observer_retry = time.monotonic() + 60
 +        try:
 +          observer = subprocess.Popen([sys.executable, "-m", "openpilot.selfdrive.locationd.speedd"])

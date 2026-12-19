@@ -8,7 +8,7 @@ import time
 
 from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, HYUNDAI_FD, MQB, RIVIAN, observation, quantum
 from opendbc.narupilot.speed import decode as decode
-from openpilot.selfdrive.locationd.speed_data import OBSERVE, supported
+from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
 
 
@@ -111,7 +111,7 @@ def main():
   if not raw:
     return
   with car.CarParams.from_bytes(raw) as cp:
-    platform = cp.carFingerprint
+    platform = observation_platform(cp)
     layout = LAYOUTS.get(OBSERVE.get(platform, ""))
     if layout is None:
       return

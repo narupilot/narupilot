@@ -47,6 +47,15 @@ except (OSError, ValueError, KeyError, TypeError, AttributeError):
   VERIFIED = set()
 
 
+def observation_platform(cp) -> str:
+  platform = cp.carFingerprint
+  if platform == "RIVIAN_R1":
+    from opendbc.car.rivian.values import RivianFlags
+    if getattr(cp, 'flags', RivianFlags.GEN2) & RivianFlags.GEN2:
+      return ""
+  return platform
+
+
 def supported(platform: str) -> bool:
   return platform in VERIFIED
 
