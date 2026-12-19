@@ -276,5 +276,5 @@ Dev에서 현대·기아·제네시스 CAN FD의 CLU_SPEED를 계기판 표시 �
 ### 실제 패치 파일
 
 - [`1.2.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.2.0.patch)
-- SHA-256 `d1aacbec7dacbe18a4c3338a63168367a256d3ca855cdb58a14238dfe1387094`
-- 원본 커밋 `55ae08a90b8198d8965a24a225519d323e00d86d`
+- SHA-256 `5ca70d5b79034bd337fe0c6f6efd1eaf96920a216e939e194298cbfc8fa5eeca`
+- 원본 커밋 `00ff7092fd240f3302ec396bf06672605cd57088`
