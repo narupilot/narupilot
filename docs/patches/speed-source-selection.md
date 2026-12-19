@@ -219,3 +219,62 @@ python3 -m openpilot.selfdrive.locationd.speed_data.validation.replay_observer -
 - [`1.1.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.1.0.patch)
 - SHA-256 `f2fb5c63d6b66960321f820cac134df0a8235957e483c2ff2d3e9fc783f9934f`
 - 원본 커밋 `13fe46b866f26a95be0934d541299aca7ddf0b2d`
+
+<a id="version-1-2-0"></a>
+## 버전 1.2.0
+
+### 변경 사항
+
+Dev에서 현대·기아·제네시스 CAN FD의 CLU_SPEED를 계기판 표시 입력으로 채택합니다. 이전 버전의 관측 전용 설명은 해당 버전에만 적용됩니다. 출처와 무관하게 플랫폼 호환성 및 실제 수신 상태와 개인화 검증을 구분합니다. 이전 절의 공개 구현 비교, 공개 CAN 원본 및 기존 주행 자료를 근거로 사용하며 계기판 영상과 동일하다는 뜻은 아닙니다.
+
+- Vehicle → Cruise → Speed Source의 기본값은 Wheel Sensors입니다. Instrument Cluster 선택은 희망 설정입니다. 제어 활성 중 변경은 차단합니다. 차종과 플래그, 안전 구성, PT DBC를 대조하고 고정 opendbc의 CanBus로 E-CAN을 결정합니다. ALT_BUTTONS만으로 지원 여부를 추론하지 않습니다.
+- 0xA0 휠 4개와 0x1AA BYTE8을 검증합니다. CLU_SPEED는 km/h 단위의 정수 코드로 읽고 DISTANCE_UNIT 비트로 배율을 전환하지 않습니다. 사용자 표시 단위 변환은 HUD에서 한 번만 합니다. 메시지 부재, CRC·카운터·신선도 이상, 미검증 속도 구간 및 불일치 시 개인화 값을 적용하지 않습니다.
+- 식별 가능한 차량에서만 차량별 캐시를 저장하고 적용합니다. 유효 VIN이 없더라도 설정 선택은 가능하며 다른 차량의 학습값을 가져오지 않습니다. 기존 차종별 초기 모델과 복수 군집, 미등록 차종 자체 학습, 후보와 이전 모델 분리 및 재시작 후 독립 검증을 유지합니다.
+- Mici에서 계산만 하던 현재 속도를 지원 차량의 왼쪽 위에 기존 글꼴로 표시합니다. 경고·내비게이션·일시적인 설정 속도와 주행 성향 표시를 가리지 않으며 속도 숨김 설정을 따릅니다. 서비스가 유효한 동안 미승인 상태는 휠, 서비스 장애 시 기존 속도 경로를 사용합니다.
+
+### 안전 영향
+
+표시 전용입니다. vEgoRaw, vEgo, vEgoCluster, 크루즈 목표, 송신 프레임, 차량 제어와 안전 제한을 바꾸지 않습니다. 실제 계기판 영상과의 대조, 실차 설치 및 폐루프 시험은 수행하지 않았습니다.
+
+### 검증 결과
+
+[commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments)에서 아래 플랫폼별 최대 3개 장치의 공개 구간 46개를 조사했습니다. 표는 장치별 0~600 ms 지연 탐색 후 휠 속도 대비 절대 오차 평균의 중앙값입니다. 개인화 적용 후 표시 오차가 아닙니다. km/h 해석과 mph 해석을 비교해 단위 가설과 동시 수신을 확인했습니다. 보정 편차는 개별 차량의 학습 대상입니다. 공개 자료가 없는 7개는 후보 목록에 넣지 않았습니다. 기존 7개 플랫폼의 표시 자격은 유지합니다.
+
+|플랫폼|표본 장치|km/h 해석 MAE|mph 해석 MAE|설정|
+|---|---:|---:|---:|---|
+|GENESIS_G80_2ND_GEN_FL|0|—|—|자료 없음|
+|GENESIS_GV60_EV_1ST_GEN|3|0.531|31.012|선택 가능|
+|GENESIS_GV70_1ST_GEN|3|1.112|58.023|선택 가능|
+|GENESIS_GV70_ELECTRIFIED_1ST_GEN|1|0.867|27.407|선택 가능|
+|GENESIS_GV80|3|0.884|14.854|선택 가능|
+|HYUNDAI_IONIQ_5|3|0.271|31.682|선택 가능|
+|HYUNDAI_IONIQ_6|3|0.703|26.332|선택 가능|
+|HYUNDAI_KONA_2ND_GEN|0|—|—|자료 없음|
+|HYUNDAI_KONA_EV_2ND_GEN|1|3.885|52.186|선택 가능|
+|HYUNDAI_SANTA_CRUZ_1ST_GEN|3|2.116|57.084|선택 가능|
+|HYUNDAI_SONATA_2024|0|—|—|자료 없음|
+|HYUNDAI_STARIA_4TH_GEN|2|2.275|32.869|선택 가능|
+|HYUNDAI_TUCSON_4TH_GEN|3|1.168|23.268|선택 가능|
+|KIA_CARNIVAL_4TH_GEN|3|0.712|33.257|선택 가능|
+|KIA_EV6|3|1.365|25.301|선택 가능|
+|KIA_K4_2025|0|—|—|자료 없음|
+|KIA_K5_2025|0|—|—|자료 없음|
+|KIA_K8_HEV_1ST_GEN|0|—|—|자료 없음|
+|KIA_NIRO_EV_2ND_GEN|3|0.664|19.158|선택 가능|
+|KIA_NIRO_HEV_2ND_GEN|3|1.686|44.938|선택 가능|
+|KIA_SORENTO_2024|0|—|—|자료 없음|
+|KIA_SORENTO_4TH_GEN|3|0.639|30.647|선택 가능|
+|KIA_SORENTO_HEV_4TH_GEN|3|1.427|49.061|선택 가능|
+|KIA_SPORTAGE_5TH_GEN|3|3.644|35.431|선택 가능|
+
+기존 7개 플랫폼, 3회 합성 주행의 초기화·후보·적용·중단·복원, 잘못된 버스 및 카운터, 무효 코드, 신호 유실, 제어 활성 중 조작 제한과 Mici 우선 표시 회귀를 검사했습니다. 아이오닉 5 로컬 기록은 VIN 대체값으로 인해 실차 캐시를 증명할 수 없습니다. 동일 차량으로 가정한 별도 재생에서도 독립 검증 588개 중 557개 일치, 평균 절대 오차 0.05272 km/h로 기존 기준을 충족하지 못했습니다. 사용자 주행 원본과 식별자는 포함하지 않습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `steering-angle-source@1.3.12`, `opendbc-integration@1.0.2`
+
+### 실제 패치 파일
+
+- [`1.2.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.2.0.patch)
+- SHA-256 `5ca70d5b79034bd337fe0c6f6efd1eaf96920a216e939e194298cbfc8fa5eeca`
+- 원본 커밋 `00ff7092fd240f3302ec396bf06672605cd57088`

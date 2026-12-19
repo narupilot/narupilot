@@ -54,12 +54,13 @@ class TestSpeedLearning(unittest.TestCase):
     assert not supported("unrecognized")
 
 
-  @parameterized.expand([(.21,.1), (.34,.05), (.12,.11)])
-  def test_three_trip_validation_and_drift(self, lag, dt):
+  @parameterized.expand([("HONDA_ACCORD", .21, .1), ("HONDA_ACCORD", .34, .05), ("HONDA_ACCORD", .12, .11),
+                         ("HYUNDAI_IONIQ_5", .21, .1), ("KIA_EV6", .21, .1), ("GENESIS_GV60_EV_1ST_GEN", .21, .1)])
+  def test_three_trip_validation_and_drift(self, platform, lag, dt):
     tmp_path = self.root
     path = tmp_path / 'model'
     for trip in range(3):
-      learner = Learner("HONDA_ACCORD", str(trip))
+      learner = Learner(platform, str(trip))
       learner.restore(path)
       assert learner.display(40, 41) is None
       segment(learner, lag=lag, dt=dt, noise=.005)
@@ -72,7 +73,7 @@ class TestSpeedLearning(unittest.TestCase):
     shown = learner.display(40, 41)
     assert shown is not None and abs(shown-41.) <= .1
     assert learner.display(75, 76) is None and learner.display(40, 37) is None
-    restored = Learner("HONDA_ACCORD", "2")
+    restored = Learner(platform, "2")
     restored.restore(path)
     assert restored.previous == learner.previous and restored.independent is None and not restored.qualified
     segment(learner, offset=5, lag=lag, dt=dt, duration=80)

@@ -552,7 +552,7 @@ class CruiseLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
     self._initial_speed = initial_speed_button()
-    speed_source = SettingMultiChoice(tr("Speed Source"), SPEED_SOURCE_PARAM,
+    speed_source = SettingMultiChoice(tr("Speed Source").replace(" ", "\n", 1), SPEED_SOURCE_PARAM,
                                       [(tr(label), value) for value, label in enumerate(SPEED_SOURCE_LABELS)],
                                       speed_source_change_allowed,
                                       description=tr("Choose wheel sensors or the instrument cluster. Disengage control to change."),
