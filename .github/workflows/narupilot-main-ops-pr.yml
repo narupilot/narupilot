@@ -44,6 +44,7 @@ jobs:
             .github/workflows/narupilot-stable-approval.yml \
             .github/workflows/narupilot-pr-automerge.yml \
             .github/workflows/narupilot-release-resume.yml \
+            .github/workflows/narupilot-opendbc.yml \
             .github/workflows/narupilot-staging-dry-run.yml
           ruby -ryaml -ropen3 -e '
             ARGV.each do |path|
@@ -61,6 +62,7 @@ jobs:
             .github/workflows/narupilot-stable-approval.yml \
             .github/workflows/narupilot-pr-automerge.yml \
             .github/workflows/narupilot-release-resume.yml \
+            .github/workflows/narupilot-opendbc.yml \
             .github/workflows/narupilot-staging-dry-run.yml
 
       - name: Fetch the current dev series for README version verification
