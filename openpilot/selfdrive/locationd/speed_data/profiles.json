@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "analysis": "raw-can-1",
+  "signals": {
+    "hyundai-canfd-byte8": {
+      "platforms": ["HYUNDAI_IONIQ_5", "HYUNDAI_IONIQ_6", "KIA_EV6", "GENESIS_GV60_EV_1ST_GEN"],
+      "identity_verified": false,
+      "wheel": "ECAN 0xA0 64,80,96,112|14LE 1/32 km/h",
+      "cluster": "ECAN 0x1AA 64|8 candidate, raw integer"
+    },
+    "honda-accord": {
+      "platforms": ["HONDA_ACCORD"],
+      "identity_verified": true,
+      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
+      "cluster": "PT 777 ROUGH_CAR_SPEED_2, IMPERIAL_UNIT, opendbc 1ed5c23 carstate.py"
+    }
+  }
+}
