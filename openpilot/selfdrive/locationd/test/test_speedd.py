@@ -272,3 +272,117 @@ def test_learning_is_independent_of_selection_and_auto_applies(tmp_path):
       observer.update_display(state, 241., True, True, True)
       assert not state.observed and not state.active
     learner.save(cache, 250.)
+
+
+def band_fixture():
+  learner = Learner("HYUNDAI_IONIQ_5", "third")
+  learner.trips = ["first", "second", "third"]
+  learner.lags = [270]*4
+  learner.validation_lag = 270.
+  learner.count = 300
+  for start in (5, 85):
+    keys = tuple(range(start, start+41, 10))
+    curve = Curve(keys, tuple(k+3. for k in keys))
+    learner.fragments.append(curve)
+    learner.bins.update({k: [k+3., 30.] for k in keys})
+  learner.candidate = learner.independent = learner.fragments[0]
+  learner.frozen = learner.fragments.copy()
+  learner.stats = {15: [100, 94, 6., 1], 25: [100, 95, 5., 1], 95: [100, 100, 0., 0]}
+  learner.assess(learner.fragments)
+  return learner
+
+
+def test_disjoint_approval_and_withdrawal(tmp_path):
+  l = band_fixture()
+  assert l.approved == {25, 95} and not l.ready
+  assert l.display(15., 18.) is None and l.display(25., 28.) == 28.
+  assert l.display(55., 58.) is None and l.display(95., 98.) == 98.
+  path = tmp_path/"state.json"
+  l.save(path, 0.)
+  other = Learner(l.platform, "fourth")
+  other.restore(path)
+  assert len(other.frozen) == 2 and other.last_approved == l.approved
+  assert other.last_evidence == l.stats and not other.approved and not other.stats
+  assert other.display(95., 98.) is None
+  l.suspend()
+  l.quarantined.add(25)
+  l.assess(l.fragments)
+  assert l.approved == {95} and l.display(95., 98.) == 98. and l.display(25., 28.) is None
+  l.suspend()
+  l.count = 299
+  l.assess(l.fragments)
+  assert not l.approved
+
+
+def test_final_composite_on_both_sides_and_both_directions():
+  from openpilot.selfdrive.locationd.speed_data.learner import compose
+  for sign in (-1, 1):
+    model = Curve((5., 15., 25., 35., 45.), tuple(k+sign*3 for k in (5., 15., 25., 35., 45.)))
+    for lo, hi in [(5, 10), (10, 20), (10, 40), (40, 45)]:
+      composite = compose([(lo, hi, model)])
+      speeds = np.linspace(0., 50., 5001)
+      shown = np.array([composite.forward(x) for x in speeds])
+      outside = (speeds <= lo) | (speeds >= hi)
+      assert np.allclose(shown[outside], speeds[outside])
+      assert np.all(np.diff(shown) > 0) and np.all(np.diff(shown[::-1]) < 0)
+      assert np.max(abs(np.diff(shown))) < .020001
+      assert np.max(abs(shown-speeds)) <= 3.000001
+
+
+def test_observer_partial_activation_soft_withdrawal_and_hard_loss():
+  l = band_fixture()
+  obs = Observer(l, 1)
+  state = SimpleNamespace()
+  def tick(i):
+    now = i*.05
+    obs.last = {160: (now, 0, 25.), 426: (now, 0, 28)}
+    obs.update_display(state, now, True, True, True, 25.)
+    return state.clusterSpeed*3.6 if state.active else 25.+state.returnOffset*3.6
+  speeds = [tick(i) for i in range(40)]
+  assert state.partial and not state.ready and speeds[-1] == 28.
+  l.suspend()
+  l.stats[25] = [100, 94, 6., 1]
+  l.assess(l.fragments)
+  speeds += [tick(i) for i in range(40, 80)]
+  assert not state.active and not state.validated and speeds[-1] == 25.
+  assert max(abs(np.diff(speeds))) <= .10001
+  l.suspend()
+  l.stats[25] = [100, 100, 0., 0]
+  l.assess(l.fragments)
+  assert tick(80) <= 25.10001
+  obs.update_display(state, 4.05, False, True, True, 25.)
+  assert not state.active and not state.returnOffset and not state.partial
+
+
+def test_v3_migration_never_grants_approval(tmp_path):
+  import hashlib
+  l = band_fixture()
+  path = tmp_path/"vehicle.json"
+  l.save(path, 1.)
+  data = json.loads(json.loads(path.read_text())[0])[:10]
+  data[0] = 3
+  payload = json.dumps(data)
+  path.write_text(json.dumps([payload, hashlib.sha256(payload.encode()).hexdigest()]))
+  restored = Learner(l.platform, "new")
+  restored.restore(path)
+  assert restored.independent == l.candidate and restored.bins == l.bins
+  assert not restored.approved and not restored.qualified and not restored.stats
+
+
+def test_partial_speed_sweeps_with_quantized_delayed_cluster():
+  for direction in (1, -1):
+    for rate in (.1, .5, 1., 2., 3.):
+      obs = Observer(band_fixture(), 1)
+      state = SimpleNamespace()
+      outputs = []
+      for i, x in enumerate(np.arange(18., 32., rate*.05)[::direction]):
+        now = i*.05
+        obs.last = {160: (now, 0, x), 426: (now, 0, round(x+3-.27*direction*rate))}
+        # Exercise a frozen approval without collecting another training window.
+        obs.consumed = now
+        obs.update_display(state, now, True, True, True, x)
+        outputs.append(state.clusterSpeed*3.6 if state.active else x+state.returnOffset*3.6)
+        if x < 20 or x >= 30:
+          assert outputs[-1] == x and not state.active
+      steps = np.diff(outputs)*direction
+      assert min(steps) >= 0 and max(steps) < .3
