@@ -284,6 +284,8 @@ Dev에서 현대·기아·제네시스 CAN FD의 CLU_SPEED를 계기판 표시 �
 
 ### 변경 사항
 
+한국어 글꼴은 기존 Noto Sans CJK KR 2.004 부분집합의 405개 코드에 누락된 ‘또센태판휠’을 추가합니다. [같은 버전의 원본](https://github.com/notofonts/noto-cjk/blob/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf) SHA-256은 `6bcb2a0703aa137e874fc2dffa85f6c21ba9a67fa329e81b8c801663af7e992a`입니다. fontTools subset으로 만든 글꼴과 OFL을 패치에 포함하고 기존 LFS 자산은 유지합니다.
+
 개인화 학습에서 속도에 따라 달라지는 계기판 보정량과 정수 반올림 경계를 함께 추정합니다. 기존 후보의 10 km/h 구간별 보정량 차이가 한 코드 이상이고 유효 지연 추정이 세 번 이상 쌓였을 때만 구간 안에 5 km/h 보간점을 추가합니다. 기존 지연 안정성 검사는 그대로 적용합니다. 차종과 주행 번호에 따른 분기는 없습니다.
 
 - 기존 유효 표본과 가감속 방향별 가중 방식을 유지하며 방향별 총량은 동일하게 맞춥니다. 소수 표본을 과대평가하지 않도록 적은 쪽 개수와 창당 30개를 상한으로 합니다.
@@ -318,5 +320,5 @@ Vehicle → Cruise → Speed Source에서 지원 차량의 계기판 옵션을 �
 ### 실제 패치 파일
 
 - [`1.3.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.3.0.patch)
-- SHA-256 `ba9fbb237a450ae9197dd32a5467d13c21a45ea32dcdcedc69867ddf2ddf5004`
-- 원본 커밋 `fb75b365661bc6a2fdb7a931dea80509baae2bb2`
+- SHA-256 `cb1c246bdad8c0be74bd08d70a213fc63f48404442a8d0c4cd64af45cba75732`
+- 원본 커밋 `1865b8bb0dc9c1c205c0b1e7077f1f96da48af04`
