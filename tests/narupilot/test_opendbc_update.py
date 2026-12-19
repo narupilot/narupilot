@@ -68,6 +68,28 @@ class UpdateTests(unittest.TestCase):
         doc.parent.mkdir(parents=True)
         doc.write_text("Original documentation\n")
         Path("README.md").write_text("| `opendbc-integration` | detail | summary | — | [1.0.0](docs/patches/opendbc-integration.md#version-1-0-0) |\n")
+        # Exercise both direct and transitive dependencies with real format-patches.
+        previous = "opendbc-integration@1.0.0"
+        for id_, version in (("speed-source-selection", "1.1.0"), ("hyundai-lead-display", "1.0.2"),
+                             ("maneuver-linked-turn-signals", "1.0.2")):
+          Path(id_).write_text(id_ + "\n")
+          git("add", id_)
+          git("commit", "-qm", id_)
+          data = git("format-patch", "-1", "--stdout", "--full-index", "--binary", "--no-signature")
+          directory = root / "versions" / id_
+          directory.mkdir()
+          (directory / (version + ".patch")).write_bytes(data)
+          catalog["patches"].append({"id": id_, "versions": [{
+            "version": version, "file": f"versions/{id_}/{version}.patch", "sha256": update.digest(data),
+            "source_commit": git("rev-parse", "HEAD").decode().strip(), "depends_on": [previous],
+            "approval": {"status": "experimental"}}]})
+          with (root / "dev.series").open("a") as f:
+            f.write(f"{id_}@{version}\n")
+          (doc.parent / f"{id_}.md").write_text("Original documentation\n")
+          with Path("README.md").open("a") as f:
+            f.write(f"| `{id_}` | detail | summary | — | [{version}](docs/patches/{id_}.md#version-{version.replace('.', '-')}) |\n")
+          previous = f"{id_}@{version}"
+        (root / "catalog.json").write_text(json.dumps(catalog))
         git("add", "narupilot", "docs", "README.md")
         git("commit", "-qm", "source")
         git("update-ref", "refs/remotes/origin/dev-source", "HEAD")
@@ -80,7 +102,20 @@ class UpdateTests(unittest.TestCase):
         patch_bytes = (out / "versions/opendbc-integration/1.0.1.patch").read_bytes()
         self.assertIn(b"-Subproject commit " + b"1" * 40, patch_bytes)
         self.assertIn(b"+Subproject commit " + b"3" * 40, patch_bytes)
-        self.assertEqual((out / "dev.series").read_text(), "opendbc-integration@1.0.1\n")
+        self.assertEqual((out / "dev.series").read_text(),
+                         "opendbc-integration@1.0.1\nspeed-source-selection@1.1.1\n"
+                         "hyundai-lead-display@1.0.3\nmaneuver-linked-turn-signals@1.0.3\n")
+        paths = update.validated_paths(Path("out"))
+        self.assertEqual(len(paths), 11)
+        updated = json.loads((out / "catalog.json").read_text())["patches"]
+        for entry in updated[1:]:
+          old, new = entry["versions"]
+          before = (root / old["file"]).read_bytes().split(b"\ndiff --git ", 1)[1]
+          after = (out / new["file"]).read_bytes().split(b"\ndiff --git ", 1)[1]
+          self.assertEqual(before, after)
+        (Path("out") / "paths.json").write_text('["../escape"]')
+        with self.assertRaises(ValueError):
+          update.validated_paths(Path("out"))
         new = json.loads((out / "catalog.json").read_text())["patches"][0]["versions"][-1]
         self.assertEqual(new["sha256"], update.digest(patch_bytes))
         self.assertEqual(new["approval"]["status"], "experimental")

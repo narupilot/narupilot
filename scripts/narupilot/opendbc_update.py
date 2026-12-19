@@ -15,6 +15,8 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 TAG = re.compile(r"narupilot-dev-[0-9a-f]{64}\Z")
 KEYS = ("channel", "source", "base", "parent_source", "patchset", "tree")
+# Only reviewed dependency families may be regenerated automatically.
+DEPENDENTS = {"speed-source-selection", "hyundai-lead-display", "maneuver-linked-turn-signals"}
 
 
 def require(condition, message):
@@ -138,6 +140,10 @@ def prepare(out):
     return None
   new = "1.0." + str(int(old.split(".")[-1]) + 1)
   require((ID, new) not in versions, "version already exists")
+  replacements = {}
+  files = {}
+  readme = blob("README.md").decode().splitlines(keepends=True)
+  new_series = []
   with tempfile.TemporaryDirectory() as tmp:
     env = dict(os.environ, GIT_INDEX_FILE=tmp + "/index",
                GIT_AUTHOR_NAME="narupilot automation", GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com",
@@ -145,52 +151,87 @@ def prepare(out):
                GIT_AUTHOR_DATE="2000-01-01T00:00:00Z", GIT_COMMITTER_DATE="2000-01-01T00:00:00Z")
     upstream = git("rev-parse", "refs/remotes/origin/upstream").decode().strip()
     git("read-tree", upstream, env=env)
+    seen = set()
     for ref in refs:
       id_, ver = ref.split("@")
       item = versions[(id_, ver)]
+      require(ref not in seen and all(dep in seen for dep in item["depends_on"]), f"invalid dependency order: {ref}")
+      seen.add(ref)
       patch_data = blob(prefix + item["file"])
       require(digest(patch_data) == item["sha256"], "patch checksum mismatch")
+      deps = [replacements.get(dep, dep) for dep in item["depends_on"]]
+      changed = id_ == ID or deps != item["depends_on"]
       if id_ == ID:
-        break
-      git("apply", "--cached", "--binary", data=patch_data, env=env)
-    prior_tree = git("write-tree", env=env).decode().strip()
-    prior = git("commit-tree", prior_tree, "-p", upstream, data=b"Replayed development patches\n", env=env).decode().strip()
-    git("apply", "--cached", "--binary", "--exclude=opendbc_repo", data=original, env=env)
-    git("update-index", "--cacheinfo", f"160000,{m['commit']},opendbc_repo", env=env)
-    tree = git("write-tree", env=env).decode().strip()
-    message = f"narupilot {ID}@{new}\n\nopendbc dev release: {m['tag']}\nopendbc commit: {m['commit']}\n"
-    commit = git("commit-tree", tree, "-p", prior, data=message.encode(), env=env).decode().strip()
-    patch = git("format-patch", "-1", "--binary", "--full-index", "--no-signature", "--stdout", commit, env=env)
-  rel = f"versions/{ID}/{new}.patch"
-  entries[ID]["versions"].append(dict(version=new, file=rel, sha256=digest(patch), source_commit=commit,
-                                      depends_on=entry["depends_on"], approval={"status": "experimental"}))
-  doc = blob(f"docs/patches/{ID}.md").decode()
-  doc += (f"\n<a id=\"version-{new.replace('.', '-')}\" ></a>\n## 버전 {new}\n\n"
-          f"### 변경 사항\n\nopendbc 개발 릴리스 `{m['tag']}`로 고정합니다.\n\n"
-          f"### 의존성\n\n" + (", ".join(f"`{x}`" for x in entry["depends_on"]) or "없음") +
-          f"\n\n### 안전 영향\n\n차량 데이터베이스 변경에 대한 별도 검토와 실기기 검증이 필요합니다.\n\n"
-          f"### 검증 결과\n\n릴리스 출처와 체크섬을 확인했습니다. 제품 및 실기기 검증은 미수행입니다.\n\n"
-          f"### 실제 패치 파일\n\n- [`{new}.patch`](../../narupilot/patches/{rel})\n"
-          f"- SHA-256 `{digest(patch)}`\n- 원본 커밋 `{commit}`\n")
-  readme = blob("README.md").decode()
-  lines = readme.splitlines(keepends=True)
-  matches = [i for i, line in enumerate(lines) if line.startswith(f"| `{ID}` |")]
-  require(len(matches) == 1, "integration README row missing")
-  i = matches[0]
-  old_link = f"[{old}](docs/patches/{ID}.md#version-{old.replace('.', '-')})"
-  new_link = f"[{new}](docs/patches/{ID}.md#version-{new.replace('.', '-')})"
-  require(lines[i].endswith(f" | {old_link} |\n"), "unexpected integration README row")
-  lines[i] = lines[i].removesuffix(f"{old_link} |\n") + f"{new_link} |\n"
-  files = {"README.md": "".join(lines).encode(), f"narupilot/patches/{rel}": patch,
-           "narupilot/patches/catalog.json": (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode(),
-           "narupilot/patches/dev.series": series.replace(f"{ID}@{old}", f"{ID}@{new}").encode(),
-           f"docs/patches/{ID}.md": doc.encode()}
+        target = new
+      elif changed:
+        require(id_ in DEPENDENTS, f"unreviewed dependent: {id_}")
+        require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", ver), "invalid dependent version")
+        target = ver.rsplit(".", 1)[0] + "." + str(int(ver.rsplit(".", 1)[1]) + 1)
+        require((id_, target) not in versions, "dependent version already exists")
+      else:
+        target = ver
+      prior_tree = git("write-tree", env=env).decode().strip()
+      if id_ == ID:
+        git("apply", "--cached", "--binary", "--exclude=opendbc_repo", data=patch_data, env=env)
+        git("update-index", "--cacheinfo", f"160000,{m['commit']},opendbc_repo", env=env)
+      else:
+        git("apply", "--cached", "--binary", data=patch_data, env=env)
+      new_series.append((ref, f"{id_}@{target}"))
+      if not changed:
+        continue
+      replacements[ref] = f"{id_}@{target}"
+      prior = git("commit-tree", prior_tree, "-p", upstream, data=b"Replayed development patches\n", env=env).decode().strip()
+      tree = git("write-tree", env=env).decode().strip()
+      detail = (f"opendbc dev release: {m['tag']}\nopendbc commit: {m['commit']}\n" if id_ == ID
+                else f"Dependency refresh of {ref}; original source: {item['source_commit']}\n")
+      message = f"narupilot {id_}@{target}\n\n{detail}"
+      commit = git("commit-tree", tree, "-p", prior, data=message.encode(), env=env).decode().strip()
+      patch = git("format-patch", "-1", "--binary", "--full-index", "--no-signature", "--stdout", commit, env=env)
+      if id_ != ID:
+        # Dependency metadata may change. The complete product diff must remain byte-identical.
+        def diff_bytes(data):
+          pos = data.find(b"\ndiff --git ")
+          require(pos >= 0, "patch has no product diff")
+          return data[pos:]
+        require(diff_bytes(patch) == diff_bytes(patch_data), f"dependent diff changed: {ref}")
+      rel = f"versions/{id_}/{target}.patch"
+      entries[id_]["versions"].append(dict(version=target, file=rel, sha256=digest(patch), source_commit=commit,
+                                           depends_on=deps, approval={"status": "experimental"}))
+      files[prefix + rel] = patch
+      docname = f"docs/patches/{id_}.md"
+      doc = blob(docname).decode()
+      note = (f"opendbc 개발 릴리스 `{m['tag']}`로 고정합니다." if id_ == ID
+              else f"제품 변경 없이 `{ref}`의 의존 버전을 갱신합니다.")
+      doc += (f"\n<a id=\"version-{target.replace('.', '-')}\"></a>\n## 버전 {target}\n\n"
+              f"### 변경 사항\n\n{note}\n\n### 의존성\n\n" +
+              (", ".join(f"`{x}`" for x in deps) or "없음") +
+              f"\n\n### 안전 영향\n\n별도 안전 검토와 실기기 검증이 필요합니다.\n\n"
+              f"### 검증 결과\n\n제품 및 실기기 검증은 미수행입니다.\n\n"
+              f"### 실제 패치 파일\n\n- [`{target}.patch`](../../narupilot/patches/{rel})\n"
+              f"- SHA-256 `{digest(patch)}`\n- 원본 커밋 `{commit}`\n")
+      files[docname] = doc.encode()
+      rows = [i for i, line in enumerate(readme) if line.startswith(f"| `{id_}` |")]
+      require(len(rows) == 1, f"README row missing: {id_}")
+      i = rows[0]
+      old_link = f"[{ver}](docs/patches/{id_}.md#version-{ver.replace('.', '-')})"
+      new_link = f"[{target}](docs/patches/{id_}.md#version-{target.replace('.', '-')})"
+      require(readme[i].endswith(f" | {old_link} |\n"), f"unexpected README row: {id_}")
+      readme[i] = readme[i].removesuffix(f"{old_link} |\n") + f"{new_link} |\n"
+  for before, after in new_series:
+    if before != after:
+      lines = series.splitlines(keepends=True)
+      require(sum(line.strip() == before for line in lines) == 1, "ambiguous series entry")
+      series = "".join(line.replace(before, after, 1) if line.strip() == before else line for line in lines)
+  files.update({"README.md": "".join(readme).encode(),
+                "narupilot/patches/catalog.json": (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode(),
+                "narupilot/patches/dev.series": series.encode()})
   out.mkdir(parents=True, exist_ok=True)
   for name, content in files.items():
     p = out / name
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(content)
-  (out/"pin").write_text(m["commit"]+"\n")
+  (out / "pin").write_text(m["commit"] + "\n")
+  (out / "paths.json").write_bytes(canonical(sorted(files)))
   return new
 
 
@@ -199,10 +240,38 @@ def fingerprint(directory):
   return digest(canonical({str(p.relative_to(directory)): digest(p.read_bytes()) for p in files}))
 
 
+def validated_paths(directory):
+  paths = json.loads((directory / "paths.json").read_bytes())
+  require(isinstance(paths, list) and paths == sorted(set(paths)), "invalid proposal path list")
+  fixed = {"README.md", "narupilot/patches/catalog.json", "narupilot/patches/dev.series"}
+  require(fixed <= set(paths), "missing required proposal paths")
+  patch_ids = set()
+  doc_ids = set()
+  allowed = DEPENDENTS | {ID}
+  for path in paths:
+    if path in fixed:
+      continue
+    patch = re.fullmatch(r"narupilot/patches/versions/([a-z0-9-]+)/([0-9]+\.[0-9]+\.[0-9]+)\.patch", path)
+    doc = re.fullmatch(r"docs/patches/([a-z0-9-]+)\.md", path)
+    require(patch or doc, f"unexpected proposal path: {path}")
+    id_ = (patch or doc)[1]
+    require(id_ in allowed, f"unreviewed proposal path: {path}")
+    ids = patch_ids if patch else doc_ids
+    require(id_ not in ids, f"duplicate proposal path: {path}")
+    ids.add(id_)
+  require(ID in patch_ids and patch_ids == doc_ids, "inconsistent proposal paths")
+  return paths
+
+
 def main():
   parser = argparse.ArgumentParser()
-  parser.add_argument("--output", type=Path, required=True)
+  mode = parser.add_mutually_exclusive_group(required=True)
+  mode.add_argument("--output", type=Path)
+  mode.add_argument("--validate-paths", type=Path)
   args = parser.parse_args()
+  if args.validate_paths:
+    print("\n".join(validated_paths(args.validate_paths)))
+    return
   require(not args.output.exists() or not any(args.output.iterdir()), "output must be empty")
   version = prepare(args.output)
   if "GITHUB_OUTPUT" in os.environ:
