@@ -190,11 +190,11 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
           patch.object(release_resume, "latest_ledger_baseline", return_value=latest),
           patch.object(release_resume, "verify_accepted_staging", return_value=None),
           patch.object(release_resume, "verify_merged_pr_and_checks"),
-          patch.object(release_resume, "verify_current_staging") as historical_stage,
+          patch.object(release_resume, "verify_historical_staging") as historical_stage,
           patch.object(release_resume, "git", return_value="c" * 40),
           patch.object(release_resume, "ref_sha", return_value="c" * 40),
           patch.object(release_resume, "public_artifact_for", return_value=None) as public,
-          patch.object(release_resume, "verify_candidate_patchset"),
+          patch.object(release_resume, "verify_candidate_patchset") as fingerprint,
           patch.object(release_resume, "artifact_for", side_effect=AssertionError("no recovery")),
           patch.object(release_resume.prebuilt_ref, "deployment_ref_matches", return_value=False) as matches,
           patch.object(release_resume, "publish_release", side_effect=AssertionError("no publication"))):
@@ -206,8 +206,31 @@ class ReleaseResumeBoundaryTests(unittest.TestCase):
       matches.return_value = True
       self.assertIsNone(release_resume.discover_channel("stable"))
       candidate.assert_called_with("stable", allow_published_historical=True)
-      historical_stage.assert_called_with(target["staging_sha"], target["source_sha"], target["staging_version"],
-                                          target["staging_sha"], "refs/remotes/sunnypilot/master")
+      historical_stage.assert_called_with(target)
+      fingerprint.assert_called_with({**target, "branch_tip_sha": target["merge_sha"]}, "1" * 40)
+
+  def test_historical_staging_fetch_and_api_fallback(self):
+    target = {"staging_sha": "a" * 40, "source_sha": "b" * 40,
+              "staging_version": "sunnypilot v1.0.0 (staging)"}
+    message = f"master commit: {target['source_sha']}\nversion: {target['staging_version']}"
+    with (patch.object(release_resume, "ensure_sunnypilot_remote"),
+          patch.object(release_resume.subprocess, "run") as run,
+          patch.object(release_resume, "git", return_value=target["staging_sha"]) as git,
+          patch.object(release_resume, "verify_current_staging") as verify,
+          patch.object(release_resume, "gh_json", return_value={"sha": target["staging_sha"], "message": message}) as api):
+      run.return_value.returncode = 0
+      release_resume.verify_historical_staging(target)
+      run.assert_called_with(["git", "fetch", "--no-tags", "sunnypilot", target["staging_sha"]],
+                             text=True, capture_output=True)
+      verify.assert_called_once()
+      api.assert_not_called()
+      run.return_value.returncode = 1
+      release_resume.verify_historical_staging(target)
+      api.assert_called_once_with(f"repos/sunnypilot/sunnypilot/git/commits/{target['staging_sha']}")
+      git.assert_called_with("merge-base", "--is-ancestor", target["source_sha"], "refs/remotes/sunnypilot/master")
+      api.return_value = {"sha": "c" * 40, "message": message}
+      with self.assertRaisesRegex(RuntimeError, "different commit"):
+        release_resume.verify_historical_staging(target)
 
   def test_stale_candidate_cannot_be_a_publication_target(self):
     merged = {"candidate_sha": "a" * 40, "source_sha": "b" * 40, "staging_sha": "c" * 40}

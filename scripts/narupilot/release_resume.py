@@ -16,10 +16,10 @@ from typing import Any
 
 if __package__:
   from . import prebuilt_ref, published_artifact
-  from .staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
+  from .staging_pipeline import merged_candidate_from_tip, parse_staging_metadata, patchset_fingerprint, verify_current_staging
   from .publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
 else:
-  from staging_pipeline import merged_candidate_from_tip, patchset_fingerprint, verify_current_staging
+  from staging_pipeline import merged_candidate_from_tip, parse_staging_metadata, patchset_fingerprint, verify_current_staging
   from publish_source_pr import PublishError, classify_required_checks, publish_release, required_contexts
   import prebuilt_ref
   import published_artifact
@@ -71,6 +71,31 @@ def ensure_sunnypilot_remote() -> None:
     git("remote", "add", "sunnypilot", expected)
   elif current.stdout.strip() != expected:
     fail("unexpected sunnypilot remote URL")
+
+
+def verify_historical_staging(target: dict[str, Any]) -> None:
+  """Authenticate an old staging commit after the official staging history was replaced."""
+  staging_sha = target["staging_sha"]
+  if not SHA_RE.fullmatch(staging_sha) or not SHA_RE.fullmatch(target["source_sha"]):
+    fail("historical staging or source SHA is malformed")
+  ensure_sunnypilot_remote()
+  fetched = subprocess.run(["git", "fetch", "--no-tags", "sunnypilot", staging_sha],
+                           text=True, capture_output=True)
+  if not fetched.returncode:
+    if git("rev-parse", "FETCH_HEAD^{commit}") != staging_sha:
+      fail("official historical staging fetch returned a different commit")
+    verify_current_staging(staging_sha, target["source_sha"], target["staging_version"],
+                           staging_sha, "refs/remotes/sunnypilot/master")
+    return
+  # Git servers may refuse unadvertised commits even when the official
+  # repository still serves their immutable metadata through its Git API.
+  commit = gh_json(f"repos/sunnypilot/sunnypilot/git/commits/{staging_sha}")
+  if commit.get("sha") != staging_sha:
+    fail("official historical staging API returned a different commit")
+  metadata = parse_staging_metadata(commit.get("message", ""))
+  if metadata["source_sha"] != target["source_sha"] or metadata["staging_version"] != target["staging_version"]:
+    fail("official historical staging metadata differs from the candidate")
+  git("merge-base", "--is-ancestor", target["source_sha"], "refs/remotes/sunnypilot/master")
 
 
 def ref_sha(branch: str) -> str:
@@ -405,14 +430,15 @@ def discover_channel(channel: str) -> dict[str, Any] | None:
     # It never becomes an Actions recovery target or a deployment write.
     verify_merged_pr_and_checks(item)
     git("merge-base", "--is-ancestor", item["source_sha"], latest["source_sha"])
-    verify_current_staging(item["staging_sha"], item["source_sha"], item["staging_version"],
-                           item["staging_sha"], "refs/remotes/sunnypilot/master")
+    verify_historical_staging(item)
     with tempfile.TemporaryDirectory() as temp:
       archive = Path(temp) / "prebuilt.tar.gz"
       public = public_artifact_for(item, archive.parent)
       if public is None:
         fail("historical stable candidate requires an already published release")
-      verify_candidate_patchset(item, public["trusted_workflow_sha"])
+      # The build fingerprint describes the merged candidate, not later
+      # operations-only commits on main-source.
+      verify_candidate_patchset({**item, "branch_tip_sha": item["merge_sha"]}, public["trusted_workflow_sha"])
       if not prebuilt_ref.deployment_ref_matches(Path.cwd(), archive, public["provenance"], channel, item["merge_sha"]):
         fail("historical stable installation ref differs from verified release")
       branch = prebuilt_ref.deployment_branch(channel)
