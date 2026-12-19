@@ -93,3 +93,28 @@ opendbc 개발 릴리스 `narupilot-dev-8b436fc214786c28e24b62a9c5b436aecbdee56e
 - [`1.0.2.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.2.patch)
 - SHA-256 `f51b48cca3a93275e48d0010bd9dcdcbdc47d57237d32252678d43c2662c6f74`
 - 원본 커밋 `00212e90f0558795fea49795ddca6b8bbc8b2bd0`
+
+<a id="version-1-0-3"></a>
+## 버전 1.0.3
+
+### 변경 사항
+
+opendbc 개발 릴리스 `narupilot-dev-008127bb0114ee2316589e55f000b5628c4c4a82d469e88359299dfe6a633c02`로 고정합니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+제품 및 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.3.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.3.patch)
+- SHA-256 `d53be31cb9da691aeeadd56d7d41a50a6dbebc4f4245cc39db2905a1647a9c42`
+- 원본 커밋 `1ebecc1526d4283a66c6d121bf0c1ec5ffd61524`

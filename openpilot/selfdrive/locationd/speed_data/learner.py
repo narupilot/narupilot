@@ -9,10 +9,10 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.selfdrive.locationd.speed_data import Curve, priors
+from openpilot.selfdrive.locationd.speed_data import Curve, MAX_KPH, priors
 
 VERSION = 3
-CENTERS = tuple(range(5, 151, 10))
+CENTERS = tuple(range(5, MAX_KPH+1, 10))
 LAGS = np.arange(0, 601, 10)
 WINDOW = 300  # about 30 seconds at 10 Hz
 
@@ -55,7 +55,8 @@ class Learner:
     self.qualified = False
 
   def observe(self, t: float, speed: float, raw: float):
-    if not (math.isfinite(t) and 3 <= speed <= 150 and 0 <= raw < 255 and abs(speed-raw) < 15):
+    if not (math.isfinite(t) and 3 <= speed <= MAX_KPH and 0 <= raw <= MAX_KPH
+            and (self.quantum != 1. or raw < 255) and abs(speed-raw) < 15):
       self.interrupt()
       return
     if self.window:
@@ -118,23 +119,31 @@ class Learner:
     # Equal weight for rising and falling speeds. Each window has a per-bin cap.
     direction = np.gradient(x, t)
     changed = False
+    weights = np.zeros_like(x)
     for c in CENTERS:
       mask = idx & (abs(x-c) < 5) & (abs(y-x) <= 8)
+      if c == MAX_KPH and c not in self.bins and not np.any(mask & (x == MAX_KPH)):
+        continue  # Never extend the endpoint beyond observed wheel speeds.
       if mask.sum() < 5 or np.ptp(x[mask]) < 1:
         continue
       initial = self.prior.forward(c) if self.prior else None
       current, weight = self.bins.get(c, [initial if initial is not None else float(c), 5. if initial is not None else 0.])
       estimates = []
+      selected = []
       for sign in (-1, 1):
         m = mask & (direction*sign > .3)
         if m.sum() < 3:
           continue
+        selected.append(m)
         residual = (y-x)[m]
         # A rounded integer bounds the unquantized target within half a unit.
         lo, hi = np.percentile(residual, [95, 5]) + np.array([-.5, .5])*self.quantum
         estimates.append((lo+hi)*.5)
       if not estimates:
         continue
+      mass = min(30, *(int(m.sum()) for m in selected))
+      for m in selected:
+        weights[m] = mass / m.sum()
       target = float(c+np.mean(estimates))
       gain = min(1., 10/(10+weight))
       changed = True
@@ -149,8 +158,8 @@ class Learner:
     if len(keys) < 3:
       return
     try:
-      trial = Curve(tuple(keys), tuple(self.bins[c][0] for c in keys))
-    except ValueError:
+      trial = self.refine(keys, x, y, weights)
+    except (ValueError, np.linalg.LinAlgError):
       return
     prev = self.candidate
     self.delta = max(abs(a-b) for a,b in zip(prev.cluster, trial.cluster, strict=True)) if prev and prev.wheel == trial.wheel else 100.
@@ -162,19 +171,59 @@ class Learner:
         and abs(self.validation_lag - np.median(self.lags)) <= 60
         and max(abs(a-b) for a, b in zip(self.independent.cluster, trial.cluster, strict=True)) <= .25
         and all(self.bins.get(int(k), [0, 0])[1] >= 20 and self.validated_bins.get(int(k), 0) >= 20
-                for k in self.independent.wheel)):
+                for k in keys)):
       self.shifted = False
       self.previous = self.independent
       self.qualified = True
     else:
       self.qualified = False
 
+  def refine(self, keys, x, y, weights):
+    # Keep the coarse curve until delay estimates are repeatable and the
+    # observed offset spans a whole code. Never change eligibility bands.
+    coarse = Curve(tuple(keys), tuple(self.bins[k][0] for k in keys))
+    if len(self.lags) < 3 or np.ptp(np.subtract(coarse.cluster, coarse.wheel)) < self.quantum:
+      return coarse
+    knots = np.arange(keys[0], keys[-1]+1, 5)
+    offsets = np.interp(knots, keys, [self.bins[k][0]-k for k in keys])
+    if self.candidate:
+      for i, k in enumerate(knots):
+        old = self.candidate.forward(k)
+        if old is not None:
+          offsets[i] = old-k
+    use = (weights > 0) & (x >= knots[0]) & (x <= knots[-1])
+    if use.any():
+      basis = np.maximum(0., 1.-abs(x[use, None]-knots)/5)
+      residual = y[use]-x[use]
+      # Limit the curvature penalty to adjacent points with local support.
+      smooth = np.diff(np.eye(len(knots)), n=2, axis=0)
+      smooth = smooth[np.convolve(basis.sum(axis=0) > 0, np.ones(3), 'valid') == 3]
+      anchor = offsets.copy()
+      ridge = np.full(len(knots), .05)
+      if self.candidate:
+        history = np.interp(knots, keys, [self.bins[k][1] for k in keys])
+        known = (knots >= self.candidate.wheel[0]) & (knots <= self.candidate.wheel[-1])
+        ridge[known] += (history[known]/10)**2*.1
+      # Soft rounding interval with a 0.05-code margin. Reduce the slope
+      # inside the interval, cap outlier influence and anchor older fits.
+      penalty = np.diag(ridge) + .1*smooth.T@smooth
+      for _ in range(8):
+        e = residual-basis@offsets
+        boundary = .45*self.quantum
+        w = np.where(abs(e) > boundary, 1., .025)
+        target = residual-np.where(abs(e) > boundary, np.sign(e)*boundary*.975, 0.)
+        w *= weights[use]*np.minimum(1., self.quantum/np.maximum(.01, abs(e)))
+        mat = basis.T*w
+        offsets = np.linalg.solve(mat@basis + penalty, mat@target + ridge*anchor)
+    return Curve(tuple(map(int, knots)), tuple(map(float, knots+offsets)))
+
   def display(self, wheel: float, raw: float) -> float | None:
     from openpilot.selfdrive.locationd.speed_data import supported
     if not supported(self.platform) or not self.previous or self.shifted or not self.qualified:
       return None
     y = self.previous.forward(wheel)
-    if y is None or not math.isfinite(raw) or abs(y-raw) > 1.5*self.quantum:
+    if (y is None or not 0 <= raw <= MAX_KPH or (self.quantum == 1. and (raw >= 255 or y >= 254.5))
+        or abs(y-raw) > 1.5*self.quantum):
       return None
     return y
 
@@ -239,7 +288,10 @@ class Learner:
         if row is None:
           return None
         curve = Curve(*map(tuple, row))
-        if len(curve.wheel) < 3 or any(k not in CENTERS or k != curve.wheel[0]+10*i for i,k in enumerate(curve.wheel)):
+        lo, hi = curve.wheel[0], curve.wheel[-1]
+        coarse = tuple(k for k in CENTERS if lo <= k <= hi)
+        if (lo not in CENTERS or hi not in CENTERS or hi-lo < 20
+            or curve.wheel not in (coarse, tuple(range(int(lo), int(hi)+1, 5)))):
           raise ValueError("invalid cached domain")
         return curve
       return points, trips, lags, unpack(previous), unpack(candidate), shifted

@@ -7,6 +7,9 @@ from pathlib import Path
 import itertools
 
 
+MAX_KPH = 255
+
+
 @dataclass(frozen=True)
 class Curve:
   wheel: tuple[float, ...]
@@ -16,7 +19,7 @@ class Curve:
     if len(self.wheel) != len(self.cluster) or len(self.wheel) < 2:
       raise ValueError("incomplete speed table")
     for axis in (self.wheel, self.cluster):
-      if any(not math.isfinite(v) or not 0 <= v <= 255 for v in axis) or any(b <= a for a, b in itertools.pairwise(axis)):
+      if any(not math.isfinite(v) or not 0 <= v <= MAX_KPH for v in axis) or any(b <= a for a, b in itertools.pairwise(axis)):
         raise ValueError("invalid or non-monotone speed table")
     if any(abs(y - x) > 12 for x, y in zip(self.wheel, self.cluster, strict=True)):
       raise ValueError("implausible speed difference")
