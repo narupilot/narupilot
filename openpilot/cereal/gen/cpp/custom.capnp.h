@@ -879,15 +879,15 @@ struct GpsLocationSP {
   };
 };
 
-struct CustomReserved11 {
-  CustomReserved11() = delete;
+struct SpeedStateSP {
+  SpeedStateSP() = delete;
 
   class Reader;
   class Builder;
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 0, 0)
+    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 4, 1)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -4934,9 +4934,9 @@ private:
 };
 #endif  // !CAPNP_LITE
 
-class CustomReserved11::Reader {
+class SpeedStateSP::Reader {
 public:
-  typedef CustomReserved11 Reads;
+  typedef SpeedStateSP Reads;
 
   Reader() = default;
   inline explicit Reader(::capnp::_::StructReader base): _reader(base) {}
@@ -4951,6 +4951,37 @@ public:
   }
 #endif  // !CAPNP_LITE
 
+  inline bool hasPlatform() const;
+  inline  ::capnp::Text::Reader getPlatform() const;
+
+  inline bool getSupported() const;
+
+  inline bool getActive() const;
+
+  inline float getClusterSpeed() const;
+
+  inline bool getObserved() const;
+
+  inline  ::uint8_t getRawByte() const;
+
+  inline float getCoverage() const;
+
+  inline float getProgress() const;
+
+  inline  ::uint32_t getSamples() const;
+
+  inline  ::uint16_t getTrips() const;
+
+  inline bool getShifted() const;
+
+  inline bool getValidated() const;
+
+  inline float getMatchRate() const;
+
+  inline float getMeanError() const;
+
+  inline float getMaxError() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -4963,9 +4994,9 @@ private:
   friend class ::capnp::Orphanage;
 };
 
-class CustomReserved11::Builder {
+class SpeedStateSP::Builder {
 public:
-  typedef CustomReserved11 Builds;
+  typedef SpeedStateSP Builds;
 
   Builder() = delete;  // Deleted to discourage incorrect usage.
                        // You can explicitly initialize to nullptr instead.
@@ -4979,6 +5010,55 @@ public:
   inline ::kj::StringTree toString() const { return asReader().toString(); }
 #endif  // !CAPNP_LITE
 
+  inline bool hasPlatform();
+  inline  ::capnp::Text::Builder getPlatform();
+  inline void setPlatform( ::capnp::Text::Reader value);
+  inline  ::capnp::Text::Builder initPlatform(unsigned int size);
+  inline void adoptPlatform(::capnp::Orphan< ::capnp::Text>&& value);
+  inline ::capnp::Orphan< ::capnp::Text> disownPlatform();
+
+  inline bool getSupported();
+  inline void setSupported(bool value);
+
+  inline bool getActive();
+  inline void setActive(bool value);
+
+  inline float getClusterSpeed();
+  inline void setClusterSpeed(float value);
+
+  inline bool getObserved();
+  inline void setObserved(bool value);
+
+  inline  ::uint8_t getRawByte();
+  inline void setRawByte( ::uint8_t value);
+
+  inline float getCoverage();
+  inline void setCoverage(float value);
+
+  inline float getProgress();
+  inline void setProgress(float value);
+
+  inline  ::uint32_t getSamples();
+  inline void setSamples( ::uint32_t value);
+
+  inline  ::uint16_t getTrips();
+  inline void setTrips( ::uint16_t value);
+
+  inline bool getShifted();
+  inline void setShifted(bool value);
+
+  inline bool getValidated();
+  inline void setValidated(bool value);
+
+  inline float getMatchRate();
+  inline void setMatchRate(float value);
+
+  inline float getMeanError();
+  inline void setMeanError(float value);
+
+  inline float getMaxError();
+  inline void setMaxError(float value);
+
 private:
   ::capnp::_::StructBuilder _builder;
   template <typename, ::capnp::Kind>
@@ -4989,9 +5069,9 @@ private:
 };
 
 #if !CAPNP_LITE
-class CustomReserved11::Pipeline {
+class SpeedStateSP::Pipeline {
 public:
-  typedef CustomReserved11 Pipelines;
+  typedef SpeedStateSP Pipelines;
 
   inline Pipeline(decltype(nullptr)): _typeless(nullptr) {}
   inline explicit Pipeline(::capnp::AnyPointer::Pipeline&& typeless)
@@ -9594,6 +9674,236 @@ inline bool GpsLocationSP::Builder::getFused() {
 inline void GpsLocationSP::Builder::setFused(bool value) {
   _builder.setDataField<bool>(
       ::capnp::bounded<258>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::hasPlatform() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline bool SpeedStateSP::Builder::hasPlatform() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::Text::Reader SpeedStateSP::Reader::getPlatform() const {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline  ::capnp::Text::Builder SpeedStateSP::Builder::getPlatform() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline void SpeedStateSP::Builder::setPlatform( ::capnp::Text::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::set(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::Text::Builder SpeedStateSP::Builder::initPlatform(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::init(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), size);
+}
+inline void SpeedStateSP::Builder::adoptPlatform(
+    ::capnp::Orphan< ::capnp::Text>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::adopt(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::Text> SpeedStateSP::Builder::disownPlatform() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::disown(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+
+inline bool SpeedStateSP::Reader::getSupported() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getSupported() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setSupported(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getActive() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getActive() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setActive(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getClusterSpeed() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getClusterSpeed() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setClusterSpeed(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getObserved() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getObserved() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setObserved(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getRawByte() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getRawByte() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setRawByte( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getCoverage() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getCoverage() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setCoverage(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getProgress() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getProgress() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setProgress(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t SpeedStateSP::Reader::getSamples() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t SpeedStateSP::Builder::getSamples() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setSamples( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getTrips() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getTrips() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setTrips( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getShifted() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getShifted() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setShifted(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getValidated() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getValidated() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setValidated(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getMatchRate() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getMatchRate() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setMatchRate(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getMeanError() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getMeanError() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setMeanError(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getMaxError() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getMaxError() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setMaxError(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace

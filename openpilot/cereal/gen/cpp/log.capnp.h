@@ -3352,7 +3352,7 @@ struct Event {
     ONROAD_EVENTS,
     TOUCH,
     GPS_LOCATION_S_P,
-    CUSTOM_RESERVED11,
+    SPEED_STATE_S_P,
     CUSTOM_RESERVED12,
     CUSTOM_RESERVED13,
     CUSTOM_RESERVED14,
@@ -23461,9 +23461,9 @@ public:
   inline bool hasGpsLocationSP() const;
   inline  ::cereal::GpsLocationSP::Reader getGpsLocationSP() const;
 
-  inline bool isCustomReserved11() const;
-  inline bool hasCustomReserved11() const;
-  inline  ::cereal::CustomReserved11::Reader getCustomReserved11() const;
+  inline bool isSpeedStateSP() const;
+  inline bool hasSpeedStateSP() const;
+  inline  ::cereal::SpeedStateSP::Reader getSpeedStateSP() const;
 
   inline bool isCustomReserved12() const;
   inline bool hasCustomReserved12() const;
@@ -24646,13 +24646,13 @@ public:
   inline void adoptGpsLocationSP(::capnp::Orphan< ::cereal::GpsLocationSP>&& value);
   inline ::capnp::Orphan< ::cereal::GpsLocationSP> disownGpsLocationSP();
 
-  inline bool isCustomReserved11();
-  inline bool hasCustomReserved11();
-  inline  ::cereal::CustomReserved11::Builder getCustomReserved11();
-  inline void setCustomReserved11( ::cereal::CustomReserved11::Reader value);
-  inline  ::cereal::CustomReserved11::Builder initCustomReserved11();
-  inline void adoptCustomReserved11(::capnp::Orphan< ::cereal::CustomReserved11>&& value);
-  inline ::capnp::Orphan< ::cereal::CustomReserved11> disownCustomReserved11();
+  inline bool isSpeedStateSP();
+  inline bool hasSpeedStateSP();
+  inline  ::cereal::SpeedStateSP::Builder getSpeedStateSP();
+  inline void setSpeedStateSP( ::cereal::SpeedStateSP::Reader value);
+  inline  ::cereal::SpeedStateSP::Builder initSpeedStateSP();
+  inline void adoptSpeedStateSP(::capnp::Orphan< ::cereal::SpeedStateSP>&& value);
+  inline ::capnp::Orphan< ::cereal::SpeedStateSP> disownSpeedStateSP();
 
   inline bool isCustomReserved12();
   inline bool hasCustomReserved12();
@@ -59333,57 +59333,57 @@ inline ::capnp::Orphan< ::cereal::GpsLocationSP> Event::Builder::disownGpsLocati
       ::capnp::bounded<0>() * ::capnp::POINTERS));
 }
 
-inline bool Event::Reader::isCustomReserved11() const {
-  return which() == Event::CUSTOM_RESERVED11;
+inline bool Event::Reader::isSpeedStateSP() const {
+  return which() == Event::SPEED_STATE_S_P;
 }
-inline bool Event::Builder::isCustomReserved11() {
-  return which() == Event::CUSTOM_RESERVED11;
+inline bool Event::Builder::isSpeedStateSP() {
+  return which() == Event::SPEED_STATE_S_P;
 }
-inline bool Event::Reader::hasCustomReserved11() const {
-  if (which() != Event::CUSTOM_RESERVED11) return false;
+inline bool Event::Reader::hasSpeedStateSP() const {
+  if (which() != Event::SPEED_STATE_S_P) return false;
   return !_reader.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
 }
-inline bool Event::Builder::hasCustomReserved11() {
-  if (which() != Event::CUSTOM_RESERVED11) return false;
+inline bool Event::Builder::hasSpeedStateSP() {
+  if (which() != Event::SPEED_STATE_S_P) return false;
   return !_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
 }
-inline  ::cereal::CustomReserved11::Reader Event::Reader::getCustomReserved11() const {
-  KJ_IREQUIRE((which() == Event::CUSTOM_RESERVED11),
+inline  ::cereal::SpeedStateSP::Reader Event::Reader::getSpeedStateSP() const {
+  KJ_IREQUIRE((which() == Event::SPEED_STATE_S_P),
               "Must check which() before get()ing a union member.");
-  return ::capnp::_::PointerHelpers< ::cereal::CustomReserved11>::get(_reader.getPointerField(
+  return ::capnp::_::PointerHelpers< ::cereal::SpeedStateSP>::get(_reader.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS));
 }
-inline  ::cereal::CustomReserved11::Builder Event::Builder::getCustomReserved11() {
-  KJ_IREQUIRE((which() == Event::CUSTOM_RESERVED11),
+inline  ::cereal::SpeedStateSP::Builder Event::Builder::getSpeedStateSP() {
+  KJ_IREQUIRE((which() == Event::SPEED_STATE_S_P),
               "Must check which() before get()ing a union member.");
-  return ::capnp::_::PointerHelpers< ::cereal::CustomReserved11>::get(_builder.getPointerField(
+  return ::capnp::_::PointerHelpers< ::cereal::SpeedStateSP>::get(_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS));
 }
-inline void Event::Builder::setCustomReserved11( ::cereal::CustomReserved11::Reader value) {
+inline void Event::Builder::setSpeedStateSP( ::cereal::SpeedStateSP::Reader value) {
   _builder.setDataField<Event::Which>(
-      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::CUSTOM_RESERVED11);
-  ::capnp::_::PointerHelpers< ::cereal::CustomReserved11>::set(_builder.getPointerField(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::SPEED_STATE_S_P);
+  ::capnp::_::PointerHelpers< ::cereal::SpeedStateSP>::set(_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS), value);
 }
-inline  ::cereal::CustomReserved11::Builder Event::Builder::initCustomReserved11() {
+inline  ::cereal::SpeedStateSP::Builder Event::Builder::initSpeedStateSP() {
   _builder.setDataField<Event::Which>(
-      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::CUSTOM_RESERVED11);
-  return ::capnp::_::PointerHelpers< ::cereal::CustomReserved11>::init(_builder.getPointerField(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::SPEED_STATE_S_P);
+  return ::capnp::_::PointerHelpers< ::cereal::SpeedStateSP>::init(_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS));
 }
-inline void Event::Builder::adoptCustomReserved11(
-    ::capnp::Orphan< ::cereal::CustomReserved11>&& value) {
+inline void Event::Builder::adoptSpeedStateSP(
+    ::capnp::Orphan< ::cereal::SpeedStateSP>&& value) {
   _builder.setDataField<Event::Which>(
-      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::CUSTOM_RESERVED11);
-  ::capnp::_::PointerHelpers< ::cereal::CustomReserved11>::adopt(_builder.getPointerField(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::SPEED_STATE_S_P);
+  ::capnp::_::PointerHelpers< ::cereal::SpeedStateSP>::adopt(_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS), kj::mv(value));
 }
-inline ::capnp::Orphan< ::cereal::CustomReserved11> Event::Builder::disownCustomReserved11() {
-  KJ_IREQUIRE((which() == Event::CUSTOM_RESERVED11),
+inline ::capnp::Orphan< ::cereal::SpeedStateSP> Event::Builder::disownSpeedStateSP() {
+  KJ_IREQUIRE((which() == Event::SPEED_STATE_S_P),
               "Must check which() before get()ing a union member.");
-  return ::capnp::_::PointerHelpers< ::cereal::CustomReserved11>::disown(_builder.getPointerField(
+  return ::capnp::_::PointerHelpers< ::cereal::SpeedStateSP>::disown(_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS));
 }
 
