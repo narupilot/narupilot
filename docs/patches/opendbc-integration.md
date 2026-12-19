@@ -43,3 +43,28 @@ Dev 제품은 opendbc의 dev 릴리스 커밋을 gitlink로 고정합니다. 빌
 - [`1.0.0.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.0.patch)
 - SHA-256 `25366460f08ef5bdf4171424ca6f8db15507c3d6e9bf14d5df31a86beaf01a40`
 - 원본 커밋 `23d829bcb0cbe00261c3cfa5f20c03bb032ef6b5`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+[검증된 opendbc Dev 릴리스](https://github.com/narupilot/opendbc/releases/tag/narupilot-dev-8fce447bd4d573f5da98effed4dee1c5e05b33b4695e7c46fcaba64b1f7ab5dc)의 `0c7694c5e3bfba33f8d69bc00dedb4ad021185cb`를 고정합니다. 이 버전부터 URL과 gitlink만 관리하며 속도 해독 호출은 speed-source-selection에 귀속됩니다. speed-observation@1.1.0, hyundai-lead-display@1.0.0, maneuver-linked-turn-signals@1.0.0을 포함합니다.
+
+### 안전 영향
+
+라이브러리 소스만 교체하며 본체 Stable 의존성을 변경하지 않습니다. 제거할 때 하위 소비 패치도 함께 복원합니다.
+
+### 검증 결과
+
+기준선 1ed5c233에서 독립 재생한 opendbc 차량 인터페이스, 안전 파일과 기존 송신 코드는 동일합니다. 새 CAN 테스트와 제조사별 회귀 시험을 실행했습니다. 실차 시험은 수행하지 않았습니다.
+
+### 의존성
+
+없음
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.1.patch)
+- SHA-256 `d2007ba8d5b1d51a0fb712b7449cd480e3a2450226341df79c62f6a09763f753`
+- 원본 커밋 `8ea6d681dd0fa63f1ebedaafdf67033c424038db`

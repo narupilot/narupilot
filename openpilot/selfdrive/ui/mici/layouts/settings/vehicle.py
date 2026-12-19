@@ -47,8 +47,8 @@ def speed_source_supported():
   if ui_state.is_onroad():
     state = speed_source_state()
     return state is not None and state.supported
-  from openpilot.selfdrive.locationd.speed_data import supported
-  return supported(cp.carFingerprint)
+  from openpilot.selfdrive.locationd.speed_data import observation_platform, supported
+  return supported(observation_platform(cp))
 
 
 def speed_source_change_allowed():

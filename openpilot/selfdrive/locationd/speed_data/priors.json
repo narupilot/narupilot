@@ -55,6 +55,20 @@
         ]
       }
     ],
+    "HONDA_CIVIC_BOSCH": [
+      {
+        "cluster": [
+          9.317,
+          56.717
+        ],
+        "name": "public-mph-observation-v1",
+        "quantum": 1.609344,
+        "wheel": [
+          10.07,
+          57.47
+        ]
+      }
+    ],
     "HYUNDAI_IONIQ_5": [
       {
         "cluster": [
@@ -417,6 +431,20 @@
           90,
           100,
           110
+        ]
+      }
+    ],
+    "RIVIAN_R1": [
+      {
+        "cluster": [
+          50.489,
+          97.779
+        ],
+        "name": "public-mph-observation-v1",
+        "quantum": 1.609344,
+        "wheel": [
+          48.31,
+          95.6
         ]
       }
     ]

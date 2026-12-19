@@ -512,7 +512,7 @@ struct SpeedStateSP @0xc2243c65e0340384 {
   active @2 :Bool;
   clusterSpeed @3 :Float32; # instantaneous m/s, display only
   observed @4 :Bool;
-  rawByte @5 :UInt8;
+  rawByte @5 :UInt8; # 8-bit layouts only, zero for MQB
   coverage @6 :Float32;
   progress @7 :Float32;
   samples @8 :UInt32;
@@ -522,6 +522,7 @@ struct SpeedStateSP @0xc2243c65e0340384 {
   matchRate @12 :Float32;
   meanError @13 :Float32; # km/h
   maxError @14 :Float32; # km/h
+  rawCode @15 :UInt16; # untruncated observed display code, including 10-bit MQB
 }
 
 struct CustomReserved12 @0x9ccdc8676701b412 {
