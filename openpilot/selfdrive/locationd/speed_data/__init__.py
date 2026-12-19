@@ -49,6 +49,10 @@ except (OSError, ValueError, KeyError, TypeError, AttributeError):
 
 def observation_platform(cp) -> str:
   platform = cp.carFingerprint
+  if OBSERVE.get(platform) == "hyundai-canfd-byte8":
+    from opendbc.narupilot.cluster import hyundai_fd_bus
+    if hyundai_fd_bus(cp) is None:
+      return ""
   if platform == "RIVIAN_R1":
     from opendbc.car.rivian.values import RivianFlags
     if getattr(cp, 'flags', RivianFlags.GEN2) & RivianFlags.GEN2:

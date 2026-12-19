@@ -1,0 +1,3432 @@
+From 55ae08a90b8198d8965a24a225519d323e00d86d Mon Sep 17 00:00:00 2001
+From: SangUk Lee <dltkddnr04@icloud.com>
+Date: Sat, 19 Dec 2026 20:59:09 +0900
+Subject: [PATCH] narupilot speed-source-selection@1.2.0
+
+---
+ openpilot/cereal/custom.capnp                 |  18 +-
+ openpilot/cereal/log.capnp                    |   2 +-
+ openpilot/cereal/services.py                  |   1 +
+ openpilot/common/params_keys.h                |   1 +
+ .../locationd/speed_data/__init__.py          |  75 +++
+ .../locationd/speed_data/evaluate.py          | 244 ++++++++++
+ .../selfdrive/locationd/speed_data/extract.py |  58 +++
+ .../selfdrive/locationd/speed_data/fetch.py   | 153 ++++++
+ .../selfdrive/locationd/speed_data/learner.py | 257 ++++++++++
+ .../selfdrive/locationd/speed_data/other.py   | 108 +++++
+ .../locationd/speed_data/priors.json          | 454 ++++++++++++++++++
+ .../selfdrive/locationd/speed_data/priors.py  | 198 ++++++++
+ .../locationd/speed_data/profiles.json        |  72 +++
+ .../selfdrive/locationd/speed_data/replay.py  |  76 +++
+ .../speed_data/validation/__init__.py         |   0
+ .../speed_data/validation/replay_observer.py  | 149 ++++++
+ .../speed_data/validation/verify_inputs.py    | 161 +++++++
+ openpilot/selfdrive/locationd/speedd.py       | 207 ++++++++
+ .../locationd/test/test_speed_cruise.py       | 171 +++++++
+ .../locationd/test/test_speed_layouts.py      | 123 +++++
+ .../selfdrive/locationd/test/test_speedd.py   | 182 +++++++
+ .../ui/mici/layouts/settings/vehicle.py       |  75 ++-
+ .../selfdrive/ui/mici/onroad/hud_renderer.py  |  29 +-
+ .../ui/mici/tests/test_mici_speed_source.py   | 147 ++++++
+ openpilot/selfdrive/ui/onroad/hud_renderer.py |   2 +-
+ .../ui/sunnypilot/onroad/speed_renderer.py    |   2 +-
+ openpilot/selfdrive/ui/sunnypilot/ui_state.py |   2 +-
+ openpilot/selfdrive/ui/translations/app.pot   |  40 ++
+ openpilot/selfdrive/ui/translations/app_ko.po |  40 ++
+ openpilot/selfdrive/ui/ui_state.py            |  13 +
+ openpilot/system/manager/manager.py           |  15 +
+ 31 files changed, 3058 insertions(+), 17 deletions(-)
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/__init__.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/evaluate.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/extract.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/fetch.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/learner.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/other.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/priors.json
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/priors.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/profiles.json
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/replay.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/validation/__init__.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/validation/replay_observer.py
+ create mode 100644 openpilot/selfdrive/locationd/speed_data/validation/verify_inputs.py
+ create mode 100644 openpilot/selfdrive/locationd/speedd.py
+ create mode 100644 openpilot/selfdrive/locationd/test/test_speed_cruise.py
+ create mode 100644 openpilot/selfdrive/locationd/test/test_speed_layouts.py
+ create mode 100644 openpilot/selfdrive/locationd/test/test_speedd.py
+ create mode 100644 openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py
+
+diff --git a/openpilot/cereal/custom.capnp b/openpilot/cereal/custom.capnp
+index c279ab89f160072e08bfcb7bb7cd0da3df009f92..4fd6986b8789361a7022516d9fbc56101ad9a463 100644
+--- a/openpilot/cereal/custom.capnp
++++ b/openpilot/cereal/custom.capnp
+@@ -506,7 +506,23 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
+   fused @8 :Bool;  # false while passing the raw fix through
+ }
+ 
+-struct CustomReserved11 @0xc2243c65e0340384 {
++struct SpeedStateSP @0xc2243c65e0340384 {
++  platform @0 :Text;
++  supported @1 :Bool;
++  active @2 :Bool;
++  clusterSpeed @3 :Float32; # instantaneous m/s, display only
++  observed @4 :Bool;
++  rawByte @5 :UInt8; # 8-bit layouts only, zero for MQB
++  coverage @6 :Float32;
++  progress @7 :Float32;
++  samples @8 :UInt32;
++  trips @9 :UInt16;
++  shifted @10 :Bool;
++  validated @11 :Bool; # personalized fit quality, not signal identity
++  matchRate @12 :Float32;
++  meanError @13 :Float32; # km/h
++  maxError @14 :Float32; # km/h
++  rawCode @15 :UInt16; # untruncated observed display code, including 10-bit MQB
+ }
+ 
+ struct CustomReserved12 @0x9ccdc8676701b412 {
+diff --git a/openpilot/cereal/log.capnp b/openpilot/cereal/log.capnp
+index c2b23486c00909531708a7154830275a13d14194..eb4bdf0074520541895a8c03943cc35581de48df 100644
+--- a/openpilot/cereal/log.capnp
++++ b/openpilot/cereal/log.capnp
+@@ -2674,7 +2674,7 @@ struct Event {
+     liveMapDataSP @115 :Custom.LiveMapDataSP;
+     modelDataV2SP @116 :Custom.ModelDataV2SP;
+     gpsLocationSP @136 :Custom.GpsLocationSP;
+-    customReserved11 @137 :Custom.CustomReserved11;
++    speedStateSP @137 :Custom.SpeedStateSP;
+     customReserved12 @138 :Custom.CustomReserved12;
+     customReserved13 @139 :Custom.CustomReserved13;
+     customReserved14 @140 :Custom.CustomReserved14;
+diff --git a/openpilot/cereal/services.py b/openpilot/cereal/services.py
+index f969df02cfb881f1f7bda00d248f526f3d5afe6b..ca8a02d59aa38c8bd19fbbd90703144e6d8c992f 100755
+--- a/openpilot/cereal/services.py
++++ b/openpilot/cereal/services.py
+@@ -108,6 +108,7 @@ _services: dict[str, tuple] = {
+   "livestreamNarrowRoadEncodeData": (False, 20., None, QueueSize.MEDIUM),
+   "livestreamCabinEncodeData": (False, 20., None, QueueSize.MEDIUM),
+   "customReservedRawData0": (True, 0.),
++  "speedStateSP": (True, 20., 5),
+ }
+ SERVICE_LIST = {name: Service(*vals) for
+                 idx, (name, vals) in enumerate(_services.items())}
+diff --git a/openpilot/common/params_keys.h b/openpilot/common/params_keys.h
+index c81c0ee5d0fc2768cbbe95dba97067b64449955a..f8dd01afccb9fa4be0c83a6b682ec3a660c7dd96 100644
+--- a/openpilot/common/params_keys.h
++++ b/openpilot/common/params_keys.h
+@@ -188,6 +188,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
+     {"InteractivityTimeout", {PERSISTENT | BACKUP, INT, "0"}},
+     {"IsDevelopmentBranch", {CLEAR_ON_MANAGER_START, BOOL}},
+     {"IsNarupilotStable", {CLEAR_ON_MANAGER_START, BOOL}},
++    {"SpeedSource", {PERSISTENT | BACKUP, INT, "0"}},
+     {"NarupilotSteeringAngleSource", {PERSISTENT | BACKUP, STRING, "SAS"}},
+     {"NarupilotMdpsRoute", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
+     {"IsReleaseSpBranch", {CLEAR_ON_MANAGER_START, BOOL}},
+diff --git a/openpilot/selfdrive/locationd/speed_data/__init__.py b/openpilot/selfdrive/locationd/speed_data/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c521919f489df31530de66528495ed73994d566
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/__init__.py
+@@ -0,0 +1,75 @@
++"""Display calibration only. All curve coordinates are in km/h."""
++import json
++import math
++from bisect import bisect_right
++from dataclasses import dataclass
++from pathlib import Path
++import itertools
++
++
++@dataclass(frozen=True)
++class Curve:
++  wheel: tuple[float, ...]
++  cluster: tuple[float, ...]
++
++  def __post_init__(self):
++    if len(self.wheel) != len(self.cluster) or len(self.wheel) < 2:
++      raise ValueError("incomplete speed table")
++    for axis in (self.wheel, self.cluster):
++      if any(not math.isfinite(v) or not 0 <= v <= 255 for v in axis) or any(b <= a for a, b in itertools.pairwise(axis)):
++        raise ValueError("invalid or non-monotone speed table")
++    if any(abs(y - x) > 12 for x, y in zip(self.wheel, self.cluster, strict=True)):
++      raise ValueError("implausible speed difference")
++
++  @staticmethod
++  def _at(x, knots, values):
++    if not knots[0] <= x <= knots[-1]:
++      return None
++    i = min(bisect_right(knots, x), len(knots) - 1)
++    t = (x - knots[i - 1]) / (knots[i] - knots[i - 1])
++    return values[i - 1] + t * (values[i] - values[i - 1])
++
++  def forward(self, kph: float) -> float | None:
++    return self._at(kph, self.wheel, self.cluster)
++
++  def inverse(self, kph: float) -> float | None:
++    return self._at(kph, self.cluster, self.wheel)
++
++
++try:
++  profiles = json.loads(Path(__file__).with_name('profiles.json').read_text())
++  if profiles['schema'] != 1:
++    raise ValueError("unknown profile schema")
++  OBSERVE = {p: k for k, spec in profiles["signals"].items() for p in spec["platforms"]}
++  VERIFIED = {p for p, k in OBSERVE.items() if profiles["signals"][k]["identity_verified"] is True}
++except (OSError, ValueError, KeyError, TypeError, AttributeError):
++  OBSERVE = {}
++  VERIFIED = set()
++
++
++def observation_platform(cp) -> str:
++  platform = cp.carFingerprint
++  if OBSERVE.get(platform) == "hyundai-canfd-byte8":
++    from opendbc.narupilot.cluster import hyundai_fd_bus
++    if hyundai_fd_bus(cp) is None:
++      return ""
++  if platform == "RIVIAN_R1":
++    from opendbc.car.rivian.values import RivianFlags
++    if getattr(cp, 'flags', RivianFlags.GEN2) & RivianFlags.GEN2:
++      return ""
++  return platform
++
++
++def supported(platform: str) -> bool:
++  return platform in VERIFIED
++
++
++def priors(platform: str, quantum: float = 1.) -> dict[str, Curve]:
++  try:
++    models = json.loads(Path(__file__).with_name("priors.json").read_text())
++    if models["schema"] == 1:
++      return {row["name"]: Curve(tuple(row["wheel"]), tuple(row["cluster"])) for row in models["platforms"].get(platform, [])
++              if row.get("quantum", quantum) == quantum}
++  except (OSError, ValueError, TypeError, KeyError, AttributeError):
++    pass
++  return {}
+diff --git a/openpilot/selfdrive/locationd/speed_data/evaluate.py b/openpilot/selfdrive/locationd/speed_data/evaluate.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..71900103d9a6faa1d598444336c74be78a5761ff
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/evaluate.py
+@@ -0,0 +1,244 @@
++"""Offline, device-held-out CAN speed comparisons. Results are research only."""
++import argparse
++import json
++from collections import defaultdict
++from pathlib import Path
++
++import numpy as np
++
++DELAYS = np.arange(0, 601, 5)
++MPH_KPH = 1.609344
++K0, K1 = 0.17406039, 1.6592564
++DT = 0.01
++
++
++def align(data, delay_ms):
++  tw, tc = data["tw"], data["tc"]
++  if len(tw) < 2 or len(tc) < 2:
++    empty = np.array([])
++    return empty, empty, empty, empty
++  t = tc - delay_ms / 1000
++  i = np.clip(np.searchsorted(tw, t), 1, len(tw) - 1)
++  x = np.interp(t, tw, data["wheel"])
++  y = data["cluster"].astype(float)
++  ok = (t > tw[0] + .3) & (t < tw[-1] - .3) & (tw[i] - tw[i-1] < .05)
++  ok &= (x >= 3) & (x <= 180) & (y >= 0) & (y < 255)
++  if "wheels" in data:
++    ok &= np.ptp(data["wheels"][i], axis=1) < 3
++  a = (np.interp(t + .25, tw, data["wheel"]) - np.interp(t - .25, tw, data["wheel"])) / 1.8
++  return x[ok], y[ok], a[ok], tc[ok]
++
++
++def lag(data):
++  """Estimate delay from dynamic observations, removing local speed bias."""
++  losses = []
++  for delay in DELAYS:
++    x, y, a, _ = align(data, delay)
++    moving = np.abs(a) > .35
++    if moving.sum() < 150 or np.ptp(x[moving]) < 10:
++      return None
++    residual = (y - x)[moving]
++    groups = (x[moving] // 10).astype(int)
++    mean = np.bincount(groups, weights=residual) / np.maximum(1, np.bincount(groups))
++    losses.append(np.minimum((residual - mean[groups])**2, 1).mean())
++  return int(DELAYS[np.argmin(losses)])
++
++
++def quantum(data):
++  """Detect Honda's converted integer mph values; otherwise use integer km/h."""
++  y = data["cluster"].astype(float)
++  if len(y) and np.allclose(y / MPH_KPH, np.round(y / MPH_KPH), atol=1e-5, rtol=0) and not np.allclose(y, np.round(y), atol=1e-5, rtol=0):
++    return MPH_KPH
++  return 1.
++
++
++def kf_previous(times, measurements, query):
++  """100 Hz fixed gain filter using only measurements strictly before query."""
++  result = np.full(len(query), np.nan)
++  if not len(times) or not len(query):
++    return result
++  # Relative times avoid precision loss in large monotonic timestamps.
++  start = float(times[0])
++  ticks = np.arange(0., max(0., float(query[-1] - start)) + DT, DT)
++  indices = np.searchsorted(times - start, ticks, side="left") - 1
++  filtered = np.full(len(ticks), np.nan)
++  speed, accel = np.nan, 0.
++  last = -1
++  for j, i in enumerate(indices):
++    if i < 0:
++      continue
++    z = float(measurements[i]) / 3.6
++    if not np.isfinite(z):
++      speed, accel, last = np.nan, 0., -1
++      continue
++    if not np.isfinite(speed) or (last >= 0 and times[i] - times[last] > .1) or abs(z - speed) > 2:
++      speed, accel = z, 0.
++    else:
++      residual = z - speed
++      speed, accel = speed + DT * accel + K0 * residual, accel + K1 * residual
++    last = int(i)
++    if ticks[j] - (times[i] - start) <= .1:
++      filtered[j] = speed * 3.6
++  j = np.searchsorted(ticks, query - start, side="left") - 1
++  valid = (j >= 0) & (j < len(filtered))
++  result[valid] = filtered[j[valid]]
++  return result
++
++
++def proxy(data, times):
++  ego = kf_previous(data["tw"], data["wheel"], times)
++  cluster = kf_previous(data["tc"], data["cluster"], times)
++  valid = np.isfinite(ego) & np.isfinite(cluster)
++  ratio = np.ones(len(times))
++  moving = valid & (ego > 10.8) & (cluster > 10.8)
++  ratio[moving] = ego[moving] / cluster[moving]
++  prediction = ego / ratio
++  prediction[~valid] = np.nan
++  return prediction
++
++
++def train(rows):
++  # Each device contributes one median per speed band.
++  pairs = []
++  for device, (x, y, *_) in enumerate(rows):
++    for band in np.unique(x // 5):
++      m = x // 5 == band
++      if m.sum() >= 10:
++        pairs.append((np.median(x[m]), np.median(y[m] - x[m]), device))
++  if len(pairs) < 2:
++    return None
++  x, delta, device = np.asarray(pairs).T
++  slope, bias = np.polyfit(x, delta, 1) if np.ptp(x) > 1 else (0., np.median(delta))
++  knots, values = [], []
++  for k in np.arange(0., 181., 10.):
++    near = abs(x-k) <= 6
++    if len(np.unique(device[near])) >= 2:
++      knots.append(k)
++      values.append(k + np.median(delta[near]))
++  if len(knots) < 2:
++    return None
++  knots, values = np.array(knots), np.array(values)
++  # Restrict interpolation to the longest contiguous represented interval.
++  runs = np.split(np.arange(len(knots)), np.flatnonzero(np.diff(knots) > 10) + 1)
++  run = max(runs, key=len)
++  if len(run) < 2:
++    return None
++  knots, values = knots[run], values[run]
++  monotone = np.maximum.accumulate(values - .1 * knots) + .1 * knots
++  return float(np.median(delta)), float(np.median(delta / x)), slope, bias, knots, values, monotone
++
++
++def score(y, pred, q=1.):
++  error = abs(np.floor(pred / q + .5) * q - y)
++  return float(np.mean(error < 1e-5)), float(error.mean()), float(error.max()), len(error)
++
++
++def summarize(scores):
++  if not scores:
++    return None
++  a = np.asarray(scores)
++  return {"trials": len(scores), "samples": int(a[:, 3].sum()),
++          "exact": round(float(a[:, 0].mean()), 4), "mae": round(float(a[:, 1].mean()), 4),
++          "max_error": round(float(a[:, 2].max()), 4)}
++
++
++def hysteresis(x, y, a):
++  # Compare acceleration and deceleration at matched speed within each device.
++  differences = []
++  for band in np.unique(x // 5):
++    up = (x // 5 == band) & (a > .35)
++    down = (x // 5 == band) & (a < -.35)
++    if up.sum() >= 10 and down.sum() >= 10:
++      differences.append(float(np.median((y-x)[up]) - np.median((y-x)[down])))
++  if not differences:
++    return None
++  return float(np.median(differences)), float(np.mean(np.abs(differences))), len(differences)
++
++
++def compare(data, row, fit, hypothesis=False):
++  x, y, a, t = row
++  offset, ratio, slope, bias, knots, values, monotone = fit
++  # All methods use the same held-out samples within the represented domain.
++  causal = proxy(data, t)
++  keep = (x >= knots[0]) & (x <= knots[-1]) & np.isfinite(causal)
++  if keep.sum() < 100:
++    return {}, None, None
++  q = quantum(data)
++  predictions = {"wheel": x, "offset": x + offset, "ratio": x * (1 + ratio),
++                 "linear": x * (1 + slope) + bias, "piecewise": np.interp(x, knots, values),
++                 "monotone": np.interp(x, knots, monotone), "causal_kf_ratio": causal}
++  scores = {k: score(y[keep], p[keep], q) for k, p in predictions.items()}
++  if hypothesis:
++    # Fixed provisional Ioniq 5 hypothesis, evaluated separately at 265 ms.
++    hx, hy, _, _ = align(data, 265)
++    h = (hx >= 0) & (hx <= 100)
++    if h.sum() >= 100:
++      p = hx[h] + np.interp(hx[h], [0, 20, 40, 60, 80, 100], [0, 2.798, 2.790, 3.188, 2.966, 2.941])
++      scores["provisional_ioniq5_265ms"] = score(hy[h], p, q)
++  return scores, (int(keep.sum()), len(x), float(knots[0]), float(knots[-1])), hysteresis(x[keep], y[keep], a[keep])
++
++
++def evaluate(devices, platform=""):
++  rows = {}
++  for key, trips in devices.items():
++    first = trips.get("first")
++    if first is not None and len(align(first, 0)[0]) >= 150:
++      rows[key] = (first, lag(first))
++  stats = defaultdict(list)
++  coverage, hysteresis_values = [], []
++  report = {"devices": len(rows), "approved": False, "lag_ms": sorted(d for _, d in rows.values() if d is not None)}
++  skipped = defaultdict(int)
++  for name, (first, _) in rows.items():
++    others = [v for k, v in rows.items() if k != name]
++    times = [t for _, t in others if t is not None]
++    if not times:
++      skipped["no_training_delay"] += 1
++      continue
++    tau = float(np.median(times))
++    fit = train([align(d, tau) for d, _ in others])
++    if fit is None:
++      skipped["insufficient_training_support"] += 1
++      continue
++    row = align(first, tau)
++    scores, covered, hyst = compare(first, row, fit, platform == "HYUNDAI_IONIQ_5")
++    if not scores:
++      skipped["insufficient_held_out_overlap"] += 1
++    for key, value in scores.items():
++      stats[key].append(value)
++    if covered:
++      coverage.append(covered)
++    if hyst:
++      hysteresis_values.append(hyst)
++  report["scores"] = {k: summarize(v) for k, v in stats.items()}
++  report["skipped_trials"] = dict(skipped)
++  report["coverage"] = None
++  if coverage:
++    covered, total, low, high = np.array(coverage).T
++    report["coverage"] = {"trials": len(coverage), "samples": int(covered.sum()), "eligible_samples": int(total.sum()),
++                          "fraction": round(float(covered.sum() / total.sum()), 4),
++                          "train_low_range": [float(low.min()), float(low.max())],
++                          "train_high_range": [float(high.min()), float(high.max())]}
++  report["matched_hysteresis"] = None
++  if hysteresis_values:
++    h = np.array(hysteresis_values)
++    report["matched_hysteresis"] = {"trials": len(h), "bands": int(h[:, 2].sum()),
++                                    "signed_median": round(float(np.median(h[:, 0])), 4),
++                                    "mean_absolute": round(float(h[:, 1].mean()), 4)}
++  return report
++
++
++def main():
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument("directory", type=Path)
++  args = parser.parse_args()
++  groups = defaultdict(lambda: defaultdict(dict))
++  for file in sorted(args.directory.glob("*_D[0-9]*.npz")):
++    device = file.stem.removesuffix("_R2")
++    platform = device.rsplit("_D", 1)[0]
++    with np.load(file, allow_pickle=False) as data:
++      groups[platform][device]["first" if device == file.stem else "second"] = dict(data)
++  print(json.dumps({k: evaluate(v, k) for k, v in groups.items()}, indent=2))
++
++
++if __name__ == "__main__":
++  main()
+diff --git a/openpilot/selfdrive/locationd/speed_data/extract.py b/openpilot/selfdrive/locationd/speed_data/extract.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..88a00ffde78bf4935052e1abb4aa321785251b7c
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/extract.py
+@@ -0,0 +1,58 @@
++"""Extract anonymized Hyundai CAN FD observations from local comma rlog.zst files.
++
++Usage: python extract.py --schema PATH/log.capnp --imports PATH [--imports PATH ...] INPUT OUTPUT
++INPUT is a local rlog.zst; OUTPUT is an .npz. Only bus 1 is retained by default.
++WHEEL_SPEEDS (0xA0) has four little-endian 14-bit values at bytes 8,10,12,14,
++scaled by 0.03125 km/h. CRUISE_BUTTONS_ALT (0x1AA) BYTE8 is an
++uninterpreted byte. DISTANCE_UNIT is bit 30 and is not a speed-unit flag.
++"""
++import argparse
++
++import capnp
++import numpy as np
++import zstandard
++
++
++def extract(raw, event_schema, bus=1):
++  tw, wheels, tc, cluster, tf, flags = [], [], [], [], [], []
++  for event in event_schema.read_multiple_bytes(raw):
++    if event.which() != "can":
++      continue
++    t = int(event.logMonoTime) * 1e-9
++    for frame in event.can:
++      if frame.src != bus:
++        continue
++      address, data = frame.address, bytes(frame.dat)
++      if address == 0xA0 and len(data) == 24:
++        values = [(int.from_bytes(data[i:i + 2], "little") & 0x3FFF) / 32 for i in (8, 10, 12, 14)]
++        tw.append(t)
++        wheels.append(values)
++      elif address == 0x1AA and len(data) == 16:
++        tc.append(t)
++        cluster.append(data[8])
++        tf.append(t)
++        flags.append((data[3] >> 6) & 1)
++  tw = np.asarray(tw, dtype=np.float64)
++  wheels = np.asarray(wheels, dtype=np.float64).reshape(-1, 4)
++  tc = np.asarray(tc, dtype=np.float64)
++  return {"tw": tw, "wheel": wheels.mean(axis=1), "wheels": wheels, "tc": tc,
++          "cluster": np.asarray(cluster, dtype=np.uint8), "tf": np.asarray(tf, dtype=np.float64),
++          "distance_unit": np.asarray(flags, dtype=np.uint8)}
++
++
++def main():
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument("--schema", required=True)
++  parser.add_argument("--imports", action="append", default=[])
++  parser.add_argument("--bus", type=int, default=1)
++  parser.add_argument("input")
++  parser.add_argument("output")
++  args = parser.parse_args()
++  schema = capnp.load(args.schema, imports=args.imports)
++  with open(args.input, "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as reader:
++    result = extract(reader.read(), schema.Event, args.bus)
++  np.savez_compressed(args.output, **result)
++
++
++if __name__ == "__main__":
++  main()
+diff --git a/openpilot/selfdrive/locationd/speed_data/fetch.py b/openpilot/selfdrive/locationd/speed_data/fetch.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..75a05d74902d1b46b7dcdc91c43b88b26e0688a4
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/fetch.py
+@@ -0,0 +1,153 @@
++"""Reproduce the anonymous Hyundai/Kia/Genesis sample from commaCarSegments.
++
++Download database.json from https://huggingface.co/datasets/commaai/commaCarSegments/resolve/main/database.json
++and pass --database. Its SHA-256 is checked so an updated index cannot silently change the sample.
++Requires curl, numpy, pycapnp, zstandard and the matching openpilot/opendbc schemas.
++Example: python fetch.py --database database.json --schema cereal/log.capnp \
++  --imports cereal --imports opendbc/car --imports <pycapnp-import-root> --output samples
++Only derived arrays and anonymous sampling results are retained. The raw files are temporary.
++"""
++import argparse
++from collections import Counter
++from concurrent.futures import ThreadPoolExecutor
++import hashlib
++import json
++from pathlib import Path
++import random
++import subprocess
++import sys
++import tempfile
++
++import capnp
++import numpy as np
++import zstandard
++
++if __package__ is None or __package__ == "":
++  sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
++
++from openpilot.selfdrive.locationd.speed_data.extract import extract
++
++INDEX_SHA256 = "aa7b9a1691223074cc98da41b4f3b49c3730bfff7477cbd218c511e90f9252e2"
++BASE = "https://huggingface.co/datasets/commaai/commaCarSegments/resolve/main/segments/"
++PLATFORMS = (
++  ("HYUNDAI_IONIQ_5", 24),
++  ("KIA_EV6", 12),
++  ("HYUNDAI_IONIQ_6", 8),
++  ("GENESIS_GV60_EV_1ST_GEN", 4),
++)
++
++
++def select_routes(index):
++  rng = random.Random(20261219)
++  jobs = []
++  for platform_index, (platform, count) in enumerate(PLATFORMS):
++    groups = {}
++    for path in sorted(index[platform]):
++      groups.setdefault(path.split("/")[0], []).append(path)
++    devices = sorted(groups)
++    rng.shuffle(devices)
++    first = [(dev, rng.choice(groups[dev])) for dev in devices[:count]]
++    for i, (dev, path) in enumerate(first):
++      name = f"{platform}_D{i:03d}"
++      jobs.append((name, path))
++      # Choose a different route, not another segment of the same route.
++      candidates = [p for p in groups[dev] if p.split("/")[1] != path.split("/")[1]]
++      if candidates:
++        route_rng = random.Random(20261220 + 100 * platform_index + i)
++        jobs.append((name + "_R2", route_rng.choice(candidates)))
++  return jobs
++
++
++def select_extra_routes(index, jobs):
++  # The first two routes retain their original selection. Each extra route
++  # comes from a different drive, even when the index contains many segments.
++  groups = {}
++  for path in sorted(index["HYUNDAI_IONIQ_5"]):
++    device, route, *_ = path.split("/")
++    groups.setdefault(device, {}).setdefault(route, []).append(path)
++  selected = dict(jobs)
++  extra = []
++  for name, path in jobs:
++    if not name.startswith("HYUNDAI_IONIQ_5_") or name.endswith("_R2"):
++      continue
++    device = path.split("/")[0]
++    used = {path.split("/")[1]}
++    if name + "_R2" in selected:
++      used.add(selected[name + "_R2"].split("/")[1])
++    routes = sorted(set(groups[device]) - used)
++    rng = random.Random(20261221 + int(name.rsplit("_D", 1)[1]))
++    for number, route in enumerate(rng.sample(routes, min(4, len(routes))), start=3):
++      extra.append((f"{name}_R{number}", rng.choice(groups[device][route])))
++  return extra
++
++
++def choose_bus(raw, event_schema):
++  counts = Counter()
++  for event in event_schema.read_multiple_bytes(raw):
++    if event.which() == "can":
++      for frame in event.can:
++        if (frame.address == 0xA0 and len(frame.dat) == 24) or (frame.address == 0x1AA and len(frame.dat) == 16):
++          counts[frame.src, frame.address] += 1
++  buses = {bus for bus, addr in counts}
++  if not buses:
++    return None
++  best = max(buses, key=lambda bus: (min(counts[bus, 0xA0], counts[bus, 0x1AA]), -bus))
++  return best if counts[best, 0xA0] and counts[best, 0x1AA] else None
++
++
++def main():
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument("--database", type=Path, required=True)
++  parser.add_argument("--schema", required=True)
++  parser.add_argument("--imports", action="append", default=[])
++  parser.add_argument("--output", type=Path, required=True)
++  parser.add_argument("--extra-output", type=Path, help="Also extract Ioniq 5 routes 3–6 to this separate directory")
++  args = parser.parse_args()
++  index_bytes = args.database.read_bytes()
++  if hashlib.sha256(index_bytes).hexdigest() != INDEX_SHA256:
++    parser.error("database.json differs from the sampled index")
++  index = json.loads(index_bytes)
++  jobs = select_routes(index)
++  schema = capnp.load(args.schema, imports=args.imports)
++  collect(jobs, args.output, schema)
++  if args.extra_output:
++    if args.extra_output.resolve() == args.output.resolve():
++      parser.error("--extra-output must differ from --output")
++    collect(select_extra_routes(index, jobs), args.extra_output, schema)
++
++
++def collect(jobs, output, schema):
++  output.mkdir(parents=True, exist_ok=True)
++  report_path = output / "sampling-report.json"
++  report = json.loads(report_path.read_text()) if report_path.exists() else {}
++  with tempfile.TemporaryDirectory() as temporary:
++    def download(job):
++      name, path = job
++      target = Path(temporary) / (name + ".zst")
++      url = BASE + path.removesuffix("/s") + "/rlog.zst"
++      subprocess.run(["curl", "-LfsS", "--retry", "2", "--max-time", "90", url, "-o", str(target)], check=True)
++      return name, target
++
++    with ThreadPoolExecutor(max_workers=8) as pool:
++      futures = [(name, pool.submit(download, (name, path))) for name, path in jobs
++                 if not (output / (name + ".npz")).exists()]
++      for name, future in futures:
++        try:
++          _, path = future.result()
++          with path.open("rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as reader:
++            raw = reader.read()
++          path.unlink()
++          bus = choose_bus(raw, schema.Event)
++          if bus is None:
++            report[name] = "missing paired signals"
++            continue
++          data = extract(raw, schema.Event, bus)
++          np.savez_compressed(output / (name + ".npz"), **data)
++          report[name] = {"bus": bus, "wheel_frames": len(data["tw"]), "candidate_frames": len(data["tc"])}
++        except (OSError, subprocess.SubprocessError, ValueError) as error:
++          report[name] = type(error).__name__
++  report_path.write_text(json.dumps(report, indent=2, sort_keys=True))
++
++
++if __name__ == "__main__":
++  main()
+diff --git a/openpilot/selfdrive/locationd/speed_data/learner.py b/openpilot/selfdrive/locationd/speed_data/learner.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..43ccd5c94e59f809c953c73949514293e218a407
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/learner.py
+@@ -0,0 +1,257 @@
++"""Bounded, observation-only calibration. A learned curve cannot grant display eligibility."""
++import hashlib
++import json
++import math
++import os
++import tempfile
++from collections import deque
++from pathlib import Path
++
++import numpy as np
++
++from openpilot.selfdrive.locationd.speed_data import Curve, priors
++
++VERSION = 3
++CENTERS = tuple(range(5, 151, 10))
++LAGS = np.arange(0, 601, 10)
++WINDOW = 300  # about 30 seconds at 10 Hz
++
++
++class Learner:
++  def __init__(self, platform: str, drive: str, prior: Curve | None = None, quantum: float = 1.):
++    self.platform = platform
++    self.drive = drive
++    self.prior = prior
++    self.models = priors(platform, quantum)
++    self.seed = "local"
++    self.quantum = quantum
++    self.validated_bins: dict[int, int] = {}
++    self.initialized = prior is not None
++    self.window: deque[tuple[float, float, float]] = deque(maxlen=WINDOW)
++    self.bins: dict[int, list[float]] = {}
++    self.trips: list[str] = []
++    self.lags: list[int] = []
++    self.candidate: Curve | None = None
++    self.previous: Curve | None = None
++    self.independent: Curve | None = None
++    self.matches = self.count = self.worst = self.total = self.drift = 0
++    self.validation_lag = 0.
++    self.qualified = False
++    self.monitor: deque[int] = deque(maxlen=100)
++    self.shifted = False
++    self.delta = 100.
++    self.written = -1e6
++
++  @property
++  def coverage(self):
++    return sum(1 for _, weight in self.bins.values() if weight >= 20) / len(CENTERS)
++
++  @property
++  def progress(self):
++    return min(1., len(self.trips)/3, len(self.lags)/4, self.count/300, 1./(1.+self.delta))
++
++  def interrupt(self):
++    self.window.clear()
++    self.qualified = False
++
++  def observe(self, t: float, speed: float, raw: float):
++    if not (math.isfinite(t) and 3 <= speed <= 150 and 0 <= raw < 255 and abs(speed-raw) < 15):
++      self.interrupt()
++      return
++    if self.window:
++      dt = t - self.window[-1][0]
++      if dt < 0 or dt > .25:
++        self.interrupt()
++      elif dt < .085:
++        return
++    self.window.append((t, speed, raw))
++    if len(self.window) == WINDOW:
++      self.fit()
++      self.window.clear()
++
++  def fit(self):
++    self.qualified = False
++    t, w, y = np.asarray(self.window).T
++    idx = t > t[0] + .65
++    dynamic = idx & (np.abs(np.gradient(w, t)) > 1.3)
++    if dynamic.sum() >= 40 and np.ptp(w[dynamic]) > 10:
++      errors = []
++      for delay in LAGS:
++        x = np.interp(t[dynamic] - delay/1000, t, w)
++        groups = (x // 10).astype(int)
++        residual = y[dynamic] - x
++        bias = np.bincount(groups, weights=residual) / np.maximum(np.bincount(groups), 1)
++        errors.append(np.minimum(1., (residual - bias[groups])**2).mean())
++      best = int(LAGS[np.argmin(errors)])
++      if best < 600 and min(errors) < .22*self.quantum**2:
++        self.lags = (self.lags + [best])[-12:]
++    if not self.lags or np.std(self.lags) > 60:
++      return
++    x = np.interp(t - np.median(self.lags)/1000, t, w)
++    if not self.initialized and not self.bins:
++      self.choose_prior(x[idx], y[idx])
++    # Compare the frozen previous trip before consuming any new training observations.
++    if self.independent:
++      held_x = np.interp(t[idx] - self.validation_lag/1000, t, w)
++      for v, z in zip(held_x, y[idx], strict=True):
++        pred = self.independent.forward(v)
++        if pred is not None:
++          band = int(v//10)*10 + 5
++          self.validated_bins[band] = self.validated_bins.get(band, 0) + 1
++          error = abs(math.floor(pred/self.quantum+.5) - round(z/self.quantum))
++          self.count += 1
++          self.total += error * self.quantum
++          self.matches += int(error == 0)
++          self.worst = max(error, self.worst)
++          self.drift = max(0, self.drift + (1 if error >= 2 else -1))
++          self.monitor.append(error)
++          if self.drift >= 15 or (len(self.monitor) == 100 and sum(self.monitor) > 40):
++            self.qualified = False
++            self.shifted = True
++            self.bins.clear()
++            self.candidate = self.independent = None
++            self.lags.clear()
++            self.prior = None
++            self.initialized = False
++            self.trips.clear()
++            return
++    # Equal weight for rising and falling speeds. Each window has a per-bin cap.
++    direction = np.gradient(x, t)
++    changed = False
++    for c in CENTERS:
++      mask = idx & (abs(x-c) < 5) & (abs(y-x) <= 8)
++      if mask.sum() < 5 or np.ptp(x[mask]) < 1:
++        continue
++      initial = self.prior.forward(c) if self.prior else None
++      current, weight = self.bins.get(c, [initial if initial is not None else float(c), 5. if initial is not None else 0.])
++      estimates = []
++      for sign in (-1, 1):
++        m = mask & (direction*sign > .3)
++        if m.sum() < 3:
++          continue
++        residual = (y-x)[m]
++        # A rounded integer bounds the unquantized target within half a unit.
++        lo, hi = np.percentile(residual, [95, 5]) + np.array([-.5, .5])*self.quantum
++        estimates.append((lo+hi)*.5)
++      if not estimates:
++        continue
++      target = float(c+np.mean(estimates))
++      gain = min(1., 10/(10+weight))
++      changed = True
++      self.bins[c] = [current + gain*(target-current), min(100., weight+min(10, int(mask.sum())))]
++    runs: list[list[int]] = [[]]
++    for c in CENTERS:
++      if c in self.bins:
++        runs[-1].append(c)
++      elif runs[-1]:
++        runs.append([])
++    keys = max(runs, key=len)
++    if len(keys) < 3:
++      return
++    try:
++      trial = Curve(tuple(keys), tuple(self.bins[c][0] for c in keys))
++    except ValueError:
++      return
++    prev = self.candidate
++    self.delta = max(abs(a-b) for a,b in zip(prev.cluster, trial.cluster, strict=True)) if prev and prev.wheel == trial.wheel else 100.
++    self.candidate = trial
++    if changed and self.drive not in self.trips:
++      self.trips = (self.trips+[self.drive])[-16:]
++    if (self.independent and self.drive in self.trips and self.independent.wheel == trial.wheel and self.progress >= .95 and self.count >= 300
++        and self.matches/self.count >= .95 and self.total/self.count <= .05 and self.worst <= 1
++        and abs(self.validation_lag - np.median(self.lags)) <= 60
++        and max(abs(a-b) for a, b in zip(self.independent.cluster, trial.cluster, strict=True)) <= .25
++        and all(self.bins.get(int(k), [0, 0])[1] >= 20 and self.validated_bins.get(int(k), 0) >= 20
++                for k in self.independent.wheel)):
++      self.shifted = False
++      self.previous = self.independent
++      self.qualified = True
++    else:
++      self.qualified = False
++
++  def display(self, wheel: float, raw: float) -> float | None:
++    from openpilot.selfdrive.locationd.speed_data import supported
++    if not supported(self.platform) or not self.previous or self.shifted or not self.qualified:
++      return None
++    y = self.previous.forward(wheel)
++    if y is None or not math.isfinite(raw) or abs(y-raw) > 1.5*self.quantum:
++      return None
++    return y
++
++  def choose_prior(self, x, y):
++    # A prior is a starting point, never a vote for display approval.
++    scores = []
++    for name, curve in self.models.items():
++      use = (x >= curve.wheel[0]) & (x <= curve.wheel[-1])
++      if use.sum() < 60 or np.ptp(x[use]) < 8:
++        continue
++      residual = abs(np.interp(x[use], curve.wheel, curve.cluster) - y[use])
++      scores.append((float(np.mean(np.minimum(3., np.maximum(0., residual - .5*self.quantum)))), name))
++    scores.sort()
++    if scores and scores[0][0] < .3 and (len(scores) == 1 or scores[1][0] - scores[0][0] > .15):
++      self.seed = scores[0][1]
++      self.prior = self.models[self.seed]
++    self.initialized = True
++
++  def save(self, path: Path, now: float, *, closing=False):
++    if (not closing and now-self.written < 300) or not (self.bins or self.shifted):
++      return
++    path.parent.mkdir(parents=True, exist_ok=True)
++    def pack(curve):
++      return [curve.wheel, curve.cluster] if curve else None
++    payload = json.dumps([VERSION, path.stem, self.platform, self.quantum, self.bins, self.trips, self.lags, pack(self.previous),
++                          pack(self.candidate), self.shifted], allow_nan=False)
++    tmp = None
++    try:
++      with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as f:
++        tmp = Path(f.name)
++        json.dump([payload, hashlib.sha256(payload.encode()).hexdigest()], f)
++        f.flush()
++        os.fsync(f.fileno())
++      if path.exists() and self._load(path) is not None:
++        path.replace(path.with_suffix('.bak'))
++      tmp.replace(path)
++      self.written = now
++    finally:
++      if tmp:
++        tmp.unlink(missing_ok=True)
++
++  def _load(self, path):
++    try:
++      if path.stat().st_size > 16384:
++        return None
++      data, digest = json.loads(path.read_text())
++      if hashlib.sha256(data.encode()).hexdigest() != digest:
++        return None
++      version, identity, platform, quantum, bins, trips, lags, previous, candidate, shifted = json.loads(data)
++      if identity != path.stem or version != VERSION or quantum != self.quantum or platform != self.platform or not isinstance(shifted, bool):
++        return None
++      if not isinstance(trips, list) or len(trips) > 16 or not all(isinstance(s, str) for s in trips):
++        return None
++      if len(set(trips)) != len(trips):
++        return None
++      if not isinstance(lags, list) or len(lags) > 12 or not all(type(v) is int and v in LAGS for v in lags):
++        return None
++      points = {int(k): [float(v), float(n)] for k, (v,n) in bins.items()}
++      if not all(k in CENTERS and abs(v-k) <= 8 and 0 < n <= 100 for k,(v,n) in points.items()):
++        return None
++      def unpack(row):
++        if row is None:
++          return None
++        curve = Curve(*map(tuple, row))
++        if len(curve.wheel) < 3 or any(k not in CENTERS or k != curve.wheel[0]+10*i for i,k in enumerate(curve.wheel)):
++          raise ValueError("invalid cached domain")
++        return curve
++      return points, trips, lags, unpack(previous), unpack(candidate), shifted
++    except (OSError, ValueError, AttributeError, TypeError, OverflowError, RecursionError):
++      return None
++
++  def restore(self, path: Path):
++    saved = self._load(path) or self._load(path.with_suffix('.bak'))
++    if saved:
++      self.bins, self.trips, self.lags, self.previous, self.candidate, self.shifted = saved
++      if self.drive not in self.trips and len(set(self.trips)) >= 2 and len(self.lags) >= 3 and np.std(self.lags) <= 60:
++        self.independent = self.candidate or (None if self.shifted else self.previous)
++        self.validation_lag = float(np.median(self.lags))
++      # A restart never elevates a candidate or bypasses fresh observation checks.
++      self.qualified = False
+diff --git a/openpilot/selfdrive/locationd/speed_data/other.py b/openpilot/selfdrive/locationd/speed_data/other.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..93e9741a62d25a8a7d0609f5541127f8f23aa1c4
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/other.py
+@@ -0,0 +1,108 @@
++"""Honda Accord 2018-22 raw CAN sample. Outputs anonymous per-device NPZ.
++
++DBC: pinned sunnypilot/opendbc 1ed5c233, generator/honda/_honda_common.dbc.
++WHEEL_SPEEDS (464) Motorola 15-bit x .01 kph; CAR_SPEED (777)
++ROUGH_CAR_SPEED_2 (31|8) with IMPERIAL_UNIT (63|1). Bus 1.
++Usage: python other.py --database DATABASE --schema LOG_CAPNP --imports DIR
++       --imports DIR --imports DIR --output DIR [--count 5]
++Requires pycapnp, numpy, zstandard, curl and public Hugging Face access.
++"""
++import argparse
++import concurrent.futures
++import json
++import pathlib
++import random
++import subprocess
++import tempfile
++
++import capnp
++import numpy as np
++import zstandard
++
++
++def motorola(data, start, size):
++  value = 0
++  bit = start
++  for _ in range(size):
++    value = (value << 1) | ((data[bit // 8] >> (bit % 8)) & 1)
++    bit = bit + 15 if bit % 8 == 0 else bit - 1
++  return value
++
++
++def extract(raw, schema, bus=1):
++  tw, wheel, tc, cluster = [], [], [], []
++  for event in schema.read_multiple_bytes(raw):
++    if event.which() != "can":
++      continue
++    t = int(event.logMonoTime) * 1e-9
++    for frame in event.can:
++      if frame.src != bus:
++        continue
++      data = bytes(frame.dat)
++      if len(data) != 8:
++        continue
++      if frame.address == 464:
++        speeds = [motorola(data, bit, 15) * 0.01 for bit in (7, 8, 25, 42)]
++        tw.append(t)
++        wheel.append(sum(speeds) / 4)
++      elif frame.address == 777:
++        imperial = motorola(data, 63, 1)
++        speed = motorola(data, 31, 8) * (1.609344 if imperial else 1.0)
++        tc.append(t)
++        cluster.append(speed)
++  return {k: np.asarray(v, dtype=np.float64) for k, v in
++          {"tw": tw, "wheel": wheel, "tc": tc, "cluster": cluster}.items()}
++
++
++def main():
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument("--database", required=True)
++  parser.add_argument("--schema", required=True)
++  parser.add_argument("--imports", action="append", default=[])
++  parser.add_argument("--output", required=True)
++  parser.add_argument("--count", type=int, default=5)
++  args = parser.parse_args()
++  schema = capnp.load(args.schema, imports=args.imports)
++  routes = json.loads(pathlib.Path(args.database).read_text())["HONDA_ACCORD"]
++  groups = {}
++  for route in sorted(routes):
++    groups.setdefault(route.split("/")[0], []).append(route)
++  rng = random.Random(20261219)
++  devices = sorted(groups)
++  rng.shuffle(devices)
++  candidates = [rng.choice(groups[d]) for d in devices[:max(args.count * 3, args.count)]]
++  output = pathlib.Path(args.output)
++  output.mkdir(parents=True, exist_ok=True)
++
++  def fetch(route):
++    url = ("https://huggingface.co/datasets/commaai/commaCarSegments/resolve/main/segments/"
++           + route.removesuffix("/s") + "/rlog.zst")
++    with tempfile.TemporaryDirectory() as tmp:
++      file = pathlib.Path(tmp) / "rlog.zst"
++      try:
++        subprocess.run(["curl", "-LfsS", "--retry", "2", "--max-time", "90", url, "-o", str(file)],
++                       check=True, capture_output=True)
++        with file.open("rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as reader:
++          data = extract(reader.read(), schema.Event)
++        if len(data["tw"]) < 100 or len(data["tc"]) < 100 or not np.any(data["cluster"] > 10):
++          return None
++        return data
++      except (OSError, subprocess.SubprocessError, zstandard.ZstdError, capnp.KjException):
++        return None
++
++  with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
++    count = 0
++    for data in pool.map(fetch, candidates):
++      if data is None:
++        continue
++      name = f"HONDA_ACCORD_D{count:03d}.npz"
++      np.savez_compressed(output / name, **data)
++      print(name, len(data["tw"]), len(data["tc"]), flush=True)
++      count += 1
++      if count == args.count:
++        break
++  print(f"usable independent devices: {count}/{args.count}")
++
++
++if __name__ == "__main__":
++  main()
+diff --git a/openpilot/selfdrive/locationd/speed_data/priors.json b/openpilot/selfdrive/locationd/speed_data/priors.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a9f043f9f856c41881ac49ab47450aa99f6e4d2
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/priors.json
+@@ -0,0 +1,454 @@
++{
++  "alignment": "per_device_first_route",
++  "platforms": {
++    "GENESIS_GV60_EV_1ST_GEN": [
++      {
++        "cluster": [
++          11.129,
++          22.039,
++          32.03,
++          41.986,
++          51.965
++        ],
++        "delay_ms_devices": {
++          "365": 1,
++          "375": 1
++        },
++        "devices": 4,
++        "distance_unit_devices": {
++          "0": 1,
++          "1": 3
++        },
++        "held_out_alternatives": {},
++        "held_out_by_speed": {
++          "40_80": null,
++          "5_40": {
++            "devices": 2,
++            "exact": 0.0117,
++            "mae": 1.6824,
++            "samples": 1558
++          }
++        },
++        "held_out_common_domain": {},
++        "held_out_same_device": {
++          "devices": 2,
++          "exact": 0.0117,
++          "mae": 1.6824,
++          "samples": 1558
++        },
++        "median_offset": 1.488,
++        "name": "hypothesis_1",
++        "steady_only_devices": 2,
++        "support": [
++          2,
++          2,
++          2,
++          2,
++          2
++        ],
++        "wheel": [
++          10,
++          20,
++          30,
++          40,
++          50
++        ]
++      }
++    ],
++    "HONDA_CIVIC_BOSCH": [
++      {
++        "cluster": [
++          9.317,
++          56.717
++        ],
++        "name": "public-mph-observation-v1",
++        "quantum": 1.609344,
++        "wheel": [
++          10.07,
++          57.47
++        ]
++      }
++    ],
++    "HYUNDAI_IONIQ_5": [
++      {
++        "cluster": [
++          10.043,
++          20.095,
++          30.102,
++          40.139,
++          50.127,
++          60.14,
++          70.196,
++          80.325,
++          90.368,
++          100.442
++        ],
++        "delay_ms_devices": {
++          "255": 2,
++          "260": 2,
++          "265": 7,
++          "270": 1,
++          "275": 2,
++          "285": 3
++        },
++        "devices": 18,
++        "distance_unit_devices": {
++          "0": 2,
++          "1": 16
++        },
++        "held_out_alternatives": {
++          "hypothesis_2": {
++            "devices": 12,
++            "exact": 0.0011,
++            "mae": 2.5792,
++            "samples": 20374
++          }
++        },
++        "held_out_by_speed": {
++          "40_80": {
++            "devices": 11,
++            "exact": 0.9443,
++            "mae": 0.0557,
++            "samples": 13660
++          },
++          "5_40": {
++            "devices": 11,
++            "exact": 0.9287,
++            "mae": 0.0713,
++            "samples": 13046
++          },
++          "80_150": {
++            "devices": 5,
++            "exact": 0.9361,
++            "mae": 0.0639,
++            "samples": 6361
++          }
++        },
++        "held_out_common_domain": {
++          "hypothesis_2": {
++            "alternative": {
++              "devices": 12,
++              "exact": 0.0011,
++              "mae": 2.5792,
++              "samples": 20374
++            },
++            "bounds": [
++              10,
++              60
++            ],
++            "own": {
++              "devices": 12,
++              "exact": 0.9308,
++              "mae": 0.0692,
++              "samples": 20374
++            }
++          }
++        },
++        "held_out_same_device": {
++          "devices": 14,
++          "exact": 0.932,
++          "mae": 0.068,
++          "samples": 33086
++        },
++        "median_offset": 0.136,
++        "name": "hypothesis_1",
++        "steady_only_devices": 1,
++        "support": [
++          11,
++          13,
++          15,
++          16,
++          13,
++          12,
++          5,
++          3,
++          3,
++          2
++        ],
++        "wheel": [
++          10,
++          20,
++          30,
++          40,
++          50,
++          60,
++          70,
++          80,
++          90,
++          100
++        ]
++      },
++      {
++        "cluster": [
++          10.882,
++          22.222,
++          32.717,
++          42.796,
++          53.044,
++          63.206
++        ],
++        "delay_ms_devices": {
++          "255": 1,
++          "30": 1,
++          "300": 1,
++          "320": 1,
++          "325": 1
++        },
++        "devices": 5,
++        "distance_unit_devices": {
++          "0": 4,
++          "1": 1
++        },
++        "held_out_alternatives": {
++          "hypothesis_1": {
++            "devices": 3,
++            "exact": 0.0004,
++            "mae": 2.9904,
++            "samples": 8796
++          }
++        },
++        "held_out_by_speed": {
++          "40_80": {
++            "devices": 2,
++            "exact": 0.558,
++            "mae": 0.442,
++            "samples": 2369
++          },
++          "5_40": {
++            "devices": 2,
++            "exact": 0.4491,
++            "mae": 0.5545,
++            "samples": 1470
++          }
++        },
++        "held_out_common_domain": {
++          "hypothesis_1": {
++            "alternative": {
++              "devices": 2,
++              "exact": 0.0017,
++              "mae": 2.9859,
++              "samples": 3839
++            },
++            "bounds": [
++              10,
++              60
++            ],
++            "own": {
++              "devices": 2,
++              "exact": 0.5028,
++              "mae": 0.499,
++              "samples": 3839
++            }
++          }
++        },
++        "held_out_same_device": {
++          "devices": 2,
++          "exact": 0.5028,
++          "mae": 0.499,
++          "samples": 3839
++        },
++        "median_offset": 2.927,
++        "name": "hypothesis_2",
++        "steady_only_devices": 0,
++        "support": [
++          2,
++          3,
++          4,
++          4,
++          3,
++          2
++        ],
++        "wheel": [
++          10,
++          20,
++          30,
++          40,
++          50,
++          60
++        ]
++      }
++    ],
++    "HYUNDAI_IONIQ_6": [
++      {
++        "cluster": [
++          10.225,
++          20.531,
++          30.788,
++          40.774,
++          50.834,
++          60.95,
++          71.099,
++          81.343,
++          91.675,
++          101.879,
++          111.887
++        ],
++        "delay_ms_devices": {
++          "255": 1,
++          "260": 1,
++          "275": 3,
++          "280": 2,
++          "285": 1
++        },
++        "devices": 8,
++        "distance_unit_devices": {
++          "0": 2,
++          "1": 6
++        },
++        "held_out_alternatives": {},
++        "held_out_by_speed": {
++          "40_80": {
++            "devices": 4,
++            "exact": 0.9281,
++            "mae": 0.0719,
++            "samples": 5787
++          },
++          "5_40": {
++            "devices": 5,
++            "exact": 0.9207,
++            "mae": 0.0793,
++            "samples": 6134
++          },
++          "80_150": null
++        },
++        "held_out_common_domain": {},
++        "held_out_same_device": {
++          "devices": 5,
++          "exact": 0.9282,
++          "mae": 0.0718,
++          "samples": 11921
++        },
++        "median_offset": 0.948,
++        "name": "hypothesis_1",
++        "steady_only_devices": 0,
++        "support": [
++          5,
++          6,
++          6,
++          6,
++          5,
++          4,
++          2,
++          2,
++          3,
++          3,
++          2
++        ],
++        "wheel": [
++          10,
++          20,
++          30,
++          40,
++          50,
++          60,
++          70,
++          80,
++          90,
++          100,
++          110
++        ]
++      }
++    ],
++    "KIA_EV6": [
++      {
++        "cluster": [
++          10.504,
++          20.97,
++          31.456,
++          41.545,
++          51.514,
++          61.444,
++          71.446,
++          81.511,
++          91.455,
++          101.601,
++          111.93
++        ],
++        "delay_ms_devices": {
++          "260": 2,
++          "265": 4,
++          "275": 1,
++          "280": 1,
++          "285": 1
++        },
++        "devices": 12,
++        "distance_unit_devices": {
++          "1": 12
++        },
++        "held_out_alternatives": {},
++        "held_out_by_speed": {
++          "40_80": {
++            "devices": 6,
++            "exact": 0.9526,
++            "mae": 0.0474,
++            "samples": 11093
++          },
++          "5_40": {
++            "devices": 8,
++            "exact": 0.9135,
++            "mae": 0.0865,
++            "samples": 6367
++          },
++          "80_150": {
++            "devices": 1,
++            "exact": 0.7892,
++            "mae": 0.2108,
++            "samples": 1129
++          }
++        },
++        "held_out_common_domain": {},
++        "held_out_same_device": {
++          "devices": 9,
++          "exact": 0.9188,
++          "mae": 0.0812,
++          "samples": 18589
++        },
++        "median_offset": 1.484,
++        "name": "hypothesis_1",
++        "steady_only_devices": 3,
++        "support": [
++          7,
++          6,
++          7,
++          8,
++          8,
++          8,
++          7,
++          5,
++          2,
++          3,
++          3
++        ],
++        "wheel": [
++          10,
++          20,
++          30,
++          40,
++          50,
++          60,
++          70,
++          80,
++          90,
++          100,
++          110
++        ]
++      }
++    ],
++    "RIVIAN_R1": [
++      {
++        "cluster": [
++          50.489,
++          97.779
++        ],
++        "name": "public-mph-observation-v1",
++        "quantum": 1.609344,
++        "wheel": [
++          48.31,
++          95.6
++        ]
++      }
++    ]
++  },
++  "purpose": "training_only",
++  "schema": 1
++}
+diff --git a/openpilot/selfdrive/locationd/speed_data/priors.py b/openpilot/selfdrive/locationd/speed_data/priors.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..367598bf0151cdee16d570c0fc57f096403668a5
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/priors.py
+@@ -0,0 +1,198 @@
++"""Generate training-only speed hypotheses from anonymized CAN extracts.
++
++Usage: python -m openpilot.selfdrive.locationd.speed_data.priors DATA_DIRECTORY OUTPUT_JSON
++First routes determine groups and curves. Distinct R2 routes measure generalization.
++Delay is estimated per first route. Routes with insufficient dynamic evidence
++use only near-steady observations, with no inferred delay. Unit flags are descriptive.
++"""
++import argparse
++import json
++from pathlib import Path
++
++import numpy as np
++
++from openpilot.selfdrive.locationd.speed_data.evaluate import lag
++
++PLATFORMS = ("HYUNDAI_IONIQ_5", "KIA_EV6", "HYUNDAI_IONIQ_6", "GENESIS_GV60_EV_1ST_GEN")
++MIN_GROUP = 3
++MIN_GAP = 1.25
++
++
++def align(data, delay):
++  tw, tc = data["tw"], data["tc"]
++  if len(tw) < 2 or len(tc) < 2:
++    return np.array([]), np.array([]), np.array([])
++  t = tc - (delay or 0) / 1000
++  i = np.clip(np.searchsorted(tw, t), 1, len(tw) - 1)
++  x = np.interp(t, tw, data["wheel"])
++  y = data["cluster"].astype(float)
++  acceleration = (np.interp(t + .25, tw, data["wheel"]) - np.interp(t - .25, tw, data["wheel"])) / 1.8
++  valid = (t > tw[0] + .3) & (t < tw[-1] - .3) & (tw[i] - tw[i-1] < .05)
++  valid &= (x >= 5) & (x <= 150) & (y < 255)
++  if delay is None:
++    valid &= abs(acceleration) <= .35
++  if "wheels" in data:
++    valid &= np.ptp(data["wheels"][i], axis=1) < 3
++  return x[valid], y[valid], acceleration[valid]
++
++
++def signature(row):
++  x, y, acceleration = row
++  # Equal weight per speed band, using near-steady motion to reduce lag effects.
++  offsets = []
++  for speed in range(20, 151, 10):
++    mask = (abs(x - speed) < 5) & (abs(acceleration) < 1.5)
++    if mask.sum() >= 20:
++      offsets.append(float(np.median(y[mask] - x[mask])))
++  return float(np.median(offsets)) if offsets else None
++
++
++def partition(signatures):
++  ordered = sorted(signatures, key=lambda device: (signatures[device], device))
++  if len(ordered) < 2 * MIN_GROUP:
++    return [ordered] if ordered else []
++  candidates = [(signatures[ordered[i]] - signatures[ordered[i-1]], i)
++                for i in range(MIN_GROUP, len(ordered) - MIN_GROUP + 1)]
++  gap, i = max(candidates)
++  if gap < MIN_GAP:
++    return [ordered]
++  groups = [ordered[:i], ordered[i:]]
++  # Reject a split if either side has a broad central distribution.
++  if any(np.ptp(np.percentile([signatures[d] for d in group], [10, 90])) > 1.25 for group in groups):
++    return [ordered]
++  return groups
++
++
++def curve(group, rows):
++  points = []
++  for speed in range(10, 151, 10):
++    offsets = []
++    for device in group:
++      x, y, _ = rows[device]
++      mask = abs(x - speed) < 4.5
++      if mask.sum() >= 30:
++        offsets.append(float(np.median(y[mask] - x[mask])))
++    if len(offsets) >= 2:
++      points.append((speed, speed + float(np.median(offsets)), len(offsets)))
++    else:
++      points.append(None)
++  runs = []
++  for point in points:
++    if point is None:
++      if runs and runs[-1]:
++        runs.append([])
++    else:
++      if not runs:
++        runs.append([])
++      runs[-1].append(point)
++  run = max(runs, key=len, default=[])
++  if len(run) < 3:
++    return None
++  wheel = [p[0] for p in run]
++  cluster = np.maximum.accumulate(np.array([p[1] for p in run]) - .1 * np.array(wheel)) + .1 * np.array(wheel)
++  return {"wheel": wheel, "cluster": np.round(cluster, 3).tolist(), "support": [p[2] for p in run]}
++
++
++def score(row, model, bounds=None):
++  x, y, _ = row
++  wheel, cluster = model["wheel"], model["cluster"]
++  low, high = (wheel[0], wheel[-1]) if bounds is None else bounds
++  mask = (x >= low) & (x <= high)
++  if mask.sum() < 100:
++    return None
++  predicted = np.floor(np.interp(x[mask], wheel, cluster) + .5)
++  error = abs(predicted - y[mask])
++  return float(np.mean(error == 0)), float(np.mean(error)), int(len(error))
++
++
++def summarize(scores):
++  if not scores:
++    return None
++  return {"devices": len(scores), "samples": sum(s[2] for s in scores),
++          "exact": round(float(np.mean([s[0] for s in scores])), 4),
++          "mae": round(float(np.mean([s[1] for s in scores])), 4)}
++
++
++def generate(directory):
++  platforms = {}
++  for platform in PLATFORMS:
++    raw_first, raw_second, flags = {}, {}, {}
++    for path in sorted(directory.glob(platform + "_D*.npz")):
++      device = path.stem.removesuffix("_R2")
++      with np.load(path, allow_pickle=False) as data:
++        if path.stem.endswith("_R2"):
++          raw_second[device] = dict(data)
++        else:
++          raw_first[device] = dict(data)
++          values = np.unique(data["distance_unit"])
++          flags[device] = str(int(values[0])) if len(values) == 1 else "mixed"
++    delays = {d: lag(data) for d, data in raw_first.items()}
++    first = {d: align(data, delays[d]) for d, data in raw_first.items()}
++    second = {d: align(data, delays[d]) for d, data in raw_second.items() if d in delays}
++    signatures = {d: signature(row) for d, row in first.items()}
++    signatures = {d: v for d, v in signatures.items() if v is not None}
++    groups = partition(signatures)
++    models = []
++    for i, group in enumerate(groups):
++      model = curve(group, first)
++      if model is None:
++        continue
++      model["name"] = f"hypothesis_{i+1}"
++      model["devices"] = len(group)
++      model["distance_unit_devices"] = {flag: sum(flags[d] == flag for d in group) for flag in sorted({flags[d] for d in group})}
++      model["median_offset"] = round(float(np.median([signatures[d] for d in group])), 3)
++      model["delay_ms_devices"] = {str(delay): sum(delays[d] == delay for d in group)
++                                  for delay in sorted({delays[d] for d in group if delays[d] is not None})}
++      model["steady_only_devices"] = sum(delays[d] is None for d in group)
++      models.append((group, model))
++    output = []
++    for group, model in models:
++      own = [s for d in group if d in second and (s := score(second[d], model)) is not None]
++      alternatives = {}
++      for other_group, other in models:
++        if other_group == group:
++          continue
++        scores = [s for d in group if d in second and (s := score(second[d], other)) is not None]
++        alternatives[other["name"]] = summarize(scores)
++      model["held_out_same_device"] = summarize(own)
++      model["held_out_alternatives"] = alternatives
++      bands = {}
++      for label, low, high in (("5_40", 5, 40), ("40_80", 40, 80), ("80_150", 80, 150)):
++        bounds = (max(low, model["wheel"][0]), min(high, model["wheel"][-1]))
++        if bounds[0] <= bounds[1]:
++          scores = [s for d in group if d in second and (s := score(second[d], model, bounds)) is not None]
++          bands[label] = summarize(scores)
++      model["held_out_by_speed"] = bands
++      comparisons = {}
++      for other_group, other in models:
++        if other_group == group:
++          continue
++        bounds = (max(model["wheel"][0], other["wheel"][0]), min(model["wheel"][-1], other["wheel"][-1]))
++        if bounds[0] > bounds[1]:
++          continue
++        own_scores, other_scores = [], []
++        for device in group:
++          if device not in second:
++            continue
++          own_score = score(second[device], model, bounds)
++          other_score = score(second[device], other, bounds)
++          if own_score is not None and other_score is not None:
++            own_scores.append(own_score)
++            other_scores.append(other_score)
++        comparisons[other["name"]] = {"bounds": bounds, "own": summarize(own_scores), "alternative": summarize(other_scores)}
++      model["held_out_common_domain"] = comparisons
++      output.append(model)
++    platforms[platform] = output
++  return {"schema": 1, "purpose": "training_only", "alignment": "per_device_first_route", "platforms": platforms}
++
++
++def main():
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument("directory", type=Path)
++  parser.add_argument("output", type=Path)
++  args = parser.parse_args()
++  args.output.write_text(json.dumps(generate(args.directory), indent=2, sort_keys=True) + "\n")
++
++
++if __name__ == "__main__":
++  main()
+diff --git a/openpilot/selfdrive/locationd/speed_data/profiles.json b/openpilot/selfdrive/locationd/speed_data/profiles.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e65ed83d8b140572398f6b161010ecb323da963
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/profiles.json
+@@ -0,0 +1,72 @@
++{
++  "schema": 1,
++  "analysis": "raw-can-1",
++  "signals": {
++    "hyundai-canfd-byte8": {
++      "platforms": [
++        "GENESIS_GV60_EV_1ST_GEN",
++        "GENESIS_GV70_1ST_GEN",
++        "GENESIS_GV70_ELECTRIFIED_1ST_GEN",
++        "GENESIS_GV80",
++        "HYUNDAI_IONIQ_5",
++        "HYUNDAI_IONIQ_6",
++        "HYUNDAI_KONA_EV_2ND_GEN",
++        "HYUNDAI_SANTA_CRUZ_1ST_GEN",
++        "HYUNDAI_STARIA_4TH_GEN",
++        "HYUNDAI_TUCSON_4TH_GEN",
++        "KIA_CARNIVAL_4TH_GEN",
++        "KIA_EV6",
++        "KIA_NIRO_EV_2ND_GEN",
++        "KIA_NIRO_HEV_2ND_GEN",
++        "KIA_SORENTO_4TH_GEN",
++        "KIA_SORENTO_HEV_4TH_GEN",
++        "KIA_SPORTAGE_5TH_GEN"
++      ],
++      "identity_verified": true,
++      "wheel": "ECAN 0xA0 64,80,96,112|14LE 1/32 km/h",
++      "cluster": "ECAN 0x1AA CLU_SPEED (BYTE8) 64|8 LE, 1 km/h"
++    },
++    "honda-accord": {
++      "platforms": [
++        "HONDA_ACCORD"
++      ],
++      "identity_verified": true,
++      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
++      "cluster": "PT 777 ROUGH_CAR_SPEED_2, IMPERIAL_UNIT, opendbc 1ed5c23 carstate.py"
++    },
++    "honda-bosch": {
++      "platforms": [
++        "HONDA_CIVIC_BOSCH",
++        "HONDA_CIVIC_2022",
++        "HONDA_CRV_5G"
++      ],
++      "identity_verified": true,
++      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
++      "cluster": "PT 777 ROUGH_CAR_SPEED_2 and IMPERIAL_UNIT"
++    },
++    "hyundai-can": {
++      "platforms": [
++        "HYUNDAI_SONATA"
++      ],
++      "identity_verified": true,
++      "wheel": "PT 902 WHL_SPD11 1/32 km/h",
++      "cluster": "PT 1322 CLU15 with CLU11 unit conversion"
++    },
++    "vw-mqb": {
++      "platforms": [
++        "VOLKSWAGEN_GOLF_MK7"
++      ],
++      "identity_verified": true,
++      "wheel": "PT 178 ESP_19 0.0075 km/h",
++      "cluster": "PT 779 Kombi_01 0.32 km/h"
++    },
++    "rivian": {
++      "platforms": [
++        "RIVIAN_R1"
++      ],
++      "identity_verified": true,
++      "wheel": "PT 520 ESP_Status fused vehicle speed 0.01 km/h",
++      "cluster": "ADAS 1265 Cluster with Cluster_Unit"
++    }
++  }
++}
+diff --git a/openpilot/selfdrive/locationd/speed_data/replay.py b/openpilot/selfdrive/locationd/speed_data/replay.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..33e576631569b1e8409ee8a5a34ae0e939204d5b
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/replay.py
+@@ -0,0 +1,76 @@
++"""Replay independent trips through the bounded learner, never writing vehicle parameters."""
++import argparse
++import json
++import resource
++import sys
++import tempfile
++import time
++from collections import Counter
++from pathlib import Path
++
++import numpy as np
++
++from openpilot.selfdrive.locationd.speed_data.evaluate import quantum, align
++from openpilot.selfdrive.locationd.speed_data.learner import Learner
++
++
++def replay(directory: Path, extra: Path):
++  metrics = Counter()
++  seeds = Counter()
++  errors = []
++  cpu = 0.
++  elapsed = 0.
++  for first in sorted(directory.glob("*_D[0-9][0-9][0-9].npz")):
++    platform = first.stem.rsplit('_D', 1)[0]
++    paths = [first, *sorted(directory.glob(first.stem+"_R*.npz")), *sorted(extra.glob(first.stem+"_R*.npz"))]
++    with tempfile.TemporaryDirectory() as cache:
++      path = Path(cache)/"speedd"
++      metrics['devices'] += 1
++      metrics['devices_three_or_more'] += int(len(paths) >= 3)
++      for index, route in enumerate(paths):
++        with np.load(route, allow_pickle=False) as arrays:
++          data = dict(arrays)
++        metrics['routes'] += 1
++        metrics['raw_wheels'] += len(data['tw'])
++        metrics['raw_cluster'] += len(data['tc'])
++        learner = Learner(platform, str(index), quantum=quantum(data))
++        learner.restore(path)
++        if learner.independent:
++          metrics['independent_trials'] += 1
++        if learner.candidate and learner.lags:
++          # Compare only within existing knots, before updating on the next route.
++          x, y, *_ = align(data, np.median(learner.lags))
++          use = (x >= learner.candidate.wheel[0]) & (x <= learner.candidate.wheel[-1])
++          if use.sum() >= 100:
++            q = learner.quantum
++            pred = np.interp(x[use], learner.candidate.wheel, learner.candidate.cluster)
++            diff = np.abs(np.floor(pred/q + .5) * q-y[use])
++            errors.append((float((diff < 1e-6).mean()), float(diff.mean()), float(diff.max()), int(use.sum())))
++        elapsed += float(data["tc"][-1]-data["tc"][0])
++        x = np.interp(data["tc"], data["tw"], data["wheel"])
++        t0 = time.process_time()
++        for t, v, z in zip(data['tc'], x, data['cluster'], strict=True):
++          learner.observe(float(t), float(v), float(z))
++        cpu += time.process_time() - t0
++        learner.save(path, 1000)
++        if learner.initialized:
++          seeds[platform + "/" + learner.seed] += 1
++        metrics['candidate_trips'] += int(learner.candidate is not None)
++        metrics['qualified_trips'] += int(learner.qualified)
++        if learner.qualified:
++          metrics['qualified_'+platform] += 1
++        metrics['shift_trips'] += int(learner.shifted)
++  rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
++  return {"metrics": metrics, "initializations": seeds, "elapsed_s": elapsed, "learner_cpu_s": cpu, "rss_bytes": rss if sys.platform=="darwin" else rss*1024,
++              "held_out_trips": len(errors), "held_out_samples": sum(row[3] for row in errors),
++              "held_out_exact": float(np.mean([row[0] for row in errors])) if errors else None,
++              "held_out_mae": float(np.mean([row[1] for row in errors])) if errors else None,
++              "held_out_max": max((row[2] for row in errors), default=None)}
++
++
++if __name__ == "__main__":
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument('directory', type=Path)
++  parser.add_argument('extra', type=Path)
++  args = parser.parse_args()
++  print(json.dumps(replay(args.directory, args.extra), indent=2, sort_keys=True))
+diff --git a/openpilot/selfdrive/locationd/speed_data/validation/__init__.py b/openpilot/selfdrive/locationd/speed_data/validation/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/openpilot/selfdrive/locationd/speed_data/validation/replay_observer.py b/openpilot/selfdrive/locationd/speed_data/validation/replay_observer.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..43c2082da865d5ff21414932923f613684f4a896
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/validation/replay_observer.py
+@@ -0,0 +1,149 @@
++"""Replay public CAN into the actual Observer and Learner; no carState available.
++
++CAN validity is optimistic. No display approval, ECU identity, or driving-state
++eligibility is inferred. No raw data or identifiers are saved.
++"""
++import argparse
++import concurrent.futures
++import json
++import random
++import urllib.request
++from collections import Counter
++from pathlib import Path
++
++import capnp
++import numpy as np
++import zstandard
++from opendbc.narupilot.cluster import HYUNDAI_CAN, RIVIAN, quantum
++from openpilot.selfdrive.locationd.speedd import Observer, LAYOUTS as OBSERVER_LAYOUTS
++from openpilot.selfdrive.locationd.speed_data import OBSERVE, supported
++from openpilot.selfdrive.locationd.speed_data.learner import Learner
++from openpilot.selfdrive.locationd.speed_data.validation.verify_inputs import LAYOUTS
++
++BUSES = {"HYUNDAI_SONATA": 0, "HONDA_CIVIC_BOSCH": 1, "HONDA_CIVIC_2022": 0,
++         "HONDA_CRV_5G": 1, "RIVIAN_R1_GEN1": 0, "VOLKSWAGEN_GOLF_MK7": 0}
++
++
++class CountObserver(Observer):
++  def __init__(self, learner, bus):
++    super().__init__(learner, bus)
++    self.invalidations = 0
++
++  def invalidate(self):
++    self.invalidations += 1
++    super().invalidate()
++
++
++def replay(raw, schema, platform):
++  if platform not in BUSES:
++    return {"supported": False, "reason": "layout or bus not verified"}
++  vehicle = "RIVIAN_R1" if platform == "RIVIAN_R1_GEN1" else platform
++  layout = OBSERVER_LAYOUTS.get(OBSERVE.get(vehicle))
++  if layout is None:
++    return {"supported": False, "reason": "no product profile"}
++  bus = BUSES[platform]
++  unit_bus = 1 if layout == RIVIAN else bus
++  observer = learner = None
++  counts = Counter()
++  errors = []
++  last_sample = -1.
++  last_cluster = -1.
++  for event in schema.Event.read_multiple_bytes(raw, traversal_limit_in_words=2**28):
++    try:
++      if event.which() != "can":
++        continue
++    except capnp.KjException:
++      continue
++    t = int(event.logMonoTime) * 1e-9
++    if observer is None:
++      step = quantum(layout, b"") if layout.unit is None else None
++      if layout.unit is not None:
++        for f in event.can:
++          if f.src == unit_bus and f.address == layout.unit:
++            step = quantum(layout, bytes(f.dat))
++            if step is not None:
++              break
++      if step is None:
++        continue
++      learner = Learner(vehicle, "offline", quantum=step)
++      observer = CountObserver(learner, bus)
++    observer.receive(event)
++    if t - last_sample < .05:
++      continue
++    last_sample = t
++    counts["ticks"] += 1
++    wheel, cluster = observer.last.get(layout.wheel), observer.last.get(layout.cluster)
++    if not event.valid:
++      counts["invalid_event"] += 1
++    elif not wheel or not cluster:
++      counts["missing_pair"] += 1
++    elif not 0 <= t-wheel[0] < .08:
++      counts["stale_wheel"] += 1
++    elif not 0 <= t-cluster[0] < layout.max_age:
++      counts["stale_cluster"] += 1
++    elif layout == HYUNDAI_CAN and not 0 <= t-observer.unit_at < .15:
++      counts["stale_unit"] += 1
++    y, _ = observer.sample(t, bool(event.valid), False)
++    if y is not None:
++      assert wheel is not None and cluster is not None
++      counts["accepted_ticks"] += 1
++      errors.append((wheel[2], y*observer.learner.quantum))
++      if cluster[0] != last_cluster:
++        counts["distinct_cluster_samples"] += 1
++        last_cluster = cluster[0]
++  if observer is None:
++    return {"supported": False, "reason": "unit not observed"}
++  assert learner is not None
++  counts["invalidations"] = observer.invalidations
++  result = {"supported_profile": supported(vehicle), "quantum": learner.quantum, "bus": bus,
++            "cluster_bus": observer.cluster_bus, "counts": dict(counts), "learner_samples_in_window": len(learner.window),
++            "learner_validated": learner.qualified, "learner_validation_count": learner.count,
++            "approved": False}
++  if errors:
++    x, y = np.array(errors).T
++    result.update({"accepted_range_kph": [round(float(x.min()), 2), round(float(x.max()), 2)],
++                   "accepted_mae_kph": round(float(np.mean(abs(x-y))), 3)})
++  return result
++
++
++def main():
++  p = argparse.ArgumentParser()
++  p.add_argument("--database", required=True)
++  p.add_argument("--output", default="observer-replay.json")
++  a = p.parse_args()
++  root = Path(__import__("opendbc").__file__).parent / "car"
++  schema = capnp.load(str(root / "rlog.capnp"), imports=[str(root)])
++  db = json.loads(Path(a.database).read_text())
++  jobs, rng = [], random.Random(20261219)
++  for platform in LAYOUTS:
++    groups = {}
++    for route in sorted(db.get(platform, [])):
++      groups.setdefault(route.split("/")[0], []).append(route)
++    devices = sorted(groups)
++    rng.shuffle(devices)
++    for i, device in enumerate(devices[:4]):
++      jobs.append((platform, i, rng.choice(groups[device])))
++  def fetch(job):
++    platform, i, route = job
++    if platform not in BUSES:
++      return platform, i, {"supported": False, "reason": "layout or bus not verified"}
++    url = ("https://huggingface.co/datasets/commaai/commaCarSegments/resolve/main/segments/"
++           + route.removesuffix("/s") + "/rlog.zst")
++    try:
++      with urllib.request.urlopen(url, timeout=60) as response:
++        compressed = response.read()
++      with zstandard.ZstdDecompressor().stream_reader(compressed) as reader:
++        raw = reader.read()
++      return platform, i, replay(raw, schema, platform)
++    except Exception as exc:
++      return platform, i, {"error": type(exc).__name__}
++  results = {}
++  with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
++    for platform, i, result in pool.map(fetch, jobs):
++      results.setdefault(platform, []).append(result)
++      print(platform, i, result, flush=True)
++  Path(a.output).write_text(json.dumps(results, indent=2) + "\n")
++
++
++if __name__ == "__main__":
++  main()
+diff --git a/openpilot/selfdrive/locationd/speed_data/validation/verify_inputs.py b/openpilot/selfdrive/locationd/speed_data/validation/verify_inputs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1163a07373acf85b8c310bd2254c52971253fb36
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speed_data/validation/verify_inputs.py
+@@ -0,0 +1,161 @@
++"""Verify actual product observation and quantum functions against public CAN logs.
++
++No raw logs or identifiers are persisted. Run with the product repository on PYTHONPATH.
++"""
++import argparse
++import concurrent.futures
++import json
++import random
++import urllib.request
++from pathlib import Path
++
++import capnp
++import numpy as np
++import zstandard
++from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, MQB, RIVIAN, observation, quantum
++
++LAYOUTS = {
++  "HYUNDAI_SONATA": HYUNDAI_CAN, "KIA_SORENTO": HYUNDAI_CAN,
++  "HONDA_CIVIC_BOSCH": HONDA, "HONDA_CIVIC_2022": HONDA, "HONDA_CRV_5G": HONDA,
++  "RIVIAN_R1_GEN1": RIVIAN, "VOLKSWAGEN_GOLF_MK7": MQB, "TOYOTA_RAV4_TSS2": None,
++}
++
++
++def verify(raw, event, platform):
++  layout = LAYOUTS[platform]
++  if layout is None:
++    return {"eligible": False, "reason": "no independent cluster layout"}
++  frames = []
++  for e in event.read_multiple_bytes(raw, traversal_limit_in_words=2**28):
++    try:
++      kind = e.which()
++    except capnp.KjException:
++      continue
++    if kind != "can":
++      continue
++    t = int(e.logMonoTime) * 1e-9
++    for f in e.can:
++      addr, bus = int(f.address), int(f.src)
++      if bus >= 8 or addr not in (layout.wheel, layout.cluster, layout.unit):
++        continue
++      frames.append((t, addr, bus, bytes(f.dat)))
++  units, wheels, clusters = {}, {}, {}
++  rejected = 0
++  for t, addr, bus, data in frames:
++    if addr == layout.unit:
++      q = quantum(layout, data)
++      if q is not None:
++        units[bus] = q
++      elif addr != layout.wheel:
++        rejected += 1
++      if addr != layout.cluster:
++        continue
++    if addr == layout.wheel:
++      q = units.get(bus, .32 if layout == MQB else 1.)
++      row = observation(layout, addr, data, q, sorento=platform == "KIA_SORENTO")
++      if row is not None:
++        wheels.setdefault(bus, []).append((t, *row))
++      else:
++        rejected += 1
++    elif addr == layout.cluster:
++      q = units.get(bus, .32 if layout == MQB else 1.)
++      if layout == RIVIAN and bus not in units and units:
++        q = next(iter(units.values()))
++      row = observation(layout, addr, data, q, sorento=platform == "KIA_SORENTO")
++      if row is not None:
++        clusters.setdefault(bus, []).append((t, row[0] * q, row[1], row[2]))
++      else:
++        rejected += 1
++  if not wheels or not clusters:
++    return {"eligible": False, "reason": "no accepted pair", "rejected": rejected}
++  if layout == MQB:
++    if 0 not in wheels or 0 not in clusters:
++      return {"eligible": False, "reason": "missing required bus 0", "rejected": rejected}
++    wb = cb = 0
++  else:
++    wb = max(wheels, key=lambda b: len(wheels[b]))
++    cb = max(clusters, key=lambda b: len(clusters[b]))
++  w, c = np.array(wheels[wb]), np.array(clusters[cb])
++  if len(w) < 100 or len(c) < 100:
++    return {"eligible": False, "reason": "insufficient frames", "rejected": rejected}
++  mask = (c[:, 0] > w[0, 0] + 1) & (c[:, 0] < w[-1, 0] - 1)
++  t = c[mask, 0]
++  x = np.interp(t, w[:, 0], w[:, 1])
++  y = c[mask, 1]
++  active = (x >= 10) & (x <= 150)
++  x, y = x[active], y[active]
++  if len(x) < 50:
++    return {"eligible": False, "reason": "insufficient active samples", "rejected": rejected}
++  def counter_stats(a):
++    a = a[a[:, 3] > 0]
++    if len(a) < 2:
++      return None
++    return round(float(np.mean((np.diff(a[:, 2]) % a[1:, 3]) == 1)), 4)
++  return {"eligible": False, "reason": "offline observation only; no ECU identity or independent display validation",
++          "wheel_bus": wb, "cluster_bus": cb, "unit_bus_values": sorted(set(units.values())),
++          "unit_observed_on_cluster_bus": cb in units,
++          "wheel_frames": len(w), "cluster_frames": len(c), "rejected": rejected,
++          "wheel_counter_step_fraction": counter_stats(w), "cluster_counter_step_fraction": counter_stats(c),
++          "cluster_interval_ms_p50_p95": np.round(np.percentile(np.diff(c[:, 0])*1000, [50, 95]), 2).tolist(),
++          "wheel_interval_ms_p50_p95": np.round(np.percentile(np.diff(w[:, 0])*1000, [50, 95]), 2).tolist(),
++          "active": len(x), "cluster_to_wheel_ratio_median": round(float(np.median(y/x)), 4),
++          "zero_wheel_samples": int(np.sum(w[:, 1] == 0)),
++          "zero_cluster_samples": int(np.sum(c[:, 1] == 0)),
++          "median_offset_kph": round(float(np.median(y-x)), 3),
++          "baseline_mae_kph": round(float(np.mean(abs(y-x))), 3), "_xy": np.column_stack((x, y))}
++
++
++def main():
++  p = argparse.ArgumentParser()
++  p.add_argument("--database", required=True)
++  p.add_argument("--output", default="product-verification.json")
++  a = p.parse_args()
++  root = Path(__import__("opendbc").__file__).parent / "car"
++  schema = capnp.load(str(root / "rlog.capnp"), imports=[str(root)])
++  db = json.loads(Path(a.database).read_text())
++  jobs, rng = [], random.Random(20261219)
++  for platform in LAYOUTS:
++    groups = {}
++    for route in sorted(db.get(platform, [])):
++      groups.setdefault(route.split("/")[0], []).append(route)
++    devices = sorted(groups)
++    rng.shuffle(devices)
++    for i, device in enumerate(devices[:4]):
++      jobs.append((platform, i, rng.choice(groups[device])))
++  def fetch(job):
++    platform, i, route = job
++    url = ("https://huggingface.co/datasets/commaai/commaCarSegments/resolve/main/segments/"
++           + route.removesuffix("/s") + "/rlog.zst")
++    try:
++      with urllib.request.urlopen(url, timeout=60) as r:
++        compressed = r.read()
++      with zstandard.ZstdDecompressor().stream_reader(compressed) as r:
++        raw = r.read()
++      return platform, i, verify(raw, schema.Event, platform)
++    except Exception as e:
++      return platform, i, {"eligible": False, "error": type(e).__name__}
++  results = {}
++  with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
++    for platform, _i, result in pool.map(fetch, jobs):
++      results.setdefault(platform, []).append(result)
++  priors = {}
++  for platform, rows in results.items():
++    data = [row.pop("_xy", None) for row in rows]
++    usable = [x for x in data if x is not None]
++    if len(usable) < 3:
++      continue
++    train, heldout = usable[:-1], usable[-1]
++    offset = float(np.median([np.median(x[:, 1]-x[:, 0]) for x in train]))
++    x, y = heldout.T
++    priors[platform] = {"train_devices": len(train), "heldout_samples": len(x),
++                        "train_range_kph": [round(float(min(x[:, 0].min() for x in train)), 2),
++                                            round(float(max(x[:, 0].max() for x in train)), 2)],
++                        "heldout_range_kph": [round(float(x.min()), 2), round(float(x.max()), 2)],
++                        "offset_kph": round(offset, 3), "baseline_mae": round(float(np.mean(abs(x-y))), 3),
++                        "prior_mae": round(float(np.mean(abs(x+offset-y))), 3), "approved": False}
++  Path(a.output).write_text(json.dumps({"devices": results, "priors": priors}, indent=2) + "\n")
++  print(json.dumps(priors, indent=2))
++
++
++if __name__ == "__main__":
++  main()
+diff --git a/openpilot/selfdrive/locationd/speedd.py b/openpilot/selfdrive/locationd/speedd.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..01c9b5c247beaa8c53fbd06b164dc82db31f2faa
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/speedd.py
+@@ -0,0 +1,207 @@
++"""Optional read-only CAN observer. No control subscribers or actuator messages."""
++from collections import deque
++import hashlib
++import math
++import os
++from pathlib import Path
++import time
++
++from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, HYUNDAI_FD, MQB, RIVIAN, observation, quantum
++from opendbc.narupilot.speed import decode as decode
++from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
++from openpilot.selfdrive.locationd.speed_data.learner import Learner
++
++
++def cache_path(root: Path, platform: str, vin: str) -> Path | None:
++  if len(vin) != 17 or not vin.isalnum() or len(set(vin)) < 3:
++    return None
++  return root / (hashlib.sha256((platform + "\0" + vin).encode()).hexdigest() + ".json")
++
++
++def eligible(cs):
++  return (cs.canValid and str(cs.gearShifter) == 'drive' and not cs.standstill and not cs.espActive
++          and not cs.brakePressed and math.isfinite(cs.aEgo) and abs(cs.aEgo) < 3.5)
++
++
++LAYOUTS = {"honda-accord": HONDA, "honda-bosch": HONDA, "hyundai-canfd-byte8": HYUNDAI_FD,
++           "hyundai-can": HYUNDAI_CAN, "vw-mqb": MQB, "rivian": RIVIAN}
++
++
++class Observer:
++  def __init__(self, learner: Learner, bus: int):
++    self.learner = learner
++    self.bus = bus
++    self.layout = LAYOUTS[OBSERVE[learner.platform]]
++    self.pair = (self.layout.wheel, self.layout.cluster)
++    self.cluster_bus = 1 if self.layout == RIVIAN else bus
++    self.unit_at = -1.
++    self.wheels: deque[tuple[float, float]] = deque(maxlen=20)
++    self.consumed = -1.
++    self.last: dict[int, tuple[float, int, float]] = {}
++
++  def invalidate(self):
++    self.unit_at = -1.
++    self.wheels.clear()
++    self.last.clear()
++    self.learner.interrupt()
++
++  def receive(self, event):
++    if not event.valid:
++      self.invalidate()
++      return
++    for frame in event.can:
++      address = frame.address
++      if address not in (*self.pair, self.layout.unit):
++        continue
++      if frame.src != (self.bus if address == self.layout.wheel else self.cluster_bus):
++        continue
++      t = event.logMonoTime * 1e-9
++      if address == self.layout.unit:
++        if quantum(self.layout, frame.dat) != self.learner.quantum or t < self.unit_at:
++          self.invalidate()
++          continue
++        self.unit_at = t
++        if address != self.layout.cluster:
++          continue
++      row = observation(self.layout, address, frame.dat, self.learner.quantum)
++      if row is None:
++        self.invalidate()
++        continue
++      number, counter, modulus = row
++      prev = self.last.get(address)
++      limit = .23 if self.layout == HYUNDAI_CAN and address == self.layout.cluster else .15
++      if prev and (not 0 <= t-prev[0] <= limit or (modulus and (counter-prev[1]) % modulus != 1)):
++        self.invalidate()
++        continue
++      self.last[address] = (t, counter, number)
++      if address == self.pair[0]:
++        self.wheels.append((t, number))
++
++  def sample(self, now, valid, requested):
++    wheel = self.last.get(self.pair[0])
++    cluster = self.last.get(self.pair[1])
++    if (not valid or not wheel or not cluster or not 0 <= now-wheel[0] < .08
++        or not 0 <= now-cluster[0] < self.layout.max_age
++        or (self.layout == HYUNDAI_CAN and not 0 <= now-self.unit_at < .15)):
++      self.learner.interrupt()
++      return None, None
++    x, y = wheel[2], int(cluster[2])
++    # A 10 Hz cluster sample can span several 20 Hz display ticks.
++    if cluster[0] > self.consumed:
++      nearest = min(self.wheels, key=lambda item: abs(item[0]-cluster[0]), default=(wheel[0], x))
++      if abs(nearest[0]-cluster[0]) <= .03:
++        self.learner.observe(cluster[0], nearest[1], y*self.learner.quantum)
++        self.consumed = cluster[0]
++    # Display uses the current wheel sample, never the historical alignment buffer.
++    display = self.learner.display(x, y*self.learner.quantum) if requested else None
++    return y, display
++
++
++def main():
++  from opendbc.narupilot.cluster import hyundai_fd_bus
++  from opendbc.car.structs import car
++  from openpilot.cereal import messaging
++  from openpilot.common.hardware import PC
++  from openpilot.common.hardware.hw import Paths
++  from openpilot.common.params import Params
++
++  parent = os.getppid()
++  params = Params()
++  raw = params.get("CarParams")
++  if not raw:
++    return
++  with car.CarParams.from_bytes(raw) as cp:
++    platform = observation_platform(cp)
++    layout = LAYOUTS.get(OBSERVE.get(platform, ""))
++    if layout is None:
++      return
++    if layout == HONDA:
++      from opendbc.car.honda.hondacan import CanBus as HondaBus
++      bus = HondaBus(cp).pt
++    elif layout == MQB:
++      from opendbc.car.volkswagen.values import CanBus as VWBus
++      bus = VWBus(cp).pt
++    elif layout in (HYUNDAI_CAN, RIVIAN):
++      bus = 0
++    else:
++      bus = hyundai_fd_bus(cp)
++      if bus is None:
++        return
++    cache = cache_path(Path(Paths.comma_home() if PC else "/data") / "speedd", platform, cp.carVin)
++  sm = messaging.SubMaster(['carState', 'deviceState'], poll='carState')
++  sock = messaging.sub_sock('can')
++  pm = messaging.PubMaster(['speedStateSP'])
++  start = time.monotonic()
++  while not sm.seen['deviceState'] and time.monotonic()-start < 3:
++    sm.update(100)
++  drive = sm['deviceState'].startedMonoTime
++  if not drive or not sm['deviceState'].started:
++    return
++  step = quantum(layout, b"")
++  if layout.unit is not None:
++    unit_bus = 1 if layout == RIVIAN else bus
++    deadline = time.monotonic() + 2
++    while time.monotonic() < deadline:
++      readings = [quantum(layout, f.dat) for e in messaging.drain_sock(sock) if e.valid for f in e.can
++                  if f.src == unit_bus and f.address == layout.unit]
++      if readings and readings[-1] is not None:
++        step = readings[-1]
++        break
++      time.sleep(.02)
++  if step is None:
++    return
++  if cache:
++    cache = cache.with_name(f"{cache.stem}-{'mph' if step > 1 else 'kph'}.json")
++  learner = Learner(platform, str(drive), quantum=step)
++  if cache:
++    learner.restore(cache)
++  observer = Observer(learner, bus)
++  publish = 0.
++  requested = False
++  last_read = -1.
++  try:
++    while os.getppid() == parent and sm['deviceState'].started and sm['deviceState'].startedMonoTime == drive:
++      sm.update(100)
++      for event in messaging.drain_sock(sock):
++        observer.receive(event)
++      now = time.monotonic()
++      if not sm.alive['deviceState'] and now-start > 6:
++        return
++      if now < publish:
++        continue
++      publish = now + .045
++      if now-last_read > .5:
++        requested = params.get("SpeedSource", return_default=True) == 1
++        last_read = now
++      valid = sm.all_checks(['carState','deviceState']) and eligible(sm['carState'])
++      raw_speed, display = observer.sample(now, valid, requested and cache is not None)
++      msg = messaging.new_message('speedStateSP', valid=True)
++      state = msg.speedStateSP
++      state.platform = platform
++      # The UI can record a preference without a VIN. Never persist or apply
++      # personalized data without the vehicle-specific cache identity.
++      state.supported = supported(platform)
++      state.active = display is not None
++      state.clusterSpeed = (display or 0.) / 3.6
++      state.observed = raw_speed is not None
++      state.rawByte = (raw_speed or 0) if layout != MQB else 0
++      state.rawCode = raw_speed or 0
++      state.coverage = learner.coverage
++      state.progress = learner.progress
++      state.samples = learner.count
++      state.validated = learner.qualified
++      state.matchRate = learner.matches/max(1, learner.count)
++      state.meanError = learner.total/max(1, learner.count)
++      state.maxError = learner.worst * learner.quantum
++      state.trips = len(learner.trips)
++      state.shifted = learner.shifted
++      pm.send('speedStateSP', msg)
++      if cache:
++        learner.save(cache, now)
++  finally:
++    if cache:
++      learner.save(cache, time.monotonic(), closing=True)
++
++
++if __name__ == '__main__':
++  main()
+diff --git a/openpilot/selfdrive/locationd/test/test_speed_cruise.py b/openpilot/selfdrive/locationd/test/test_speed_cruise.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f382d6068aa9842b509a19770654ae8e14c08f3
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/test/test_speed_cruise.py
+@@ -0,0 +1,171 @@
++"""Offline shadow model. Values are hypothetical kph targets, never commands.
++
++The curve maps raw speed to displayed speed. Stored targets stay in raw units;
++display requests and display limits are inverted only at the input boundary.
++"""
++import math
++
++import unittest
++from openpilot.common.parameterized import parameterized
++
++from openpilot.selfdrive.locationd.speed_data import Curve
++
++
++class CruiseShadow:
++  """Small state model for checking conversions without vehicle interfaces."""
++
++  def __init__(self, curve):
++    self.curve = curve
++    self.saved_raw = None
++    self.active = False
++
++  def set_display(self, display_kph):
++    raw = self.curve.inverse(display_kph) if math.isfinite(display_kph) else None
++    if raw is None or not math.isfinite(raw) or self.curve.forward(raw) is None:
++      self.active = False
++      self.saved_raw = None
++      return False
++    self.saved_raw = raw
++    self.active = True
++    return True
++
++  def adjust_display(self, delta_kph):
++    if self.saved_raw is None or not self.active:
++      return False
++    display = self.curve.forward(self.saved_raw)
++    if display is None or not math.isfinite(delta_kph):
++      self.active = False
++      return False
++    return self.set_display(display + delta_kph)
++
++  def resume(self):
++    self.active = self.saved_raw is not None and self.curve.forward(self.saved_raw) is not None
++    return self.active
++
++  def switch_curve(self, curve):
++    self.curve = curve
++    if self.saved_raw is not None and curve.forward(self.saved_raw) is None:
++      self.active = False
++
++  def standstill(self):
++    # Restart requires an explicit resume in this shadow model.
++    self.active = False
++
++  def target(self, *, stock_scc=False, override=False, standstill=False,
++             display_limit=None, lead_raw_ceiling=None):
++    if stock_scc:
++      self.active = False
++      self.saved_raw = None
++      return None
++    if standstill:
++      self.standstill()
++      return None
++    if override or not self.active or self.saved_raw is None:
++      return None
++    if self.curve.forward(self.saved_raw) is None:
++      return None
++    ceilings = [self.saved_raw]
++    if display_limit is not None:
++      if not math.isfinite(display_limit):
++        return None
++      raw_limit = self.curve.inverse(display_limit)
++      if raw_limit is None or not math.isfinite(raw_limit):
++        return None
++      ceilings.append(raw_limit)
++    if lead_raw_ceiling is not None:
++      if not math.isfinite(lead_raw_ceiling) or lead_raw_ceiling < 0:
++        return None
++      ceilings.append(lead_raw_ceiling)
++    return min(ceilings)
++
++
++def evaluate_raw_samples(curve, samples):
++  """Check numerical round trips only; samples do not establish calibration truth."""
++  accepted = rejected = 0
++  max_error = 0.
++  for raw in samples:
++    raw = float(raw)
++    display = curve.forward(raw) if math.isfinite(raw) else None
++    back = curve.inverse(display) if display is not None else None
++    if back is None or not math.isfinite(back):
++      rejected += 1
++      continue
++    accepted += 1
++    max_error = max(max_error, abs(back - raw))
++  return accepted, rejected, max_error
++
++
++class TestSpeedCruise(unittest.TestCase):
++  def setUp(self):
++    self.curve = Curve((0., 20., 40., 80.), (0., 22., 43., 83.))
++
++  def test_manual_set_and_adjust_convert_once(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(22.)
++    assert shadow.target() == 20.
++    assert shadow.adjust_display(21.)
++    assert shadow.target() == 40.
++    assert shadow.adjust_display(-21.)
++    assert shadow.target() == 20.
++
++  def test_limits_are_in_their_own_units(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(43.)
++    assert shadow.target(display_limit=22.) == 20.
++    assert shadow.target(display_limit=22., lead_raw_ceiling=15.) == 15.
++    assert shadow.target(display_limit=70., lead_raw_ceiling=60.) == 40.
++    assert shadow.target() == 40.  # ceilings do not overwrite the setpoint
++
++  def test_override_standstill_restart_and_stock_scc(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(22.)
++    assert shadow.target(override=True) is None
++    assert shadow.target() == 20.
++    assert shadow.target(standstill=True) is None
++    assert shadow.target() is None
++    assert shadow.resume()
++    assert shadow.target() == 20.
++    assert shadow.target(stock_scc=True) is None
++    assert not shadow.resume()
++    assert shadow.target() is None
++
++  def test_switch_preserves_raw_target_without_repeated_conversion(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(43.)
++    other = Curve((0., 20., 40., 80.), (0., 21., 42., 84.))
++    for _ in range(10):
++      shadow.switch_curve(other)
++      assert shadow.target() == 40.
++      assert shadow.curve.forward(shadow.saved_raw) == 42.
++      shadow.switch_curve(curve)
++      assert shadow.target() == 40.
++
++
++  @parameterized.expand([-1., 84., float('nan'), float('inf')])
++  def test_unknown_setpoint_blocks_output(self, value):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(22.)
++    assert not shadow.set_display(value)
++    assert shadow.target() is None
++    assert not shadow.resume()
++
++  def test_unknown_limits_and_switch_block_output(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(43.)
++    assert shadow.target(display_limit=100.) is None
++    assert shadow.target(lead_raw_ceiling=float('nan')) is None
++    shadow.switch_curve(Curve((0., 10.), (0., 11.)))
++    assert shadow.target() is None
++    assert not shadow.resume()
++
++  def test_sample_evaluation(self):
++    curve = self.curve
++    accepted, rejected, error = evaluate_raw_samples(curve, [0., 1., 20., 40., 80., 81., float('nan')])
++    assert (accepted, rejected) == (5, 2)
++    assert error < 1e-10
+diff --git a/openpilot/selfdrive/locationd/test/test_speed_layouts.py b/openpilot/selfdrive/locationd/test/test_speed_layouts.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a621ab855cc361c538adb476f4f8ae50f94cb2f3
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/test/test_speed_layouts.py
+@@ -0,0 +1,123 @@
++from types import SimpleNamespace
++
++from openpilot.cereal import messaging
++from openpilot.selfdrive.locationd.speed_data import supported
++from openpilot.selfdrive.locationd.speed_data.learner import Learner
++from openpilot.selfdrive.locationd.speedd import Observer
++
++
++def frame(src, address, data):
++  return SimpleNamespace(src=src, address=address, dat=bytes.fromhex(data))
++
++
++def event(t, *frames):
++  return SimpleNamespace(logMonoTime=int(t*1e9), valid=True, can=frames)
++
++
++def test_expanded_display_still_requires_qualified_personal_model():
++  for platform in ("HONDA_ACCORD", "HONDA_CIVIC_BOSCH", "HONDA_CIVIC_2022", "HONDA_CRV_5G", "HYUNDAI_SONATA",
++                   "RIVIAN_R1", "VOLKSWAGEN_GOLF_MK7", "HYUNDAI_IONIQ_5", "HYUNDAI_IONIQ_6", "KIA_EV6", "GENESIS_GV60_EV_1ST_GEN"):
++    assert supported(platform)
++    learner = Learner(platform, 'first')
++    assert not learner.qualified and learner.display(40., 41.) is None
++  for platform in ("KIA_SORENTO", "TOYOTA_RAV4_TSS2", "UNKNOWN"):
++    assert not supported(platform)
++
++
++def test_profiles_match_pinned_fingerprints_and_exclude_second_generation():
++  from opendbc.car.rivian.values import RivianFlags
++  from opendbc.car.values import PLATFORMS
++  from openpilot.selfdrive.locationd.speed_data import OBSERVE, observation_platform
++  assert set(OBSERVE) <= set(PLATFORMS)
++  cp = SimpleNamespace(carFingerprint="RIVIAN_R1", flags=0)
++  assert supported(observation_platform(cp))
++  cp.flags = int(RivianFlags.GEN2)
++  assert observation_platform(cp) not in OBSERVE
++  assert observation_platform(SimpleNamespace(carFingerprint="RIVIAN_R1")) not in OBSERVE
++
++
++def test_mqb_is_not_truncated():
++  obs = Observer(Learner("VOLKSWAGEN_GOLF_MK7", "d", quantum=.32), 0)
++  obs.receive(event(1., frame(0, 178, "0032"*4), frame(0, 779, "0000000000002c01")))
++  assert obs.sample(1.01, True, True) == (300, None)
++  assert obs.learner.window[-1][1:] == (96., 96.)
++  msg = messaging.new_message('speedStateSP')
++  msg.speedStateSP.rawCode = 300
++  assert msg.speedStateSP.rawCode == 300 and msg.to_bytes()
++
++
++def test_rivian_requires_separate_buses_and_matching_units():
++  obs = Observer(Learner("RIVIAN_R1", "d", quantum=1.609344), 0)
++  wheel = frame(0, 520, "000e000000001770")
++  cluster = frame(1, 1265, "802700000000")
++  obs.receive(event(1., wheel, frame(0, 1265, "802700000000")))
++  assert obs.sample(1., True, True) == (None, None)
++  obs.receive(event(1.02, frame(0, 520, "0000000000001770"), cluster))
++  assert obs.sample(1.03, True, True) == (39, None)
++  obs.receive(event(1.04, frame(1, 1265, "003c00000000")))
++  assert not obs.last and not obs.learner.window
++
++
++def test_sonata_unit_timeout_and_slow_cluster():
++  obs = Observer(Learner("HYUNDAI_SONATA", "d", quantum=1.609344), 0)
++  unit = frame(0, 1265, "00000200")
++  obs.receive(event(1., unit, frame(0, 1322, "4100000000000000")))
++  obs.receive(event(1.17, unit, frame(0, 902, "2008"*4)))
++  assert obs.sample(1.18, True, True) == (41, None)
++  obs.receive(event(1.23, frame(0, 902, "2048"+"2008"*3)))
++  assert obs.sample(1.24, True, True) == (None, None)
++  obs.receive(event(1.33, frame(0, 902, "2088"+"2008"*3), frame(0, 1322, "4100000000000000")))
++  assert obs.sample(1.34, True, True) == (None, None)
++  obs.receive(event(1.35, frame(0, 1265, "00000000")))
++  assert not obs.last
++
++
++def test_priors_are_unit_specific_and_cannot_grant_display():
++  for platform in ("HONDA_CIVIC_BOSCH", "RIVIAN_R1"):
++    assert not Learner(platform, "metric").models
++    learner = Learner(platform, "imperial", quantum=1.609344)
++    assert learner.models and learner.previous is None
++    curve = next(iter(learner.models.values()))
++    assert curve.forward(curve.wheel[0] - .1) is None
++    assert curve.forward(curve.wheel[-1] + .1) is None
++    assert learner.display(curve.wheel[0], curve.cluster[0]) is None
++
++
++def test_canfd_profile_and_actual_bus_must_both_match():
++  from opendbc.car.hyundai.values import HyundaiFlags
++  from opendbc.narupilot.cluster import HYUNDAI_FD_PLATFORMS, hyundai_fd_bus
++  from openpilot.selfdrive.locationd.speed_data import OBSERVE, observation_platform
++  expected = {p for p, name in OBSERVE.items() if name == 'hyundai-canfd-byte8'}
++  assert len(expected) == 17 and expected <= HYUNDAI_FD_PLATFORMS
++  for car in HYUNDAI_FD_PLATFORMS:
++    cp = SimpleNamespace(carFingerprint=car, flags=int(HyundaiFlags.CANFD), safetyConfigs=[1])
++    assert hyundai_fd_bus(cp) == 0
++    assert supported(observation_platform(cp)) == (car in expected)
++    cp.flags = 0
++    assert not supported(observation_platform(cp))
++
++
++def test_canfd_missing_wrong_bus_bad_crc_and_discontinuous_counter():
++  from opendbc.can import CANPacker
++  packer = CANPacker("hyundai_canfd_generated")
++  observer = Observer(Learner("HYUNDAI_IONIQ_5", "drive"), 1)
++
++  def send(t, counter, raw, bus=1, damage=False):
++    frames = []
++    for name, values in (("WHEEL_SPEEDS", {"WHL_Spd"+side+"Val": 60 for side in ("FL", "FR", "RL", "RR")}),
++                         ("CRUISE_BUTTONS_ALT", {"BYTE8": raw, "DISTANCE_UNIT": counter % 2})):
++      address, data, _ = packer.make_can_msg(name, bus, dict(values, COUNTER=counter))
++      if damage and address == 426:
++        data = bytes([data[0] ^ 1]) + data[1:]
++      frames.append(frame(bus, address, data.hex()))
++    observer.receive(event(t, *frames))
++    return observer.sample(t+.01, True, True)
++
++  assert send(1., 254, 63, bus=0) == (None, None)
++  assert send(1.02, 255, 63) == (63, None)
++  assert send(1.04, 0, 63) == (63, None)
++  assert send(1.06, 1, 255) == (None, None)
++  assert send(1.08, 2, 63, damage=True) == (None, None)
++  assert send(1.10, 3, 63) == (63, None)
++  assert send(1.12, 5, 63) == (None, None)
++  assert observer.sample(1.3, True, True) == (None, None)
+diff --git a/openpilot/selfdrive/locationd/test/test_speedd.py b/openpilot/selfdrive/locationd/test/test_speedd.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b0875428fbc5e35448d36c7ef0ddfb98f6fdf9b
+--- /dev/null
++++ b/openpilot/selfdrive/locationd/test/test_speedd.py
+@@ -0,0 +1,182 @@
++import json
++from types import SimpleNamespace
++
++import numpy as np
++import unittest
++import tempfile
++from pathlib import Path
++from openpilot.common.parameterized import parameterized
++
++from openpilot.cereal import messaging
++from openpilot.selfdrive.locationd.speed_data import Curve, supported
++from openpilot.selfdrive.locationd.speed_data.learner import Learner
++from openpilot.selfdrive.locationd.speedd import Observer, cache_path, decode, eligible
++
++
++def segment(learner, offset=1., lag=.21, dt=.1, duration=240., noise=0., hysteresis=0.):
++  t = np.arange(0., duration, dt)
++  w = 40+17*np.sin(t*.38)
++  rng = np.random.default_rng(92)
++  y = np.round(offset+40+17*np.sin((t-lag)*.38)+rng.normal(0., noise, len(t))+hysteresis*np.sign(np.gradient(w)))
++  for tt, xx, yy in zip(t, w, y, strict=True):
++    learner.observe(tt, xx, yy)
++
++
++class TestSpeedLearning(unittest.TestCase):
++  def setUp(self):
++    directory = tempfile.TemporaryDirectory()
++    self.addCleanup(directory.cleanup)
++    self.root = Path(directory.name)
++
++  def test_curve_and_no_extrapolation(self):
++    curve = Curve((0., 20., 50.), (0., 22., 53.))
++    for x in np.arange(0, 50.01, .05):
++      mapped = curve.forward(x)
++      assert mapped is not None
++      inverse = curve.inverse(mapped)
++      assert inverse is not None and abs(inverse - x) < 1e-8
++    for x in (-1, 100, np.nan, np.inf):
++      assert curve.forward(x) is None
++      assert curve.inverse(x) is None
++    for axis in [(0., 0.), (0., np.nan), (55., 22.), (0., 80.)]:
++      with self.assertRaises(ValueError):
++        Curve((0., 20.), axis)
++
++  def test_multiple_priors_and_local_fallback(self):
++    x = np.linspace(25, 55, 300)
++    choices = []
++    for offset in (0., 3., 6.):
++      learner = Learner("HYUNDAI_IONIQ_5", "trip")
++      learner.choose_prior(x, np.round(x+offset))
++      choices.append(learner.seed)
++      assert learner.display(40., 40.+offset) is None
++    assert len(set(choices)) == 3 and choices[2] == "local"
++    assert not supported("unrecognized")
++
++
++  @parameterized.expand([("HONDA_ACCORD", .21, .1), ("HONDA_ACCORD", .34, .05), ("HONDA_ACCORD", .12, .11),
++                         ("HYUNDAI_IONIQ_5", .21, .1), ("KIA_EV6", .21, .1), ("GENESIS_GV60_EV_1ST_GEN", .21, .1)])
++  def test_three_trip_validation_and_drift(self, platform, lag, dt):
++    tmp_path = self.root
++    path = tmp_path / 'model'
++    for trip in range(3):
++      learner = Learner(platform, str(trip))
++      learner.restore(path)
++      assert learner.display(40, 41) is None
++      segment(learner, lag=lag, dt=dt, noise=.005)
++      assert abs(np.median(learner.lags)/1000-lag) < .045
++      assert learner.coverage < 1
++      learner.save(path, 250)
++      if trip < 2:
++        assert not learner.qualified and learner.previous is None
++    assert learner.qualified and learner.count >= 300
++    shown = learner.display(40, 41)
++    assert shown is not None and abs(shown-41.) <= .1
++    assert learner.display(75, 76) is None and learner.display(40, 37) is None
++    restored = Learner(platform, "2")
++    restored.restore(path)
++    assert restored.previous == learner.previous and restored.independent is None and not restored.qualified
++    segment(learner, offset=5, lag=lag, dt=dt, duration=80)
++    assert learner.shifted and not learner.qualified and learner.display(40, 45) is None
++
++  def test_no_approval_for_insufficient_or_inconsistent_data(self):
++    tmp_path = self.root
++    for trip in range(4):
++      learner = Learner("HONDA_ACCORD", str(trip))
++      learner.restore(tmp_path/'model')
++      segment(learner, noise=.1, hysteresis=.7)
++      learner.save(tmp_path/'model', 360)
++      assert not learner.qualified
++    for invalid in (0., 2., 151., np.nan, np.inf):
++      learner.observe(0., 30., 30)
++      learner.observe(.1, invalid, 30)
++      assert not learner.window
++
++  def test_atomic_cache_and_fallback(self):
++    tmp_path = self.root
++    assert not cache_path(tmp_path, "A", "0"*17)
++    path = cache_path(tmp_path, "A", "XBCD0123456789101")
++    assert path != cache_path(tmp_path, "A", "XBCD0123456789102")
++    assert path != cache_path(tmp_path, "B", "XBCD0123456789101")
++    assert path
++    learner = Learner("A", "first")
++    segment(learner)
++    learner.save(path, 0)
++    before = path.read_bytes()
++    learner.trips.append("next")
++    learner.save(path, 10)
++    assert path.read_bytes() == before
++    learner.save(path, 305)
++    path.write_text("corrupt")
++    for platform, quantum in [("A", 1.609344), ("B", 1.)]:
++      other = Learner(platform, "third", quantum=quantum)
++      other.restore(path)
++      assert not other.bins
++    restored = Learner("A", "third")
++    restored.restore(path)
++    assert restored.trips == ["first"]
++    assert json.loads(before)[0]
++    assert restored.candidate == learner.candidate
++
++  def test_input_guards(self):
++    cs = SimpleNamespace(canValid=True, gearShifter="drive", standstill=False, espActive=False, brakePressed=False, aEgo=.5)
++    assert eligible(cs)
++    for field, val in {"canValid": False, "gearShifter": "reverse", "standstill": True, "espActive": True, "brakePressed": True, "aEgo": 4.}.items():
++      assert not eligible(SimpleNamespace(**(vars(cs) | {field: val})))
++    assert decode(160, bytes(24)) is None and decode(426, bytes(16)) is None
++    obs = Observer(Learner('HYUNDAI_IONIQ_5', 'drive'), 1)
++    obs.last = {160: (1., 10, 30.), 426: (1., 10, 32.)}
++    assert obs.sample(1.01, True, True) == (32, None)
++    assert obs.sample(1.21, True, True) == (None, None)
++    obs.receive(SimpleNamespace(valid=False))
++    assert not obs.last
++
++  def test_status_serialization(self):
++    event = messaging.new_message("speedStateSP", valid=True)
++    event.speedStateSP.platform = "HONDA_ACCORD"
++    assert event.which() == "speedStateSP" and not event.speedStateSP.active
++    assert event.to_bytes()
++
++  def test_restart_does_not_extend_partial_evidence(self):
++    tmp_path = self.root
++    path = tmp_path/'car.json'
++    for trip in range(3):
++      learner = Learner('HONDA_ACCORD', str(trip))
++      learner.restore(path)
++      segment(learner)
++      learner.save(path, 1)
++    assert learner.qualified
++    copied = tmp_path/'other.json'
++    copied.write_bytes(path.read_bytes())
++    other = Learner('HONDA_ACCORD', '4')
++    other.restore(copied)
++    assert not other.bins and not other.previous
++    other.restore(path)
++    for i in range(900):
++      other.observe(i*.1, 40., 41.)
++    assert other.previous and not other.qualified
++    assert other.display(40., 41.) is None
++    segment(other)
++    assert other.qualified
++    other.interrupt()
++    assert other.display(40., 41.) is None
++
++  def test_honda_cadence_and_counter(self):
++    from opendbc.car.honda.hondacan import honda_checksum
++    def frame(addr, packed):
++      payload = bytearray(packed.to_bytes(8, 'big'))
++      payload[-1] |= honda_checksum(addr, None, payload)
++      return SimpleNamespace(src=1, address=addr, dat=bytes(payload))
++
++    learner = Learner('HONDA_ACCORD', 'drive')
++    obs = Observer(learner, 1)
++    wheel = frame(464, sum(4000 << shift for shift in (49, 34, 19, 4)))
++    for i in range(100):
++      frames = [wheel]
++      if not i % 5:
++        frames.append(frame(777, (41 << 32) | ((i//5)%4 << 4)))
++      obs.receive(SimpleNamespace(valid=True, logMonoTime=i*20000000, can=frames))
++      assert obs.sample(i*.02+.001, True, True) == (41, None)
++    assert len(learner.window) == 20 and learner.window[-1][1:] == (40., 41.)
++    obs.receive(SimpleNamespace(valid=True, logMonoTime=2000000000, can=[frame(777, (41 << 32) | (3 << 4))]))
++    assert not obs.last and not learner.window
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+index ca382a6cc0059829f24ce6c71ca00983544f7507..b98016aea108386335f2f8eecb4a291e470c4584 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
+ Licensed under the MIT License; see LICENSE.md.
+ """
+ import json
++import time
+ 
+ from opendbc.sunnypilot.car.interfaces import has_bsm
+ from openpilot.common.basedir import BASEDIR
+@@ -16,10 +17,70 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mad
+ from openpilot.selfdrive.ui.ui_state import ui_state
+ from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
+ from openpilot.system.ui.lib.application import gui_app
++from openpilot.system.ui.lib.multilang import tr
+ from openpilot.system.ui.widgets.scroller import NavScroller
+ 
+ STEERING_ANGLE_SOURCE_PARAM = "NarupilotSteeringAngleSource"
+ STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
++SPEED_SOURCE_PARAM = "SpeedSource"
++SPEED_SOURCE_LABELS = ("Wheel Sensors", "Instrument Cluster")
++
++
++def speed_source_state():
++  """Return a fresh onroad status for the current vehicle, if available."""
++  cp = ui_state.CP
++  if cp is None or not ui_state.is_onroad():
++    return None
++  service = "speedStateSP"
++  sm = ui_state.sm
++  if (service not in sm.alive or not sm.alive[service] or not sm.valid[service]
++      or not ui_state.received_since_started(service) or not 0 <= time.monotonic() - sm.logMonoTime[service] * 1e-9 < .15):
++    return None
++  state = sm[service]
++  return state if state.platform == cp.carFingerprint else None
++
++
++def speed_source_supported():
++  cp = ui_state.CP
++  if cp is None:
++    return False
++  if ui_state.is_onroad():
++    state = speed_source_state()
++    return state is not None and state.supported
++  from openpilot.selfdrive.locationd.speed_data import observation_platform, supported
++  return supported(observation_platform(cp))
++
++
++def speed_source_change_allowed():
++  if not ui_state.ignition and ui_state.is_offroad():
++    interlock = True
++  else:
++    interlock = (ui_state.sm.all_checks(['carControl']) and ui_state.received_since_started('carControl')
++                 and not ui_state.sm['carControl'].latActive and not ui_state.sm['carControl'].longActive)
++  # Permit restoring wheel sensors even if the cluster is no longer supported.
++  return interlock and (speed_source_supported() or ui_state.params.get(SPEED_SOURCE_PARAM, return_default=True) == 1)
++
++
++def speed_source_status():
++  requested = ui_state.params.get(SPEED_SOURCE_PARAM, return_default=True)
++  selected = tr(SPEED_SOURCE_LABELS[1 if requested == 1 else 0])
++  state = speed_source_state()
++  if state is not None:
++    applied = tr(SPEED_SOURCE_LABELS[1 if state.active and state.supported else 0])
++    status = tr("Selected: {}\nApplied: {}").format(selected, applied)
++    if not state.supported:
++      return status + "\n" + tr("Vehicle not supported")
++  else:
++    status = tr("Selected: {}\nApplied: {}").format(selected, tr("Unavailable"))
++    if ui_state.CP is None:
++      return status + "\n" + tr("Start vehicle to identify")
++    if ui_state.is_onroad():
++      return status + "\n" + tr("Speed source status unavailable")
++    if not speed_source_supported():
++      return status + "\n" + tr("Vehicle not supported")
++  if not speed_source_change_allowed():
++    return status + "\n" + tr("Disengage control to change")
++  return status
+ 
+ 
+ def steering_angle_preference(value: str | None) -> str:
+@@ -491,8 +552,14 @@ class CruiseLayoutMici(VehicleSettingsPage):
+   def __init__(self):
+     super().__init__()
+     self._initial_speed = initial_speed_button()
++    speed_source = SettingMultiChoice(tr("Speed Source"), SPEED_SOURCE_PARAM,
++                                      [(tr(label), value) for value, label in enumerate(SPEED_SOURCE_LABELS)],
++                                      speed_source_change_allowed,
++                                      description=tr("Choose wheel sensors or the instrument cluster. Disengage control to change."),
++                                      option_allowed=lambda value: value == 0 or speed_source_supported())
++    self._speed_source_notice = GreyBigButton("", speed_source_status())
+     self._scroller.add_widgets([
+-      PersonalityButton(), self._initial_speed,
++      PersonalityButton(), self._initial_speed, speed_source, self._speed_source_notice,
+       SettingToggle("disengage on accelerator", "DisengageOnAccelerator",
+                     description="Disengage cruise assistance when you press the accelerator pedal."),
+       SettingToggle("intelligent cruise button management", "IntelligentCruiseButtonManagement",
+@@ -503,6 +570,12 @@ class CruiseLayoutMici(VehicleSettingsPage):
+       submenu("speed limit", SpeedLimitPage(), "Choose mode, source and offset."),
+     ])
+ 
++  def _update_state(self):
++    super()._update_state()
++    status = speed_source_status()
++    if status != self._speed_source_notice.get_value():
++      self._speed_source_notice.set_value(status)
++
+   def show_event(self):
+     super().show_event()
+     self._initial_speed.refresh()
+diff --git a/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py b/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
+index 06a75897126b64627a138f0bd52525fd9580ca6f..2fa85750b1884e75a14edcec7d78481ec9399d6a 100644
+--- a/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
++++ b/openpilot/selfdrive/ui/mici/onroad/hud_renderer.py
+@@ -34,8 +34,8 @@ WHEEL_ORANGE = rl.Color(255, 115, 0, 255)
+ 
+ @dataclass(frozen=True)
+ class FontSizes:
+-  current_speed: int = 176
+-  speed_unit: int = 66
++  current_speed: int = 52
++  speed_unit: int = 24
+   max_speed: int = 36
+   set_speed: int = 112
+   personality: int = 72
+@@ -183,7 +183,7 @@ class HudRenderer(Widget):
+     self.v_ego_cluster_seen = self.v_ego_cluster_seen or v_ego_cluster != 0.0
+     v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo
+     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+-    self.speed = max(0.0, v_ego * speed_conversion)
++    self.speed = max(0.0, ui_state.display_speed(v_ego) * speed_conversion)
+ 
+   def _render(self, rect: rl.Rectangle) -> None:
+     """Render HUD elements to the screen."""
+@@ -193,6 +193,16 @@ class HudRenderer(Widget):
+     if self.is_cruise_set:
+       self._draw_set_speed(rect)
+ 
++    # Share the upper left slot with the transient MAX/personality indicator.
++    if (self._can_draw_top_icons and not ui_state.hide_v_ego_ui
++        and not (ui_state.navigation_enabled and ui_state.nav_destination_set)
++        and not (self.is_cruise_set and self.drawing_top_icons())
++        and ui_state.received_since_started("carState") and ui_state.sm.all_checks(["carState"])
++        and ui_state.CP is not None):
++      from openpilot.selfdrive.locationd.speed_data import observation_platform, supported
++      if supported(observation_platform(ui_state.CP)):
++        self._draw_current_speed(rect)
++
+     self._draw_model_source(rect)
+ 
+   def _update_jetlink_status(self) -> None:
+@@ -307,11 +317,8 @@ class HudRenderer(Widget):
+   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
+     """Draw the current vehicle speed and unit."""
+     speed_text = str(round(self.speed))
+-    speed_text_size = measure_text_cached(self._font_bold, speed_text, FONT_SIZES.current_speed)
+-    speed_pos = rl.Vector2(rect.x + rect.width / 2 - speed_text_size.x / 2, 180 - speed_text_size.y / 2)
+-    rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, COLORS.WHITE)
+-
+-    unit_text = tr("km/h") if ui_state.is_metric else tr("mph")
+-    unit_text_size = measure_text_cached(self._font_medium, unit_text, FONT_SIZES.speed_unit)
+-    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, 290 - unit_text_size.y / 2)
+-    rl.draw_text_ex(self._font_medium, unit_text, unit_pos, FONT_SIZES.speed_unit, 0, COLORS.WHITE_TRANSLUCENT)
++    width = measure_text_cached(self._font_bold, speed_text, FONT_SIZES.current_speed).x
++    pos = rl.Vector2(rect.x + 16, rect.y + 8)
++    _draw_text(self._font_bold, speed_text, pos, FONT_SIZES.current_speed, 1., rect)
++    unit = tr("km/h") if ui_state.is_metric else tr("mph")
++    _draw_text(self._font_medium, unit, rl.Vector2(pos.x + width + 5, pos.y + 22), FONT_SIZES.speed_unit, 1., rect)
+diff --git a/openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py b/openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d67982e4fe078e011fd451e392b401bf26568dfd
+--- /dev/null
++++ b/openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py
+@@ -0,0 +1,147 @@
++import time
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++from openpilot.selfdrive.ui.mici.layouts.settings import vehicle
++
++
++class FakeSubMaster(dict):
++  def __init__(self):
++    super().__init__(speedStateSP=SimpleNamespace(platform="TEST", supported=True, active=False),
++                     carControl=SimpleNamespace(latActive=False, longActive=False))
++    self.alive = {"speedStateSP": True}
++    self.valid = {"speedStateSP": True}
++    self.logMonoTime = {"speedStateSP": time.monotonic_ns()}
++    self.all_checks = Mock(return_value=True)
++
++
++class TestMiciSpeedSource(unittest.TestCase):
++  def setUp(self):
++    self.sm = FakeSubMaster()
++    self.params = Mock()
++    self.params.get.return_value = 1
++    self.state = SimpleNamespace(CP=SimpleNamespace(carFingerprint="TEST"), sm=self.sm, params=self.params,
++                                 ignition=True, is_onroad=lambda: True, is_offroad=lambda: False,
++                                 received_since_started=lambda _: True)
++    self.patcher = patch.object(vehicle, "ui_state", self.state)
++    self.patcher.start()
++    self.addCleanup(self.patcher.stop)
++    translate = patch.object(vehicle, "tr", side_effect=lambda text: text)
++    translate.start()
++    self.addCleanup(translate.stop)
++
++  def test_selected_and_applied_are_separate(self):
++    assert "Selected: Instrument Cluster" in vehicle.speed_source_status()
++    assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
++    self.sm["speedStateSP"].active = True
++    assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
++
++  def test_stale_invalid_or_wrong_vehicle_status_is_unavailable(self):
++    for field in ("alive", "valid", "age", "platform", "received"):
++      with self.subTest(field=field):
++        self.sm.alive["speedStateSP"] = field != "alive"
++        self.sm.valid["speedStateSP"] = field != "valid"
++        self.sm.logMonoTime["speedStateSP"] = time.monotonic_ns() - (1000000000 if field == "age" else 0)
++        self.sm["speedStateSP"].platform = "OTHER" if field == "platform" else "TEST"
++        self.state.received_since_started = lambda _, f=field: f != "received"
++        self.assertIsNone(vehicle.speed_source_state())
++        assert "Speed source status unavailable" in vehicle.speed_source_status()
++
++  def test_interlock_and_unsupported_reversion(self):
++    self.sm["speedStateSP"].supported = False
++    self.assertTrue(vehicle.speed_source_change_allowed())
++    self.params.get.return_value = 0
++    self.assertFalse(vehicle.speed_source_change_allowed())
++    self.params.get.return_value = 1
++    self.sm["carControl"].latActive = True
++    self.assertFalse(vehicle.speed_source_change_allowed())
++    self.sm["carControl"].latActive = False
++    self.sm["carControl"].longActive = True
++    self.assertFalse(vehicle.speed_source_change_allowed())
++    self.sm["carControl"].longActive = False
++    self.sm.all_checks.return_value = False
++    self.assertFalse(vehicle.speed_source_change_allowed())
++
++  def test_offroad_uses_platform_support_without_service(self):
++    self.state.ignition = False
++    self.state.is_onroad = lambda: False
++    self.state.is_offroad = lambda: True
++    with patch("openpilot.selfdrive.locationd.speed_data.supported", return_value=True) as supported:
++      self.assertTrue(vehicle.speed_source_change_allowed())
++      assert "Applied: Unavailable" in vehicle.speed_source_status()
++      supported.assert_called_with("TEST")
++
++  def test_selection_rechecks_interlock(self):
++    control = Mock(_allowed=lambda: False, _refresh=Mock())
++    vehicle.SettingMultiChoice._select(control, "Instrument Cluster")
++    self.params.put.assert_not_called()
++
++  def test_hud_only_uses_fresh_qualified_observation(self):
++    from openpilot.selfdrive.ui.ui_state import UIState
++    sm = FakeSubMaster()
++    sm['carState'] = SimpleNamespace(vEgo=10.)
++    sm.alive['carState'] = sm.valid['carState'] = True
++    state = sm['speedStateSP']
++    state.validated, state.observed, state.clusterSpeed = True, True, 11.
++    ui = Mock(spec=UIState, started=True, sm=sm, CP=SimpleNamespace(carFingerprint='TEST'), received_since_started=lambda _: True)
++    assert UIState.display_speed(ui, 10.5) == 10.
++    state.active = True
++    assert UIState.display_speed(ui, 10.5) == 11.
++    for key in ('validated', 'observed', 'active'):
++      setattr(state, key, False)
++      assert UIState.display_speed(ui, 10.5) == 10.
++      setattr(state, key, True)
++    sm.logMonoTime['speedStateSP'] -= 500000000
++    assert UIState.display_speed(ui, 10.5) == 10.5
++
++  def test_ioniq5_selection_with_cached_vehicle_and_inactive_learner(self):
++    from opendbc.car.hyundai.values import HyundaiFlags
++    self.state.CP = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5", flags=int(HyundaiFlags.CANFD), safetyConfigs=[1])
++    self.params.get.return_value = 0
++    self.state.ignition = False
++    self.state.is_offroad = lambda: True
++    self.state.is_onroad = lambda: False
++    assert vehicle.speed_source_supported() and vehicle.speed_source_change_allowed()
++    self.state.CP.flags = 0
++    assert not vehicle.speed_source_supported() and not vehicle.speed_source_change_allowed()
++    self.state.CP.flags = int(HyundaiFlags.CANFD)
++    self.state.ignition = True
++    self.state.is_offroad = lambda: False
++    self.state.is_onroad = lambda: True
++    self.sm["speedStateSP"].platform = self.state.CP.carFingerprint
++    self.params.get.return_value = 1
++    self.sm.logMonoTime["speedStateSP"] = time.monotonic_ns()
++    assert vehicle.speed_source_change_allowed()
++    assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
++    self.sm["carControl"].longActive = True
++    assert not vehicle.speed_source_change_allowed()
++
++  def test_ioniq5_hud_yields_to_alerts_navigation_and_set_speed(self):
++    from opendbc.car.hyundai.values import HyundaiFlags
++    from openpilot.selfdrive.ui.mici.onroad import hud_renderer
++    ui = self.state
++    ui.CP = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5", flags=int(HyundaiFlags.CANFD), safetyConfigs=[1])
++    ui.hide_v_ego_ui = ui.navigation_enabled = False
++    ui.nav_destination_set = True
++    hud = Mock(_can_draw_top_icons=True, is_cruise_set=False)
++    with patch.object(hud_renderer, "ui_state", ui):
++      for visible, hide, nav, temporary in ((True, False, False, False), (False, False, False, False),
++                                           (True, True, False, False), (True, False, True, False), (True, False, False, True)):
++        hud._can_draw_top_icons, hud.is_cruise_set = visible, temporary
++        ui.hide_v_ego_ui, ui.navigation_enabled = hide, nav
++        hud._draw_current_speed.reset_mock()
++        hud_renderer.HudRenderer._render(hud, Mock())
++        assert hud._draw_current_speed.called == (visible and not (hide or nav or temporary))
++
++  def test_default_and_cluster_preference_survive_manager_restart(self):
++    import tempfile
++    from openpilot.common.params import Params, ParamKeyFlag
++    with tempfile.TemporaryDirectory() as directory:
++      params = Params(directory)
++      key = vehicle.SPEED_SOURCE_PARAM
++      assert params.get(key, return_default=True) == 0
++      params.put(key, 1, block=True)
++      reopened = Params(directory)
++      reopened.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START | ParamKeyFlag.CLEAR_ON_IGNITION_ON)
++      assert reopened.get(key, return_default=True) == 1
+diff --git a/openpilot/selfdrive/ui/onroad/hud_renderer.py b/openpilot/selfdrive/ui/onroad/hud_renderer.py
+index cfbefa1ac5a3404c3c683d03d3aa67b16e489a7d..275d98b00e01d32b8a4af292450ad0bc60abf491 100644
+--- a/openpilot/selfdrive/ui/onroad/hud_renderer.py
++++ b/openpilot/selfdrive/ui/onroad/hud_renderer.py
+@@ -85,7 +85,7 @@ class HudRenderer(Widget):
+     self.v_ego_cluster_seen = self.v_ego_cluster_seen or v_ego_cluster != 0.0
+     v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo
+     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+-    self.speed = max(0.0, v_ego * speed_conversion)
++    self.speed = max(0.0, ui_state.display_speed(v_ego) * speed_conversion)
+ 
+   def _render(self, rect: rl.Rectangle) -> None:
+     """Render HUD elements to the screen."""
+diff --git a/openpilot/selfdrive/ui/sunnypilot/onroad/speed_renderer.py b/openpilot/selfdrive/ui/sunnypilot/onroad/speed_renderer.py
+index 9b20b4ace1a9f8af520168febb702a55e8ebc3db..0503d82047c2162bd8024ab6e74f30c00e4d871e 100644
+--- a/openpilot/selfdrive/ui/sunnypilot/onroad/speed_renderer.py
++++ b/openpilot/selfdrive/ui/sunnypilot/onroad/speed_renderer.py
+@@ -28,7 +28,7 @@ class SpeedRenderer:
+     self.v_ego_cluster_seen = self.v_ego_cluster_seen or v_ego_cluster != 0.0
+     v_ego = v_ego_cluster if self.v_ego_cluster_seen and not ui_state.true_v_ego_ui else car_state.vEgo
+     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+-    self.speed = max(0.0, v_ego * speed_conversion)
++    self.speed = max(0.0, ui_state.display_speed(v_ego) * speed_conversion)
+ 
+   def render(self, rect: rl.Rectangle) -> None:
+     if ui_state.hide_v_ego_ui:
+diff --git a/openpilot/selfdrive/ui/sunnypilot/ui_state.py b/openpilot/selfdrive/ui/sunnypilot/ui_state.py
+index 2fe4147dbb1659cf69bdfc4efab8faa22f2cd902..59411c1dc8c273ceb68c0f3d071473ef39eeb72a 100644
+--- a/openpilot/selfdrive/ui/sunnypilot/ui_state.py
++++ b/openpilot/selfdrive/ui/sunnypilot/ui_state.py
+@@ -44,7 +44,7 @@ class UIStateSP:
+     self.is_sp_release: bool = self.params.get_bool("IsReleaseSpBranch")
+     self.sm_services_ext = [
+       "modelManagerSP", "selfdriveStateSP", "longitudinalPlanSP", "backupManagerSP",
+-      "lateralTorqueParameters", "carStateSP", "liveMapDataSP", "carParamsSP", "lateralDelay", "modelDataV2SP"
++      "lateralTorqueParameters", "carStateSP", "liveMapDataSP", "carParamsSP", "lateralDelay", "modelDataV2SP", "speedStateSP"
+     ]
+ 
+     self.sunnylink_state = SunnylinkState()
+diff --git a/openpilot/selfdrive/ui/translations/app.pot b/openpilot/selfdrive/ui/translations/app.pot
+index e89b58b1798822ab5abe194f7e4b539fc18819a2..fc9ad5399c48d0f0246d07b6972412fff17ae344 100644
+--- a/openpilot/selfdrive/ui/translations/app.pot
++++ b/openpilot/selfdrive/ui/translations/app.pot
+@@ -1167,3 +1167,43 @@ msgstr ""
+ msgid "camera starting"
+ msgstr ""
+ 
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Speed Source"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Wheel Sensors"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Instrument Cluster"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Selected: {}\nApplied: {}"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Unavailable"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Start vehicle to identify"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Vehicle not supported"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Speed source status unavailable"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Disengage control to change"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Choose wheel sensors or the instrument cluster. Disengage control to change."
++msgstr ""
+diff --git a/openpilot/selfdrive/ui/translations/app_ko.po b/openpilot/selfdrive/ui/translations/app_ko.po
+index f1522ba9fbf8f12191a9e573b2a717721f141b83..47d859435cc536a6ca909ae3ff1bdbc42be2b85e 100644
+--- a/openpilot/selfdrive/ui/translations/app_ko.po
++++ b/openpilot/selfdrive/ui/translations/app_ko.po
+@@ -1165,3 +1165,43 @@ msgstr[0] "{}분 전"
+ msgid "✓ SUBSCRIBED"
+ msgstr "✓ 구독됨"
+ 
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Speed Source"
++msgstr "속도 소스"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Wheel Sensors"
++msgstr "휠 센서"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Instrument Cluster"
++msgstr "계기판"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Selected: {}\nApplied: {}"
++msgstr "선택: {}\n적용: {}"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Unavailable"
++msgstr "확인 불가"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Start vehicle to identify"
++msgstr "차량 시동 후 확인"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Vehicle not supported"
++msgstr "지원하지 않는 차량"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Speed source status unavailable"
++msgstr "속도 소스 상태 확인 불가"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Disengage control to change"
++msgstr "제어 해제 후 변경 가능"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Choose wheel sensors or the instrument cluster. Disengage control to change."
++msgstr "휠 센서 또는 계기판을 선택합니다. 제어 해제 후 변경할 수 있습니다."
+diff --git a/openpilot/selfdrive/ui/ui_state.py b/openpilot/selfdrive/ui/ui_state.py
+index 972755c037ffc6f4e6983bbdf24660ee0a26463e..bce7807766267fd794b509b52fb8799f4f191b73 100644
+--- a/openpilot/selfdrive/ui/ui_state.py
++++ b/openpilot/selfdrive/ui/ui_state.py
+@@ -149,6 +149,19 @@ class UIState(UIStateSP):
+   def is_offroad(self) -> bool:
+     return not self.started
+ 
++  def display_speed(self, original: float) -> float:
++    service = "speedStateSP"
++    if self.started and self.CP is not None and self.sm.alive[service] and self.sm.valid[service] and self.received_since_started(service):
++      state = self.sm[service]
++      age = time.monotonic() - self.sm.logMonoTime[service] * 1e-9
++      if 0 <= age < .15 and state.supported and state.platform == self.CP.carFingerprint:
++        if self.sm.valid["carState"] and self.sm.alive["carState"]:
++          original = self.sm["carState"].vEgo
++        if (state.validated and state.active and state.observed
++            and 0 <= state.clusterSpeed <= 75 and abs(state.clusterSpeed - original) < 4):
++          return state.clusterSpeed
++    return original
++
+   def received_since_started(self, service: str) -> bool:
+     return self.sm.recv_frame[service] > self._started_frame
+ 
+diff --git a/openpilot/system/manager/manager.py b/openpilot/system/manager/manager.py
+index c9ed8b8e8bcf3bb1cbdd120772b61e4db591b951..8be3a8dec013b8ce709f0bdd1f06bb0959f3e39f 100755
+--- a/openpilot/system/manager/manager.py
++++ b/openpilot/system/manager/manager.py
+@@ -2,6 +2,7 @@
+ import datetime
+ import os
+ import signal
++import subprocess
+ import sys
+ import time
+ import traceback
+@@ -137,6 +138,9 @@ def manager_thread() -> None:
+   params.put_bool("IsOffroad", True, block=True)
+   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
+ 
++  # A non-critical display observer must not participate in controller process health.
++  observer: subprocess.Popen | None = None
++  observer_retry = 0.
+   started_prev = False
+   ignition_prev = False
+ 
+@@ -173,6 +177,17 @@ def manager_thread() -> None:
+     msg.managerState.processes = [p.get_process_state_msg() for p in managed_processes.values()]
+     pm.send('managerState', msg)
+ 
++    if observer is not None and observer.poll() is not None:
++      observer = None
++    if started and sm.valid['carParams'] and observer is None and time.monotonic() >= observer_retry and 'speedd' not in ignore:
++      from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE
++      if observation_platform(sm['carParams']) in OBSERVE:
++        observer_retry = time.monotonic() + 60
++        try:
++          observer = subprocess.Popen([sys.executable, "-m", "openpilot.selfdrive.locationd.speedd"])
++        except OSError:
++          cloudlog.exception("speedd unavailable")
++
+     # kick AGNOS power monitoring watchdog
+     try:
+       if sm.all_checks(['deviceState']):

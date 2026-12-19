@@ -4,14 +4,27 @@
   "signals": {
     "hyundai-canfd-byte8": {
       "platforms": [
+        "GENESIS_GV60_EV_1ST_GEN",
+        "GENESIS_GV70_1ST_GEN",
+        "GENESIS_GV70_ELECTRIFIED_1ST_GEN",
+        "GENESIS_GV80",
         "HYUNDAI_IONIQ_5",
         "HYUNDAI_IONIQ_6",
+        "HYUNDAI_KONA_EV_2ND_GEN",
+        "HYUNDAI_SANTA_CRUZ_1ST_GEN",
+        "HYUNDAI_STARIA_4TH_GEN",
+        "HYUNDAI_TUCSON_4TH_GEN",
+        "KIA_CARNIVAL_4TH_GEN",
         "KIA_EV6",
-        "GENESIS_GV60_EV_1ST_GEN"
+        "KIA_NIRO_EV_2ND_GEN",
+        "KIA_NIRO_HEV_2ND_GEN",
+        "KIA_SORENTO_4TH_GEN",
+        "KIA_SORENTO_HEV_4TH_GEN",
+        "KIA_SPORTAGE_5TH_GEN"
       ],
-      "identity_verified": false,
+      "identity_verified": true,
       "wheel": "ECAN 0xA0 64,80,96,112|14LE 1/32 km/h",
-      "cluster": "ECAN 0x1AA 64|8 candidate, raw integer"
+      "cluster": "ECAN 0x1AA CLU_SPEED (BYTE8) 64|8 LE, 1 km/h"
     },
     "honda-accord": {
       "platforms": [

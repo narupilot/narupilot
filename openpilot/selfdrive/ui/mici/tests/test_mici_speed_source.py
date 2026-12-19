@@ -94,3 +94,54 @@ class TestMiciSpeedSource(unittest.TestCase):
       setattr(state, key, True)
     sm.logMonoTime['speedStateSP'] -= 500000000
     assert UIState.display_speed(ui, 10.5) == 10.5
+
+  def test_ioniq5_selection_with_cached_vehicle_and_inactive_learner(self):
+    from opendbc.car.hyundai.values import HyundaiFlags
+    self.state.CP = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5", flags=int(HyundaiFlags.CANFD), safetyConfigs=[1])
+    self.params.get.return_value = 0
+    self.state.ignition = False
+    self.state.is_offroad = lambda: True
+    self.state.is_onroad = lambda: False
+    assert vehicle.speed_source_supported() and vehicle.speed_source_change_allowed()
+    self.state.CP.flags = 0
+    assert not vehicle.speed_source_supported() and not vehicle.speed_source_change_allowed()
+    self.state.CP.flags = int(HyundaiFlags.CANFD)
+    self.state.ignition = True
+    self.state.is_offroad = lambda: False
+    self.state.is_onroad = lambda: True
+    self.sm["speedStateSP"].platform = self.state.CP.carFingerprint
+    self.params.get.return_value = 1
+    self.sm.logMonoTime["speedStateSP"] = time.monotonic_ns()
+    assert vehicle.speed_source_change_allowed()
+    assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
+    self.sm["carControl"].longActive = True
+    assert not vehicle.speed_source_change_allowed()
+
+  def test_ioniq5_hud_yields_to_alerts_navigation_and_set_speed(self):
+    from opendbc.car.hyundai.values import HyundaiFlags
+    from openpilot.selfdrive.ui.mici.onroad import hud_renderer
+    ui = self.state
+    ui.CP = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5", flags=int(HyundaiFlags.CANFD), safetyConfigs=[1])
+    ui.hide_v_ego_ui = ui.navigation_enabled = False
+    ui.nav_destination_set = True
+    hud = Mock(_can_draw_top_icons=True, is_cruise_set=False)
+    with patch.object(hud_renderer, "ui_state", ui):
+      for visible, hide, nav, temporary in ((True, False, False, False), (False, False, False, False),
+                                           (True, True, False, False), (True, False, True, False), (True, False, False, True)):
+        hud._can_draw_top_icons, hud.is_cruise_set = visible, temporary
+        ui.hide_v_ego_ui, ui.navigation_enabled = hide, nav
+        hud._draw_current_speed.reset_mock()
+        hud_renderer.HudRenderer._render(hud, Mock())
+        assert hud._draw_current_speed.called == (visible and not (hide or nav or temporary))
+
+  def test_default_and_cluster_preference_survive_manager_restart(self):
+    import tempfile
+    from openpilot.common.params import Params, ParamKeyFlag
+    with tempfile.TemporaryDirectory() as directory:
+      params = Params(directory)
+      key = vehicle.SPEED_SOURCE_PARAM
+      assert params.get(key, return_default=True) == 0
+      params.put(key, 1, block=True)
+      reopened = Params(directory)
+      reopened.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START | ParamKeyFlag.CLEAR_ON_IGNITION_ON)
+      assert reopened.get(key, return_default=True) == 1

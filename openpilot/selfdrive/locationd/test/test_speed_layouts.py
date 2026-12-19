@@ -15,12 +15,12 @@ def event(t, *frames):
 
 
 def test_expanded_display_still_requires_qualified_personal_model():
-  for platform in ("HONDA_CIVIC_BOSCH", "HONDA_CIVIC_2022", "HONDA_CRV_5G", "HYUNDAI_SONATA",
-                   "RIVIAN_R1", "VOLKSWAGEN_GOLF_MK7"):
+  for platform in ("HONDA_ACCORD", "HONDA_CIVIC_BOSCH", "HONDA_CIVIC_2022", "HONDA_CRV_5G", "HYUNDAI_SONATA",
+                   "RIVIAN_R1", "VOLKSWAGEN_GOLF_MK7", "HYUNDAI_IONIQ_5", "HYUNDAI_IONIQ_6", "KIA_EV6", "GENESIS_GV60_EV_1ST_GEN"):
     assert supported(platform)
     learner = Learner(platform, 'first')
     assert not learner.qualified and learner.display(40., 41.) is None
-  for platform in ("HYUNDAI_IONIQ_5", "KIA_SORENTO", "TOYOTA_RAV4_TSS2", "UNKNOWN"):
+  for platform in ("KIA_SORENTO", "TOYOTA_RAV4_TSS2", "UNKNOWN"):
     assert not supported(platform)
 
 
@@ -81,3 +81,43 @@ def test_priors_are_unit_specific_and_cannot_grant_display():
     assert curve.forward(curve.wheel[0] - .1) is None
     assert curve.forward(curve.wheel[-1] + .1) is None
     assert learner.display(curve.wheel[0], curve.cluster[0]) is None
+
+
+def test_canfd_profile_and_actual_bus_must_both_match():
+  from opendbc.car.hyundai.values import HyundaiFlags
+  from opendbc.narupilot.cluster import HYUNDAI_FD_PLATFORMS, hyundai_fd_bus
+  from openpilot.selfdrive.locationd.speed_data import OBSERVE, observation_platform
+  expected = {p for p, name in OBSERVE.items() if name == 'hyundai-canfd-byte8'}
+  assert len(expected) == 17 and expected <= HYUNDAI_FD_PLATFORMS
+  for car in HYUNDAI_FD_PLATFORMS:
+    cp = SimpleNamespace(carFingerprint=car, flags=int(HyundaiFlags.CANFD), safetyConfigs=[1])
+    assert hyundai_fd_bus(cp) == 0
+    assert supported(observation_platform(cp)) == (car in expected)
+    cp.flags = 0
+    assert not supported(observation_platform(cp))
+
+
+def test_canfd_missing_wrong_bus_bad_crc_and_discontinuous_counter():
+  from opendbc.can import CANPacker
+  packer = CANPacker("hyundai_canfd_generated")
+  observer = Observer(Learner("HYUNDAI_IONIQ_5", "drive"), 1)
+
+  def send(t, counter, raw, bus=1, damage=False):
+    frames = []
+    for name, values in (("WHEEL_SPEEDS", {"WHL_Spd"+side+"Val": 60 for side in ("FL", "FR", "RL", "RR")}),
+                         ("CRUISE_BUTTONS_ALT", {"BYTE8": raw, "DISTANCE_UNIT": counter % 2})):
+      address, data, _ = packer.make_can_msg(name, bus, dict(values, COUNTER=counter))
+      if damage and address == 426:
+        data = bytes([data[0] ^ 1]) + data[1:]
+      frames.append(frame(bus, address, data.hex()))
+    observer.receive(event(t, *frames))
+    return observer.sample(t+.01, True, True)
+
+  assert send(1., 254, 63, bus=0) == (None, None)
+  assert send(1.02, 255, 63) == (63, None)
+  assert send(1.04, 0, 63) == (63, None)
+  assert send(1.06, 1, 255) == (None, None)
+  assert send(1.08, 2, 63, damage=True) == (None, None)
+  assert send(1.10, 3, 63) == (63, None)
+  assert send(1.12, 5, 63) == (None, None)
+  assert observer.sample(1.3, True, True) == (None, None)
