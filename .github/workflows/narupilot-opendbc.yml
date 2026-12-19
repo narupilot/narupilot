@@ -99,11 +99,12 @@ jobs:
           export GIT_INDEX_FILE="$RUNNER_TEMP/opendbc-write-index"
           git read-tree "$EXPECT_DEV"
           root="$RUNNER_TEMP/opendbc-proposal"
-          for path in "narupilot/patches/versions/opendbc-integration/$VERSION.patch" narupilot/patches/catalog.json narupilot/patches/dev.series docs/patches/opendbc-integration.md README.md; do
+          paths=$(python3 scripts/narupilot/opendbc_update.py --validate-paths "$root")
+          while IFS= read -r path; do
             [[ -f "$root/$path" && ! -L "$root/$path" ]]
             object=$(git hash-object -w --stdin < "$root/$path")
             git update-index --add --cacheinfo "100644,$object,$path"
-          done
+          done <<< "$paths"
           pin=$(cat "$root/pin")
           [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
           git update-index --cacheinfo "160000,$pin,opendbc_repo"
