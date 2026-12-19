@@ -41,8 +41,8 @@ speedd 관측 프로세스, speedStateSP, SpeedSource, HUD 세 경로, Mici와 �
 ### 실제 패치 파일
 
 - [`1.0.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.0.0.patch)
-- SHA-256 `994c45b3e4d1263164847f9e84b990f029e962c89d331de5f4956fb7b4e646c7`
-- 원본 커밋 `6e052e95cbc60f76d777390340ca1cbb56d86b9e`
+- SHA-256 `12a74d88e3c89575015ec6a47009bb1e976fc618d2a65dbde49c52796a26879b`
+- 원본 커밋 `e1c84a3fab83a13ddbbf8ff395bb0d5d6dc70eb7`
 
 ## 개인화 전환과 적용 제한
 

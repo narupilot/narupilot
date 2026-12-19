@@ -1,6 +1,6 @@
-From 6e052e95cbc60f76d777390340ca1cbb56d86b9e Mon Sep 17 00:00:00 2001
+From e1c84a3fab83a13ddbbf8ff395bb0d5d6dc70eb7 Mon Sep 17 00:00:00 2001
 From: SangUk Lee <dltkddnr04@icloud.com>
-Date: Sat, 19 Dec 2026 15:42:07 +0900
+Date: Sat, 19 Dec 2026 15:47:12 +0900
 Subject: [PATCH] narupilot speed-source-selection@1.0.0
 
 ---
@@ -19,11 +19,11 @@ Subject: [PATCH] narupilot speed-source-selection@1.0.0
  .../locationd/speed_data/profiles.json        |  18 +
  .../selfdrive/locationd/speed_data/replay.py  |  76 ++++
  openpilot/selfdrive/locationd/speedd.py       | 204 +++++++++
- .../locationd/test/test_speed_cruise.py       | 169 +++++++
- .../selfdrive/locationd/test/test_speedd.py   | 172 +++++++
+ .../locationd/test/test_speed_cruise.py       | 171 +++++++
+ .../selfdrive/locationd/test/test_speedd.py   | 181 ++++++++
  .../ui/mici/layouts/settings/vehicle.py       |  75 ++-
  .../selfdrive/ui/mici/onroad/hud_renderer.py  |   2 +-
- .../ui/mici/tests/test_mici_speed_source.py   |  97 ++++
+ .../ui/mici/tests/test_mici_speed_source.py   |  96 ++++
  openpilot/selfdrive/ui/onroad/hud_renderer.py |   2 +-
  .../ui/sunnypilot/onroad/speed_renderer.py    |   2 +-
  openpilot/selfdrive/ui/sunnypilot/ui_state.py |   2 +-
@@ -31,7 +31,7 @@ Subject: [PATCH] narupilot speed-source-selection@1.0.0
  openpilot/selfdrive/ui/translations/app_ko.po |  40 ++
  openpilot/selfdrive/ui/ui_state.py            |  13 +
  openpilot/system/manager/manager.py           |  15 +
- 27 files changed, 2446 insertions(+), 7 deletions(-)
+ 27 files changed, 2456 insertions(+), 7 deletions(-)
  create mode 100644 openpilot/selfdrive/locationd/speed_data/__init__.py
  create mode 100644 openpilot/selfdrive/locationd/speed_data/evaluate.py
  create mode 100644 openpilot/selfdrive/locationd/speed_data/extract.py
@@ -1983,10 +1983,10 @@ index 0000000000000000000000000000000000000000..3592ce998b51901b2630a5a81d1de201
 +  main()
 diff --git a/openpilot/selfdrive/locationd/test/test_speed_cruise.py b/openpilot/selfdrive/locationd/test/test_speed_cruise.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4e629b12d3034be2b38eb8cd63d4aa1a90d3aa4
+index 0000000000000000000000000000000000000000..7f382d6068aa9842b509a19770654ae8e14c08f3
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/test/test_speed_cruise.py
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,171 @@
 +"""Offline shadow model. Values are hypothetical kph targets, never commands.
 +
 +The curve maps raw speed to displayed speed. Stored targets stay in raw units;
@@ -1994,7 +1994,8 @@ index 0000000000000000000000000000000000000000..e4e629b12d3034be2b38eb8cd63d4aa1
 +"""
 +import math
 +
-+import pytest
++import unittest
++from openpilot.common.parameterized import parameterized
 +
 +from openpilot.selfdrive.locationd.speed_data import Curve
 +
@@ -2083,90 +2084,94 @@ index 0000000000000000000000000000000000000000..e4e629b12d3034be2b38eb8cd63d4aa1
 +  return accepted, rejected, max_error
 +
 +
-+@pytest.fixture
-+def curve():
-+  return Curve((0., 20., 40., 80.), (0., 22., 43., 83.))
++class TestSpeedCruise(unittest.TestCase):
++  def setUp(self):
++    self.curve = Curve((0., 20., 40., 80.), (0., 22., 43., 83.))
++
++  def test_manual_set_and_adjust_convert_once(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(22.)
++    assert shadow.target() == 20.
++    assert shadow.adjust_display(21.)
++    assert shadow.target() == 40.
++    assert shadow.adjust_display(-21.)
++    assert shadow.target() == 20.
++
++  def test_limits_are_in_their_own_units(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(43.)
++    assert shadow.target(display_limit=22.) == 20.
++    assert shadow.target(display_limit=22., lead_raw_ceiling=15.) == 15.
++    assert shadow.target(display_limit=70., lead_raw_ceiling=60.) == 40.
++    assert shadow.target() == 40.  # ceilings do not overwrite the setpoint
++
++  def test_override_standstill_restart_and_stock_scc(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(22.)
++    assert shadow.target(override=True) is None
++    assert shadow.target() == 20.
++    assert shadow.target(standstill=True) is None
++    assert shadow.target() is None
++    assert shadow.resume()
++    assert shadow.target() == 20.
++    assert shadow.target(stock_scc=True) is None
++    assert not shadow.resume()
++    assert shadow.target() is None
++
++  def test_switch_preserves_raw_target_without_repeated_conversion(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(43.)
++    other = Curve((0., 20., 40., 80.), (0., 21., 42., 84.))
++    for _ in range(10):
++      shadow.switch_curve(other)
++      assert shadow.target() == 40.
++      assert shadow.curve.forward(shadow.saved_raw) == 42.
++      shadow.switch_curve(curve)
++      assert shadow.target() == 40.
 +
 +
-+def test_manual_set_and_adjust_convert_once(curve):
-+  shadow = CruiseShadow(curve)
-+  assert shadow.set_display(22.)
-+  assert shadow.target() == pytest.approx(20.)
-+  assert shadow.adjust_display(21.)
-+  assert shadow.target() == pytest.approx(40.)
-+  assert shadow.adjust_display(-21.)
-+  assert shadow.target() == pytest.approx(20.)
++  @parameterized.expand([-1., 84., float('nan'), float('inf')])
++  def test_unknown_setpoint_blocks_output(self, value):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(22.)
++    assert not shadow.set_display(value)
++    assert shadow.target() is None
++    assert not shadow.resume()
 +
++  def test_unknown_limits_and_switch_block_output(self):
++    curve = self.curve
++    shadow = CruiseShadow(curve)
++    assert shadow.set_display(43.)
++    assert shadow.target(display_limit=100.) is None
++    assert shadow.target(lead_raw_ceiling=float('nan')) is None
++    shadow.switch_curve(Curve((0., 10.), (0., 11.)))
++    assert shadow.target() is None
++    assert not shadow.resume()
 +
-+def test_limits_are_in_their_own_units(curve):
-+  shadow = CruiseShadow(curve)
-+  assert shadow.set_display(43.)
-+  assert shadow.target(display_limit=22.) == pytest.approx(20.)
-+  assert shadow.target(display_limit=22., lead_raw_ceiling=15.) == pytest.approx(15.)
-+  assert shadow.target(display_limit=70., lead_raw_ceiling=60.) == pytest.approx(40.)
-+  assert shadow.target() == pytest.approx(40.)  # ceilings do not overwrite the setpoint
-+
-+
-+def test_override_standstill_restart_and_stock_scc(curve):
-+  shadow = CruiseShadow(curve)
-+  assert shadow.set_display(22.)
-+  assert shadow.target(override=True) is None
-+  assert shadow.target() == pytest.approx(20.)
-+  assert shadow.target(standstill=True) is None
-+  assert shadow.target() is None
-+  assert shadow.resume()
-+  assert shadow.target() == pytest.approx(20.)
-+  assert shadow.target(stock_scc=True) is None
-+  assert not shadow.resume()
-+  assert shadow.target() is None
-+
-+
-+def test_switch_preserves_raw_target_without_repeated_conversion(curve):
-+  shadow = CruiseShadow(curve)
-+  assert shadow.set_display(43.)
-+  other = Curve((0., 20., 40., 80.), (0., 21., 42., 84.))
-+  for _ in range(10):
-+    shadow.switch_curve(other)
-+    assert shadow.target() == pytest.approx(40.)
-+    assert shadow.curve.forward(shadow.saved_raw) == pytest.approx(42.)
-+    shadow.switch_curve(curve)
-+    assert shadow.target() == pytest.approx(40.)
-+
-+
-+@pytest.mark.parametrize("value", [-1., 84., float('nan'), float('inf')])
-+def test_unknown_setpoint_blocks_output(curve, value):
-+  shadow = CruiseShadow(curve)
-+  assert shadow.set_display(22.)
-+  assert not shadow.set_display(value)
-+  assert shadow.target() is None
-+  assert not shadow.resume()
-+
-+
-+def test_unknown_limits_and_switch_block_output(curve):
-+  shadow = CruiseShadow(curve)
-+  assert shadow.set_display(43.)
-+  assert shadow.target(display_limit=100.) is None
-+  assert shadow.target(lead_raw_ceiling=float('nan')) is None
-+  shadow.switch_curve(Curve((0., 10.), (0., 11.)))
-+  assert shadow.target() is None
-+  assert not shadow.resume()
-+
-+
-+def test_sample_evaluation(curve):
-+  accepted, rejected, error = evaluate_raw_samples(curve, [0., 1., 20., 40., 80., 81., float('nan')])
-+  assert (accepted, rejected) == (5, 2)
-+  assert error < 1e-10
++  def test_sample_evaluation(self):
++    curve = self.curve
++    accepted, rejected, error = evaluate_raw_samples(curve, [0., 1., 20., 40., 80., 81., float('nan')])
++    assert (accepted, rejected) == (5, 2)
++    assert error < 1e-10
 diff --git a/openpilot/selfdrive/locationd/test/test_speedd.py b/openpilot/selfdrive/locationd/test/test_speedd.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..7c1c27ce00e9fe4d396074aab196b403317a5898
+index 0000000000000000000000000000000000000000..69973913c856543c8b37bae61268dea61f62c6a5
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/test/test_speedd.py
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,181 @@
 +import json
 +from types import SimpleNamespace
 +
 +import numpy as np
-+import pytest
++import unittest
++import tempfile
++from pathlib import Path
++from openpilot.common.parameterized import parameterized
 +
 +from openpilot.cereal import messaging
 +from openpilot.selfdrive.locationd.speed_data import Curve, supported
@@ -2183,157 +2188,163 @@ index 0000000000000000000000000000000000000000..7c1c27ce00e9fe4d396074aab196b403
 +    learner.observe(tt, xx, yy)
 +
 +
-+def test_curve_and_no_extrapolation():
-+  curve = Curve((0., 20., 50.), (0., 22., 53.))
-+  for x in np.arange(0, 50.01, .05):
-+    mapped = curve.forward(x)
-+    assert mapped is not None and curve.inverse(mapped) == pytest.approx(x)
-+  for x in (-1, 100, np.nan, np.inf):
-+    assert curve.forward(x) is None
-+    assert curve.inverse(x) is None
-+  for axis in [(0., 0.), (0., np.nan), (55., 22.), (0., 80.)]:
-+    with pytest.raises(ValueError):
-+      Curve((0., 20.), axis)
++class TestSpeedLearning(unittest.TestCase):
++  def setUp(self):
++    directory = tempfile.TemporaryDirectory()
++    self.addCleanup(directory.cleanup)
++    self.root = Path(directory.name)
++
++  def test_curve_and_no_extrapolation(self):
++    curve = Curve((0., 20., 50.), (0., 22., 53.))
++    for x in np.arange(0, 50.01, .05):
++      mapped = curve.forward(x)
++      assert mapped is not None
++      inverse = curve.inverse(mapped)
++      assert inverse is not None and abs(inverse - x) < 1e-8
++    for x in (-1, 100, np.nan, np.inf):
++      assert curve.forward(x) is None
++      assert curve.inverse(x) is None
++    for axis in [(0., 0.), (0., np.nan), (55., 22.), (0., 80.)]:
++      with self.assertRaises(ValueError):
++        Curve((0., 20.), axis)
++
++  def test_multiple_priors_and_local_fallback(self):
++    x = np.linspace(25, 55, 300)
++    choices = []
++    for offset in (0., 3., 6.):
++      learner = Learner("HYUNDAI_IONIQ_5", "trip")
++      learner.choose_prior(x, np.round(x+offset))
++      choices.append(learner.seed)
++      assert learner.display(40., 40.+offset) is None
++    assert len(set(choices)) == 3 and choices[2] == "local"
++    assert not supported("unrecognized")
 +
 +
-+def test_multiple_priors_and_local_fallback():
-+  x = np.linspace(25, 55, 300)
-+  choices = []
-+  for offset in (0., 3., 6.):
-+    learner = Learner("HYUNDAI_IONIQ_5", "trip")
-+    learner.choose_prior(x, np.round(x+offset))
-+    choices.append(learner.seed)
-+    assert learner.display(40., 40.+offset) is None
-+  assert len(set(choices)) == 3 and choices[2] == "local"
-+  assert not supported("unrecognized")
++  @parameterized.expand([(.21,.1), (.34,.05), (.12,.11)])
++  def test_three_trip_validation_and_drift(self, lag, dt):
++    tmp_path = self.root
++    path = tmp_path / 'model'
++    for trip in range(3):
++      learner = Learner("HONDA_ACCORD", str(trip))
++      learner.restore(path)
++      assert learner.display(40, 41) is None
++      segment(learner, lag=lag, dt=dt, noise=.005)
++      assert abs(np.median(learner.lags)/1000-lag) < .045
++      assert learner.coverage < 1
++      learner.save(path, 250)
++      if trip < 2:
++        assert not learner.qualified and learner.previous is None
++    assert learner.qualified and learner.count >= 300
++    shown = learner.display(40, 41)
++    assert shown is not None and abs(shown-41.) <= .1
++    assert learner.display(75, 76) is None and learner.display(40, 37) is None
++    restored = Learner("HONDA_ACCORD", "2")
++    restored.restore(path)
++    assert restored.previous == learner.previous and restored.independent is None and not restored.qualified
++    segment(learner, offset=5, lag=lag, dt=dt, duration=80)
++    assert learner.shifted and not learner.qualified and learner.display(40, 45) is None
 +
++  def test_no_approval_for_insufficient_or_inconsistent_data(self):
++    tmp_path = self.root
++    for trip in range(4):
++      learner = Learner("HONDA_ACCORD", str(trip))
++      learner.restore(tmp_path/'model')
++      segment(learner, noise=.1, hysteresis=.7)
++      learner.save(tmp_path/'model', 360)
++      assert not learner.qualified
++    for invalid in (0., 2., 151., np.nan, np.inf):
++      learner.observe(0., 30., 30)
++      learner.observe(.1, invalid, 30)
++      assert not learner.window
 +
-+@pytest.mark.parametrize("lag,dt", [(.21,.1), (.34,.05), (.12,.11)])
-+def test_three_trip_validation_and_drift(tmp_path, lag, dt):
-+  path = tmp_path / 'model'
-+  for trip in range(3):
-+    learner = Learner("HONDA_ACCORD", str(trip))
-+    learner.restore(path)
-+    assert learner.display(40, 41) is None
-+    segment(learner, lag=lag, dt=dt, noise=.005)
-+    assert abs(np.median(learner.lags)/1000-lag) < .045
-+    assert learner.coverage < 1
-+    learner.save(path, 250)
-+    if trip < 2:
-+      assert not learner.qualified and learner.previous is None
-+  assert learner.qualified and learner.count >= 300
-+  assert learner.display(40, 41) == pytest.approx(41., abs=.1)
-+  assert learner.display(75, 76) is None and learner.display(40, 37) is None
-+  restored = Learner("HONDA_ACCORD", "2")
-+  restored.restore(path)
-+  assert restored.previous == learner.previous and restored.independent is None and not restored.qualified
-+  segment(learner, offset=5, lag=lag, dt=dt, duration=80)
-+  assert learner.shifted and not learner.qualified and learner.display(40, 45) is None
-+
-+
-+def test_no_approval_for_insufficient_or_inconsistent_data(tmp_path):
-+  for trip in range(4):
-+    learner = Learner("HONDA_ACCORD", str(trip))
-+    learner.restore(tmp_path/'model')
-+    segment(learner, noise=.1, hysteresis=.7)
-+    learner.save(tmp_path/'model', 360)
-+    assert not learner.qualified
-+  for invalid in (0., 2., 151., np.nan, np.inf):
-+    learner.observe(0., 30., 30)
-+    learner.observe(.1, invalid, 30)
-+    assert not learner.window
-+
-+
-+def test_atomic_cache_and_fallback(tmp_path):
-+  assert not cache_path(tmp_path, "A", "0"*17)
-+  path = cache_path(tmp_path, "A", "XBCD0123456789101")
-+  assert path != cache_path(tmp_path, "A", "XBCD0123456789102")
-+  assert path != cache_path(tmp_path, "B", "XBCD0123456789101")
-+  assert path
-+  learner = Learner("A", "first")
-+  segment(learner)
-+  learner.save(path, 0)
-+  before = path.read_bytes()
-+  learner.trips.append("next")
-+  learner.save(path, 10)
-+  assert path.read_bytes() == before
-+  learner.save(path, 305)
-+  path.write_text("corrupt")
-+  for platform, quantum in [("A", 1.609344), ("B", 1.)]:
-+    other = Learner(platform, "third", quantum=quantum)
-+    other.restore(path)
-+    assert not other.bins
-+  restored = Learner("A", "third")
-+  restored.restore(path)
-+  assert restored.trips == ["first"]
-+  assert json.loads(before)[0]
-+  assert restored.candidate == learner.candidate
-+
-+
-+def test_input_guards():
-+  cs = SimpleNamespace(canValid=True, gearShifter="drive", standstill=False, espActive=False, brakePressed=False, aEgo=.5)
-+  assert eligible(cs)
-+  for field, val in {"canValid": False, "gearShifter": "reverse", "standstill": True, "espActive": True, "brakePressed": True, "aEgo": 4.}.items():
-+    assert not eligible(SimpleNamespace(**(vars(cs) | {field: val})))
-+  assert decode(160, bytes(24)) is None and decode(426, bytes(16)) is None
-+  obs = Observer(Learner('TEST', 'drive'), 1)
-+  obs.last = {160: (1., 10, 30.), 426: (1., 10, 32.)}
-+  assert obs.sample(1.01, True, True) == (32, None)
-+  assert obs.sample(1.21, True, True) == (None, None)
-+  obs.receive(SimpleNamespace(valid=False))
-+  assert not obs.last
-+
-+
-+def test_status_serialization():
-+  event = messaging.new_message("speedStateSP", valid=True)
-+  event.speedStateSP.platform = "HONDA_ACCORD"
-+  assert event.which() == "speedStateSP" and not event.speedStateSP.active
-+  assert event.to_bytes()
-+
-+
-+def test_restart_does_not_extend_partial_evidence(tmp_path):
-+  path = tmp_path/'car.json'
-+  for trip in range(3):
-+    learner = Learner('HONDA_ACCORD', str(trip))
-+    learner.restore(path)
++  def test_atomic_cache_and_fallback(self):
++    tmp_path = self.root
++    assert not cache_path(tmp_path, "A", "0"*17)
++    path = cache_path(tmp_path, "A", "XBCD0123456789101")
++    assert path != cache_path(tmp_path, "A", "XBCD0123456789102")
++    assert path != cache_path(tmp_path, "B", "XBCD0123456789101")
++    assert path
++    learner = Learner("A", "first")
 +    segment(learner)
-+    learner.save(path, 1)
-+  assert learner.qualified
-+  copied = tmp_path/'other.json'
-+  copied.write_bytes(path.read_bytes())
-+  other = Learner('HONDA_ACCORD', '4')
-+  other.restore(copied)
-+  assert not other.bins and not other.previous
-+  other.restore(path)
-+  for i in range(900):
-+    other.observe(i*.1, 40., 41.)
-+  assert other.previous and not other.qualified
-+  assert other.display(40., 41.) is None
-+  segment(other)
-+  assert other.qualified
-+  other.interrupt()
-+  assert other.display(40., 41.) is None
++    learner.save(path, 0)
++    before = path.read_bytes()
++    learner.trips.append("next")
++    learner.save(path, 10)
++    assert path.read_bytes() == before
++    learner.save(path, 305)
++    path.write_text("corrupt")
++    for platform, quantum in [("A", 1.609344), ("B", 1.)]:
++      other = Learner(platform, "third", quantum=quantum)
++      other.restore(path)
++      assert not other.bins
++    restored = Learner("A", "third")
++    restored.restore(path)
++    assert restored.trips == ["first"]
++    assert json.loads(before)[0]
++    assert restored.candidate == learner.candidate
 +
++  def test_input_guards(self):
++    cs = SimpleNamespace(canValid=True, gearShifter="drive", standstill=False, espActive=False, brakePressed=False, aEgo=.5)
++    assert eligible(cs)
++    for field, val in {"canValid": False, "gearShifter": "reverse", "standstill": True, "espActive": True, "brakePressed": True, "aEgo": 4.}.items():
++      assert not eligible(SimpleNamespace(**(vars(cs) | {field: val})))
++    assert decode(160, bytes(24)) is None and decode(426, bytes(16)) is None
++    obs = Observer(Learner('TEST', 'drive'), 1)
++    obs.last = {160: (1., 10, 30.), 426: (1., 10, 32.)}
++    assert obs.sample(1.01, True, True) == (32, None)
++    assert obs.sample(1.21, True, True) == (None, None)
++    obs.receive(SimpleNamespace(valid=False))
++    assert not obs.last
 +
-+def test_honda_cadence_and_counter():
-+  from opendbc.car.honda.hondacan import honda_checksum
-+  def frame(addr, packed):
-+    payload = bytearray(packed.to_bytes(8, 'big'))
-+    payload[-1] |= honda_checksum(addr, None, payload)
-+    return SimpleNamespace(src=1, address=addr, dat=bytes(payload))
++  def test_status_serialization(self):
++    event = messaging.new_message("speedStateSP", valid=True)
++    event.speedStateSP.platform = "HONDA_ACCORD"
++    assert event.which() == "speedStateSP" and not event.speedStateSP.active
++    assert event.to_bytes()
 +
-+  learner = Learner('HONDA_ACCORD', 'drive')
-+  obs = Observer(learner, 1)
-+  wheel = frame(464, sum(4000 << shift for shift in (49, 34, 19, 4)))
-+  for i in range(100):
-+    frames = [wheel]
-+    if not i % 5:
-+      frames.append(frame(777, (41 << 32) | ((i//5)%4 << 4)))
-+    obs.receive(SimpleNamespace(valid=True, logMonoTime=i*20000000, can=frames))
-+    assert obs.sample(i*.02+.001, True, True) == (41, None)
-+  assert len(learner.window) == 20 and learner.window[-1][1:] == (40., 41.)
-+  obs.receive(SimpleNamespace(valid=True, logMonoTime=2000000000, can=[frame(777, (41 << 32) | (3 << 4))]))
-+  assert not obs.last and not learner.window
++  def test_restart_does_not_extend_partial_evidence(self):
++    tmp_path = self.root
++    path = tmp_path/'car.json'
++    for trip in range(3):
++      learner = Learner('HONDA_ACCORD', str(trip))
++      learner.restore(path)
++      segment(learner)
++      learner.save(path, 1)
++    assert learner.qualified
++    copied = tmp_path/'other.json'
++    copied.write_bytes(path.read_bytes())
++    other = Learner('HONDA_ACCORD', '4')
++    other.restore(copied)
++    assert not other.bins and not other.previous
++    other.restore(path)
++    for i in range(900):
++      other.observe(i*.1, 40., 41.)
++    assert other.previous and not other.qualified
++    assert other.display(40., 41.) is None
++    segment(other)
++    assert other.qualified
++    other.interrupt()
++    assert other.display(40., 41.) is None
++
++  def test_honda_cadence_and_counter(self):
++    from opendbc.car.honda.hondacan import honda_checksum
++    def frame(addr, packed):
++      payload = bytearray(packed.to_bytes(8, 'big'))
++      payload[-1] |= honda_checksum(addr, None, payload)
++      return SimpleNamespace(src=1, address=addr, dat=bytes(payload))
++
++    learner = Learner('HONDA_ACCORD', 'drive')
++    obs = Observer(learner, 1)
++    wheel = frame(464, sum(4000 << shift for shift in (49, 34, 19, 4)))
++    for i in range(100):
++      frames = [wheel]
++      if not i % 5:
++        frames.append(frame(777, (41 << 32) | ((i//5)%4 << 4)))
++      obs.receive(SimpleNamespace(valid=True, logMonoTime=i*20000000, can=frames))
++      assert obs.sample(i*.02+.001, True, True) == (41, None)
++    assert len(learner.window) == 20 and learner.window[-1][1:] == (40., 41.)
++    obs.receive(SimpleNamespace(valid=True, logMonoTime=2000000000, can=[frame(777, (41 << 32) | (3 << 4))]))
++    assert not obs.last and not learner.window
 diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 index ca382a6cc0059829f24ce6c71ca00983544f7507..bd7cd927ec17089ccc9f0a1abcdc8a14f4b648de 100644
 --- a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
@@ -2461,10 +2472,10 @@ index 06a75897126b64627a138f0bd52525fd9580ca6f..b7488f6bbc09a81abc540d780451f9ba
      """Render HUD elements to the screen."""
 diff --git a/openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py b/openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..b717a65507196ae9bee679732f167301bb555c22
+index 0000000000000000000000000000000000000000..16bdeeabe4fe92094c7e5206f9eee2675b6131d1
 --- /dev/null
 +++ b/openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,96 @@
 +import time
 +import unittest
 +from types import SimpleNamespace
@@ -2499,10 +2510,10 @@ index 0000000000000000000000000000000000000000..b717a65507196ae9bee679732f167301
 +    self.addCleanup(translate.stop)
 +
 +  def test_selected_and_applied_are_separate(self):
-+    self.assertIn("Selected: Instrument Cluster", vehicle.speed_source_status())
-+    self.assertIn("Applied: Wheel Sensors", vehicle.speed_source_status())
++    assert "Selected: Instrument Cluster" in vehicle.speed_source_status()
++    assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
 +    self.sm["speedStateSP"].active = True
-+    self.assertIn("Applied: Instrument Cluster", vehicle.speed_source_status())
++    assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
 +
 +  def test_stale_invalid_or_wrong_vehicle_status_is_unavailable(self):
 +    for field in ("alive", "valid", "age", "platform", "received"):
@@ -2513,7 +2524,7 @@ index 0000000000000000000000000000000000000000..b717a65507196ae9bee679732f167301
 +        self.sm["speedStateSP"].platform = "OTHER" if field == "platform" else "TEST"
 +        self.state.received_since_started = lambda _, f=field: f != "received"
 +        self.assertIsNone(vehicle.speed_source_state())
-+        self.assertIn("Speed source status unavailable", vehicle.speed_source_status())
++        assert "Speed source status unavailable" in vehicle.speed_source_status()
 +
 +  def test_interlock_and_unsupported_reversion(self):
 +    self.sm["speedStateSP"].supported = False
@@ -2536,7 +2547,7 @@ index 0000000000000000000000000000000000000000..b717a65507196ae9bee679732f167301
 +    self.state.is_offroad = lambda: True
 +    with patch("openpilot.selfdrive.locationd.speed_data.supported", return_value=True) as supported:
 +      self.assertTrue(vehicle.speed_source_change_allowed())
-+      self.assertIn("Applied: Unavailable", vehicle.speed_source_status())
++      assert "Applied: Unavailable" in vehicle.speed_source_status()
 +      supported.assert_called_with("TEST")
 +
 +  def test_selection_rechecks_interlock(self):
@@ -2544,24 +2555,23 @@ index 0000000000000000000000000000000000000000..b717a65507196ae9bee679732f167301
 +    vehicle.SettingMultiChoice._select(control, "Instrument Cluster")
 +    self.params.put.assert_not_called()
 +
-+
-+def test_hud_only_uses_fresh_qualified_observation():
-+  from openpilot.selfdrive.ui.ui_state import UIState
-+  sm = FakeSubMaster()
-+  sm['carState'] = SimpleNamespace(vEgo=10.)
-+  sm.alive['carState'] = sm.valid['carState'] = True
-+  state = sm['speedStateSP']
-+  state.validated, state.observed, state.clusterSpeed = True, True, 11.
-+  ui = Mock(spec=UIState, started=True, sm=sm, CP=SimpleNamespace(carFingerprint='TEST'), received_since_started=lambda _: True)
-+  assert UIState.display_speed(ui, 10.5) == 10.
-+  state.active = True
-+  assert UIState.display_speed(ui, 10.5) == 11.
-+  for key in ('validated', 'observed', 'active'):
-+    setattr(state, key, False)
++  def test_hud_only_uses_fresh_qualified_observation(self):
++    from openpilot.selfdrive.ui.ui_state import UIState
++    sm = FakeSubMaster()
++    sm['carState'] = SimpleNamespace(vEgo=10.)
++    sm.alive['carState'] = sm.valid['carState'] = True
++    state = sm['speedStateSP']
++    state.validated, state.observed, state.clusterSpeed = True, True, 11.
++    ui = Mock(spec=UIState, started=True, sm=sm, CP=SimpleNamespace(carFingerprint='TEST'), received_since_started=lambda _: True)
 +    assert UIState.display_speed(ui, 10.5) == 10.
-+    setattr(state, key, True)
-+  sm.logMonoTime['speedStateSP'] -= 500000000
-+  assert UIState.display_speed(ui, 10.5) == 10.5
++    state.active = True
++    assert UIState.display_speed(ui, 10.5) == 11.
++    for key in ('validated', 'observed', 'active'):
++      setattr(state, key, False)
++      assert UIState.display_speed(ui, 10.5) == 10.
++      setattr(state, key, True)
++    sm.logMonoTime['speedStateSP'] -= 500000000
++    assert UIState.display_speed(ui, 10.5) == 10.5
 diff --git a/openpilot/selfdrive/ui/onroad/hud_renderer.py b/openpilot/selfdrive/ui/onroad/hud_renderer.py
 index cfbefa1ac5a3404c3c683d03d3aa67b16e489a7d..275d98b00e01d32b8a4af292450ad0bc60abf491 100644
 --- a/openpilot/selfdrive/ui/onroad/hud_renderer.py

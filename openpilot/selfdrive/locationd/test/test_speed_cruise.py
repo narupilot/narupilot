@@ -5,7 +5,8 @@ display requests and display limits are inverted only at the input boundary.
 """
 import math
 
-import pytest
+import unittest
+from openpilot.common.parameterized import parameterized
 
 from openpilot.selfdrive.locationd.speed_data import Curve
 
@@ -94,76 +95,77 @@ def evaluate_raw_samples(curve, samples):
   return accepted, rejected, max_error
 
 
-@pytest.fixture
-def curve():
-  return Curve((0., 20., 40., 80.), (0., 22., 43., 83.))
+class TestSpeedCruise(unittest.TestCase):
+  def setUp(self):
+    self.curve = Curve((0., 20., 40., 80.), (0., 22., 43., 83.))
+
+  def test_manual_set_and_adjust_convert_once(self):
+    curve = self.curve
+    shadow = CruiseShadow(curve)
+    assert shadow.set_display(22.)
+    assert shadow.target() == 20.
+    assert shadow.adjust_display(21.)
+    assert shadow.target() == 40.
+    assert shadow.adjust_display(-21.)
+    assert shadow.target() == 20.
+
+  def test_limits_are_in_their_own_units(self):
+    curve = self.curve
+    shadow = CruiseShadow(curve)
+    assert shadow.set_display(43.)
+    assert shadow.target(display_limit=22.) == 20.
+    assert shadow.target(display_limit=22., lead_raw_ceiling=15.) == 15.
+    assert shadow.target(display_limit=70., lead_raw_ceiling=60.) == 40.
+    assert shadow.target() == 40.  # ceilings do not overwrite the setpoint
+
+  def test_override_standstill_restart_and_stock_scc(self):
+    curve = self.curve
+    shadow = CruiseShadow(curve)
+    assert shadow.set_display(22.)
+    assert shadow.target(override=True) is None
+    assert shadow.target() == 20.
+    assert shadow.target(standstill=True) is None
+    assert shadow.target() is None
+    assert shadow.resume()
+    assert shadow.target() == 20.
+    assert shadow.target(stock_scc=True) is None
+    assert not shadow.resume()
+    assert shadow.target() is None
+
+  def test_switch_preserves_raw_target_without_repeated_conversion(self):
+    curve = self.curve
+    shadow = CruiseShadow(curve)
+    assert shadow.set_display(43.)
+    other = Curve((0., 20., 40., 80.), (0., 21., 42., 84.))
+    for _ in range(10):
+      shadow.switch_curve(other)
+      assert shadow.target() == 40.
+      assert shadow.curve.forward(shadow.saved_raw) == 42.
+      shadow.switch_curve(curve)
+      assert shadow.target() == 40.
 
 
-def test_manual_set_and_adjust_convert_once(curve):
-  shadow = CruiseShadow(curve)
-  assert shadow.set_display(22.)
-  assert shadow.target() == pytest.approx(20.)
-  assert shadow.adjust_display(21.)
-  assert shadow.target() == pytest.approx(40.)
-  assert shadow.adjust_display(-21.)
-  assert shadow.target() == pytest.approx(20.)
+  @parameterized.expand([-1., 84., float('nan'), float('inf')])
+  def test_unknown_setpoint_blocks_output(self, value):
+    curve = self.curve
+    shadow = CruiseShadow(curve)
+    assert shadow.set_display(22.)
+    assert not shadow.set_display(value)
+    assert shadow.target() is None
+    assert not shadow.resume()
 
+  def test_unknown_limits_and_switch_block_output(self):
+    curve = self.curve
+    shadow = CruiseShadow(curve)
+    assert shadow.set_display(43.)
+    assert shadow.target(display_limit=100.) is None
+    assert shadow.target(lead_raw_ceiling=float('nan')) is None
+    shadow.switch_curve(Curve((0., 10.), (0., 11.)))
+    assert shadow.target() is None
+    assert not shadow.resume()
 
-def test_limits_are_in_their_own_units(curve):
-  shadow = CruiseShadow(curve)
-  assert shadow.set_display(43.)
-  assert shadow.target(display_limit=22.) == pytest.approx(20.)
-  assert shadow.target(display_limit=22., lead_raw_ceiling=15.) == pytest.approx(15.)
-  assert shadow.target(display_limit=70., lead_raw_ceiling=60.) == pytest.approx(40.)
-  assert shadow.target() == pytest.approx(40.)  # ceilings do not overwrite the setpoint
-
-
-def test_override_standstill_restart_and_stock_scc(curve):
-  shadow = CruiseShadow(curve)
-  assert shadow.set_display(22.)
-  assert shadow.target(override=True) is None
-  assert shadow.target() == pytest.approx(20.)
-  assert shadow.target(standstill=True) is None
-  assert shadow.target() is None
-  assert shadow.resume()
-  assert shadow.target() == pytest.approx(20.)
-  assert shadow.target(stock_scc=True) is None
-  assert not shadow.resume()
-  assert shadow.target() is None
-
-
-def test_switch_preserves_raw_target_without_repeated_conversion(curve):
-  shadow = CruiseShadow(curve)
-  assert shadow.set_display(43.)
-  other = Curve((0., 20., 40., 80.), (0., 21., 42., 84.))
-  for _ in range(10):
-    shadow.switch_curve(other)
-    assert shadow.target() == pytest.approx(40.)
-    assert shadow.curve.forward(shadow.saved_raw) == pytest.approx(42.)
-    shadow.switch_curve(curve)
-    assert shadow.target() == pytest.approx(40.)
-
-
-@pytest.mark.parametrize("value", [-1., 84., float('nan'), float('inf')])
-def test_unknown_setpoint_blocks_output(curve, value):
-  shadow = CruiseShadow(curve)
-  assert shadow.set_display(22.)
-  assert not shadow.set_display(value)
-  assert shadow.target() is None
-  assert not shadow.resume()
-
-
-def test_unknown_limits_and_switch_block_output(curve):
-  shadow = CruiseShadow(curve)
-  assert shadow.set_display(43.)
-  assert shadow.target(display_limit=100.) is None
-  assert shadow.target(lead_raw_ceiling=float('nan')) is None
-  shadow.switch_curve(Curve((0., 10.), (0., 11.)))
-  assert shadow.target() is None
-  assert not shadow.resume()
-
-
-def test_sample_evaluation(curve):
-  accepted, rejected, error = evaluate_raw_samples(curve, [0., 1., 20., 40., 80., 81., float('nan')])
-  assert (accepted, rejected) == (5, 2)
-  assert error < 1e-10
+  def test_sample_evaluation(self):
+    curve = self.curve
+    accepted, rejected, error = evaluate_raw_samples(curve, [0., 1., 20., 40., 80., 81., float('nan')])
+    assert (accepted, rejected) == (5, 2)
+    assert error < 1e-10

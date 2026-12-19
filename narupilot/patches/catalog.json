@@ -1127,8 +1127,8 @@
         {
           "version": "1.0.0",
           "file": "versions/speed-source-selection/1.0.0.patch",
-          "sha256": "994c45b3e4d1263164847f9e84b990f029e962c89d331de5f4956fb7b4e646c7",
-          "source_commit": "6e052e95cbc60f76d777390340ca1cbb56d86b9e",
+          "sha256": "12a74d88e3c89575015ec6a47009bb1e976fc618d2a65dbde49c52796a26879b",
+          "source_commit": "e1c84a3fab83a13ddbbf8ff395bb0d5d6dc70eb7",
           "depends_on": [
             "vehicle-ui@1.4.1",
             "steering-angle-source@1.3.12"

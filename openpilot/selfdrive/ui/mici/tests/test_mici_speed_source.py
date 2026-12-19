@@ -32,10 +32,10 @@ class TestMiciSpeedSource(unittest.TestCase):
     self.addCleanup(translate.stop)
 
   def test_selected_and_applied_are_separate(self):
-    self.assertIn("Selected: Instrument Cluster", vehicle.speed_source_status())
-    self.assertIn("Applied: Wheel Sensors", vehicle.speed_source_status())
+    assert "Selected: Instrument Cluster" in vehicle.speed_source_status()
+    assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
     self.sm["speedStateSP"].active = True
-    self.assertIn("Applied: Instrument Cluster", vehicle.speed_source_status())
+    assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
 
   def test_stale_invalid_or_wrong_vehicle_status_is_unavailable(self):
     for field in ("alive", "valid", "age", "platform", "received"):
@@ -46,7 +46,7 @@ class TestMiciSpeedSource(unittest.TestCase):
         self.sm["speedStateSP"].platform = "OTHER" if field == "platform" else "TEST"
         self.state.received_since_started = lambda _, f=field: f != "received"
         self.assertIsNone(vehicle.speed_source_state())
-        self.assertIn("Speed source status unavailable", vehicle.speed_source_status())
+        assert "Speed source status unavailable" in vehicle.speed_source_status()
 
   def test_interlock_and_unsupported_reversion(self):
     self.sm["speedStateSP"].supported = False
@@ -69,7 +69,7 @@ class TestMiciSpeedSource(unittest.TestCase):
     self.state.is_offroad = lambda: True
     with patch("openpilot.selfdrive.locationd.speed_data.supported", return_value=True) as supported:
       self.assertTrue(vehicle.speed_source_change_allowed())
-      self.assertIn("Applied: Unavailable", vehicle.speed_source_status())
+      assert "Applied: Unavailable" in vehicle.speed_source_status()
       supported.assert_called_with("TEST")
 
   def test_selection_rechecks_interlock(self):
@@ -77,21 +77,20 @@ class TestMiciSpeedSource(unittest.TestCase):
     vehicle.SettingMultiChoice._select(control, "Instrument Cluster")
     self.params.put.assert_not_called()
 
-
-def test_hud_only_uses_fresh_qualified_observation():
-  from openpilot.selfdrive.ui.ui_state import UIState
-  sm = FakeSubMaster()
-  sm['carState'] = SimpleNamespace(vEgo=10.)
-  sm.alive['carState'] = sm.valid['carState'] = True
-  state = sm['speedStateSP']
-  state.validated, state.observed, state.clusterSpeed = True, True, 11.
-  ui = Mock(spec=UIState, started=True, sm=sm, CP=SimpleNamespace(carFingerprint='TEST'), received_since_started=lambda _: True)
-  assert UIState.display_speed(ui, 10.5) == 10.
-  state.active = True
-  assert UIState.display_speed(ui, 10.5) == 11.
-  for key in ('validated', 'observed', 'active'):
-    setattr(state, key, False)
+  def test_hud_only_uses_fresh_qualified_observation(self):
+    from openpilot.selfdrive.ui.ui_state import UIState
+    sm = FakeSubMaster()
+    sm['carState'] = SimpleNamespace(vEgo=10.)
+    sm.alive['carState'] = sm.valid['carState'] = True
+    state = sm['speedStateSP']
+    state.validated, state.observed, state.clusterSpeed = True, True, 11.
+    ui = Mock(spec=UIState, started=True, sm=sm, CP=SimpleNamespace(carFingerprint='TEST'), received_since_started=lambda _: True)
     assert UIState.display_speed(ui, 10.5) == 10.
-    setattr(state, key, True)
-  sm.logMonoTime['speedStateSP'] -= 500000000
-  assert UIState.display_speed(ui, 10.5) == 10.5
+    state.active = True
+    assert UIState.display_speed(ui, 10.5) == 11.
+    for key in ('validated', 'observed', 'active'):
+      setattr(state, key, False)
+      assert UIState.display_speed(ui, 10.5) == 10.
+      setattr(state, key, True)
+    sm.logMonoTime['speedStateSP'] -= 500000000
+    assert UIState.display_speed(ui, 10.5) == 10.5
