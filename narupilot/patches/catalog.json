@@ -1192,6 +1192,20 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.4.1",
+          "file": "versions/speed-source-selection/1.4.1.patch",
+          "sha256": "1c64a7b326890a98c5e9cf71dbe96b3611e88618c7453a85bfd0fc12d136eb17",
+          "source_commit": "b27547e2dadb04efa22becb629687e9bf0fddcc0",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "steering-angle-source@1.3.12",
+            "opendbc-integration@1.0.3"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
