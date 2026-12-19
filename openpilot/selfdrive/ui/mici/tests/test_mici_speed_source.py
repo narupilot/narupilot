@@ -184,3 +184,68 @@ class TestMiciSpeedSource(unittest.TestCase):
       reopened = Params(directory)
       reopened.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START | ParamKeyFlag.CLEAR_ON_IGNITION_ON)
       assert reopened.get(key, return_default=True) == 1
+
+
+class TestSpeedLanguage(unittest.TestCase):
+  def test_speed_catalog_and_language_restart(self):
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp_path:
+      check_speed_catalog_and_language_restart(tmp_path)
+
+
+def check_speed_catalog_and_language_restart(tmp_path):
+  from pathlib import Path
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.ui.translations.potools import extract_strings, parse_po
+  from openpilot.system.ui.lib.multilang import Multilang, TRANSLATIONS_DIR
+
+  src = Path(vehicle.__file__)
+  messages = {entry.msgid for entry in extract_strings([src.name], str(src.parent))}
+  catalog = Path(str(TRANSLATIONS_DIR))
+  expected = {
+    "Speed Source": "속도 소스", "Wheel Sensors": "휠 센서", "Instrument Cluster": "계기판",
+    "Instrument Cluster (Learning)": "계기판 (학습 중)", "Instrument Cluster (Partial)": "계기판 (부분 적용)",
+    "Instrument Cluster (Ready)": "계기판 (준비됨)", "Instrument Cluster (Unavailable)": "계기판 (확인 불가)",
+    "Selected: {}\nApplied: {}": "선택: {}\n적용: {}", "Unavailable": "확인 불가",
+    "Start vehicle to identify": "차량 시동 후 확인", "Vehicle not supported": "지원하지 않는 차량",
+    "Speed source status unavailable": "속도 소스 상태 확인 불가", "Disengage control to change": "제어 해제 후 변경 가능",
+    "scroll for details": "밀어서 세부 내용 보기",
+    "Choose wheel sensors or the instrument cluster. Disengage control to change.":
+      "휠 센서 또는 계기판을 선택합니다. 제어 해제 후 변경할 수 있습니다.",
+  }
+  assert expected.keys() <= messages
+  for name in ("app.pot", "app_ko.po"):
+    ids = [entry.msgid for entry in parse_po(catalog/name)[1]]
+    assert all(ids.count(key) == 1 for key in expected)
+  params = Params(str(tmp_path))
+  params.put(vehicle.SPEED_SOURCE_PARAM, 1, block=True)
+  sm = FakeSubMaster()
+  ui = SimpleNamespace(CP=SimpleNamespace(carFingerprint="TEST"), sm=sm, params=params, ignition=True,
+                       is_onroad=lambda: True, received_since_started=lambda _: True)
+  with (patch("openpilot.system.ui.lib.multilang.Params", side_effect=lambda: Params(str(tmp_path))),
+        patch.object(vehicle, "ui_state", ui), patch.object(vehicle.gui_app, "texture", return_value=Mock(width=64, height=64)),
+        patch.object(vehicle.gui_app, "font", return_value=Mock()), patch.object(vehicle.gui_app, "push_widget"),
+        patch("openpilot.selfdrive.ui.mici.widgets.dialog.SettingDescriptionDialog") as dialog):
+    lang = Multilang()
+    lang.change_language("en")
+    with patch.object(vehicle, "tr", lang.tr):
+      widget = vehicle.SettingMultiChoice("Speed Source", vehicle.SPEED_SOURCE_PARAM, vehicle.speed_source_choices())
+      for code in ("ko", "en", "ko"):
+        lang.change_language(code)
+        restarted = Multilang()
+        restarted.setup()
+        assert restarted.language == code and restarted.requires_font_fallback() == (code == "ko")
+        for key, translated in expected.items():
+          assert restarted.tr(key) == lang.tr(key) == (translated if code == "ko" else key)
+        sm.logMonoTime["speedStateSP"] = time.monotonic_ns()
+        widget._refresh()
+        assert widget.text == lang.tr("Speed Source")
+        assert widget.get_value() == lang.tr("Instrument Cluster (Learning)")
+        assert vehicle.speed_source_status() == lang.tr("Selected: {}\nApplied: {}").format(
+          lang.tr("Instrument Cluster"), lang.tr("Wheel Sensors"))
+        assert widget._long_press_callback is not None
+        widget._long_press_callback()
+        title, description = dialog.call_args.args
+        assert title == widget.text and description == lang.tr("Choose wheel sensors or the instrument cluster. Disengage control to change.")
+        assert dialog.call_args.kwargs["hint"] == lang.tr("scroll for details")
+        assert params.get(vehicle.SPEED_SOURCE_PARAM) == 1

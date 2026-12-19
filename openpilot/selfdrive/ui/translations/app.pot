@@ -1223,3 +1223,7 @@ msgstr ""
 #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 msgid "Instrument Cluster (Partial)"
 msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "scroll for details"
+msgstr ""
