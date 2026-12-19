@@ -1153,6 +1153,18 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/opendbc-integration/1.0.1.patch",
+          "sha256": "aa864a37d9ac0704b02f795dafa421a9c1609bf76c68c4933f91024eb35df1fd",
+          "source_commit": "dbf473c5f48204953bb797a698fad90733081dba",
+          "depends_on": [
+            "speed-source-selection@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     }

@@ -1,0 +1,74 @@
+From dbf473c5f48204953bb797a698fad90733081dba Mon Sep 17 00:00:00 2001
+From: narupilot automation
+ <41898282+github-actions[bot]@users.noreply.github.com>
+Date: Sat, 1 Jan 2000 00:00:00 +0000
+Subject: [PATCH] narupilot opendbc-integration@1.0.1
+
+opendbc dev release: narupilot-dev-8fce447bd4d573f5da98effed4dee1c5e05b33b4695e7c46fcaba64b1f7ab5dc
+opendbc commit: 0c7694c5e3bfba33f8d69bc00dedb4ad021185cb
+---
+ .gitmodules                             |  2 +-
+ opendbc_repo                            |  2 +-
+ openpilot/selfdrive/locationd/speedd.py | 22 +---------------------
+ 3 files changed, 3 insertions(+), 23 deletions(-)
+
+diff --git a/.gitmodules b/.gitmodules
+index f384a0ab6a77c6e34ccdf1754e1a275de9262ae3..7c701e26c6138b5f832288b782973746569761c0 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -3,7 +3,7 @@
+   url = https://github.com/sunnyhaibin/panda.git
+ [submodule "opendbc"]
+   path = opendbc_repo
+-  url = https://github.com/sunnypilot/opendbc.git
++  url = https://github.com/narupilot/opendbc.git
+ [submodule "msgq"]
+   path = msgq_repo
+   url = https://github.com/sunnypilot/msgq.git
+diff --git a/opendbc_repo b/opendbc_repo
+index 1ed5c2331c72d832ad39affeb09ad2eb684f75f6..0c7694c5e3bfba33f8d69bc00dedb4ad021185cb 160000
+--- a/opendbc_repo
++++ b/opendbc_repo
+@@ -1 +1 @@
+-Subproject commit 1ed5c2331c72d832ad39affeb09ad2eb684f75f6
++Subproject commit 0c7694c5e3bfba33f8d69bc00dedb4ad021185cb
+diff --git a/openpilot/selfdrive/locationd/speedd.py b/openpilot/selfdrive/locationd/speedd.py
+index 3592ce998b51901b2630a5a81d1de201ace98028..7b95cb44c829ae85ea190c5603c28c860f8a0a8e 100644
+--- a/openpilot/selfdrive/locationd/speedd.py
++++ b/openpilot/selfdrive/locationd/speedd.py
+@@ -6,6 +6,7 @@ import os
+ from pathlib import Path
+ import time
+ 
++from opendbc.narupilot.speed import decode
+ from openpilot.selfdrive.locationd.speed_data import OBSERVE, supported
+ from openpilot.selfdrive.locationd.speed_data.learner import Learner
+ 
+@@ -21,27 +22,6 @@ def eligible(cs):
+           and not cs.brakePressed and math.isfinite(cs.aEgo) and abs(cs.aEgo) < 3.5)
+ 
+ 
+-def decode(address: int, data: bytes):
+-  if address in (464, 777):
+-    from opendbc.car.honda.hondacan import honda_checksum
+-    if len(data) != 8 or honda_checksum(address, None, bytearray(data)) != data[-1] & 15:
+-      return None
+-    if address == 777:
+-      return data[3] if data[3] < 255 else None
+-    packed = int.from_bytes(data, 'big')
+-    wheels = [((packed >> shift) & 0x7fff) * .01 for shift in (49, 34, 19, 4)]
+-    return sum(wheels) / 4 if max(wheels) <= 200 and max(wheels)-min(wheels) < 3 else None
+-  from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+-  if (address, len(data)) not in ((0xA0, 24), (0x1AA, 16)):
+-    return None
+-  if hkg_can_fd_checksum(address, None, bytearray(data)) != int.from_bytes(data[:2], "little"):
+-    return None
+-  if address == 0x1AA:
+-    return data[8] if data[8] < 255 else None
+-  values = [(int.from_bytes(data[i:i+2], 'little') & 0x3fff) / 32 for i in (8, 10, 12, 14)]
+-  return sum(values) / 4 if max(values) <= 200 and max(values)-min(values) < 3 else None
+-
+-
+ class Observer:
+   def __init__(self, learner: Learner, bus: int):
+     self.learner = learner

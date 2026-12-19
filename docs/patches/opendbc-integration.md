@@ -43,3 +43,28 @@ Dev 제품은 opendbc의 dev 릴리스 커밋을 gitlink로 고정합니다. 빌
 - [`1.0.0.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.0.patch)
 - SHA-256 `25366460f08ef5bdf4171424ca6f8db15507c3d6e9bf14d5df31a86beaf01a40`
 - 원본 커밋 `23d829bcb0cbe00261c3cfa5f20c03bb032ef6b5`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+opendbc 개발 릴리스 `narupilot-dev-8fce447bd4d573f5da98effed4dee1c5e05b33b4695e7c46fcaba64b1f7ab5dc`로 고정합니다.
+
+### 의존성
+
+`speed-source-selection@1.0.0`
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+제품 및 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.1.patch)
+- SHA-256 `aa864a37d9ac0704b02f795dafa421a9c1609bf76c68c4933f91024eb35df1fd`
+- 원본 커밋 `dbf473c5f48204953bb797a698fad90733081dba`
