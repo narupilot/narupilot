@@ -35,6 +35,7 @@
 - [x] 고정 PT DBC 279개 플랫폼에서 이름과 주소가 일치하는 후보 151개 확인. CLU15 62개, Honda CAR_SPEED 39개, MQB Kombi_01 25개, 현대 CAN FD BYTE8 24개, Rivian Cluster 1개. 정의 존재만으로 표시를 허용하지 않음
 - [x] [공개 CAN 재생과 초기 모델 비교](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md). 8개 플랫폼 29개 장치 구간 중 24개 구간에서 계기 표본 15,833개 관측. 개인화 검증 완료 0건. Sonata, Civic Bosch 및 2022, CR-V 5G, R1 1세대, Golf Mk7에 기존 검증 조건을 적용
 - [x] [opendbc 수신 계약 1.2.0](https://github.com/narupilot/opendbc/pull/9)과 [속도 소스 1.2.0](https://github.com/narupilot/narupilot/pull/186)에서 24개 현대·기아·제네시스 CAN FD 플랫폼을 조사하고, 공개 CAN을 확인한 17개에 계기판 선택을 추가했습니다. 기존 7개와 동일한 개인화 적용 조건을 사용합니다. [지원 목록 및 적용 기준](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md#version-1-2-0)
+- [x] [속도 소스 1.3.0](https://github.com/narupilot/narupilot/pull/189)에서 계기판 선택 저장과 실제 적용을 분리하고 Mici 주행 화면을 복원했습니다. 아이오닉 5 동일 표본의 정수 일치율은 557/588에서 578/588로 개선됐습니다. 필수 10구간 중 5구간만 검증돼 이 로그에서는 개인화 표시가 적용되지 않았습니다. [평가 범위와 한계](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md#version-1-3-0)
 - [ ] 공개 로그가 없는 7개 플랫폼과 구형 Sorento의 버스·단위, Toyota 독립 원시 신호 조사. 실제 차량별 학습·재시동·단위 전환 및 계기판 영상 대조. 영상 대조는 제조사 공통의 추가 실측 과제입니다.
 - [x] [HUD #150](https://github.com/narupilot/narupilot/pull/150)에서 SCC_CONTROL 수신 해석 분리 및 3,001개 프레임 대조. [방향지시등 #77](https://github.com/narupilot/narupilot/pull/77)에서 물리 입력 검증과 요청 상태 머신 결합. 양쪽 모두 오프라인 전용
 - [ ] HUD 순정 미검출·횡좌표 및 제어 영향 검증, 차량별 물리 레버 매핑과 운전자 우선권 벤치 시험. 실차 송신 비활성 유지
