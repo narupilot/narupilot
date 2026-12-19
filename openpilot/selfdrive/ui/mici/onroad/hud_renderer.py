@@ -34,8 +34,8 @@ WHEEL_ORANGE = rl.Color(255, 115, 0, 255)
 
 @dataclass(frozen=True)
 class FontSizes:
-  current_speed: int = 176
-  speed_unit: int = 66
+  current_speed: int = 52
+  speed_unit: int = 24
   max_speed: int = 36
   set_speed: int = 112
   personality: int = 72
@@ -183,7 +183,7 @@ class HudRenderer(Widget):
     self.v_ego_cluster_seen = self.v_ego_cluster_seen or v_ego_cluster != 0.0
     v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
-    self.speed = max(0.0, v_ego * speed_conversion)
+    self.speed = max(0.0, ui_state.display_speed(v_ego) * speed_conversion)
 
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
@@ -192,6 +192,16 @@ class HudRenderer(Widget):
 
     if self.is_cruise_set:
       self._draw_set_speed(rect)
+
+    # Share the upper left slot with the transient MAX/personality indicator.
+    if (self._can_draw_top_icons and not ui_state.hide_v_ego_ui
+        and not (ui_state.navigation_enabled and ui_state.nav_destination_set)
+        and not (self.is_cruise_set and self.drawing_top_icons())
+        and ui_state.received_since_started("carState") and ui_state.sm.all_checks(["carState"])
+        and ui_state.CP is not None):
+      from openpilot.selfdrive.locationd.speed_data import observation_platform, supported
+      if supported(observation_platform(ui_state.CP)):
+        self._draw_current_speed(rect)
 
     self._draw_model_source(rect)
 
@@ -307,11 +317,8 @@ class HudRenderer(Widget):
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     """Draw the current vehicle speed and unit."""
     speed_text = str(round(self.speed))
-    speed_text_size = measure_text_cached(self._font_bold, speed_text, FONT_SIZES.current_speed)
-    speed_pos = rl.Vector2(rect.x + rect.width / 2 - speed_text_size.x / 2, 180 - speed_text_size.y / 2)
-    rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, COLORS.WHITE)
-
-    unit_text = tr("km/h") if ui_state.is_metric else tr("mph")
-    unit_text_size = measure_text_cached(self._font_medium, unit_text, FONT_SIZES.speed_unit)
-    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, 290 - unit_text_size.y / 2)
-    rl.draw_text_ex(self._font_medium, unit_text, unit_pos, FONT_SIZES.speed_unit, 0, COLORS.WHITE_TRANSLUCENT)
+    width = measure_text_cached(self._font_bold, speed_text, FONT_SIZES.current_speed).x
+    pos = rl.Vector2(rect.x + 16, rect.y + 8)
+    _draw_text(self._font_bold, speed_text, pos, FONT_SIZES.current_speed, 1., rect)
+    unit = tr("km/h") if ui_state.is_metric else tr("mph")
+    _draw_text(self._font_medium, unit, rl.Vector2(pos.x + width + 5, pos.y + 22), FONT_SIZES.speed_unit, 1., rect)
