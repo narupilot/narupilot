@@ -180,8 +180,8 @@ def manager_thread() -> None:
     if observer is not None and observer.poll() is not None:
       observer = None
     if started and sm.valid['carParams'] and observer is None and time.monotonic() >= observer_retry and 'speedd' not in ignore:
-      from openpilot.selfdrive.locationd.speed_data import OBSERVE
-      if sm['carParams'].carFingerprint in OBSERVE:
+      from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE
+      if observation_platform(sm['carParams']) in OBSERVE:
         observer_retry = time.monotonic() + 60
         try:
           observer = subprocess.Popen([sys.executable, "-m", "openpilot.selfdrive.locationd.speedd"])

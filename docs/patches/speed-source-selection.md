@@ -171,3 +171,51 @@ Honda Accord 5개 독립 장치의 [WHEEL_SPEEDS와 CAR_SPEED DBC](https://githu
 - [Accord가 선택한 DBC](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/values.py#L184-L192)는 Civic hatchback 생성 DBC이며 [공통 정의를 포함](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/honda/honda_civic_hatchback_ex_2017_can.dbc)한다. [휠](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/honda/_honda_common.dbc#L76-L80)은 Motorola 15비트 ×0.01 km/h이다. [CAR_SPEED](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/honda/_honda_common.dbc#L118-L126)의 ROUGH_CAR_SPEED_2 표기 단위는 mph이지만 [실제 차량 인터페이스](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/carstate.py#L140-L148)는 IMPERIAL_UNIT에 따라 mph 또는 km/h로 해석한다. 따라서 표본 추출도 해당 비트를 적용한다.
 - 임의 1,000개 8바이트 입력에 대해 opendbc의 DBC Signal.get_raw_value와 추출기의 Motorola 구현을 네 휠·ROUGH_CAR_SPEED_2·IMPERIAL_UNIT에서 비교해 6,000건 일치했다. 이는 비트 해독 검증이다. 원시 휠 평균과 계기를 비교한 것이며 [Honda vEgo](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/carstate.py#L80-L87)의 저속 변속기 혼합과 KF까지 재현하지 않았다. 별도 차량의 표시 허용 근거로 바로 전용할 수 없다.
 - 같은 Honda 표본 중 3개 원본 로그의 CAR_SPEED 1,800프레임은 모두 IMPERIAL_UNIT=1이었다. ROUGH_CAR_SPEED_2를 mph에서 km/h로 환산한 값과 0.01 km/h 정밀도의 CAR_SPEED 간 평균 절대 차이는 각각 1.20, 0.75, 0.90 km/h였다. 단순 km/h 해석은 각각 14.09, 14.69, 17.86 km/h였다. 이 실측은 해당 미국식 단위 표본에 한정되며 계기 표시를 별도 촬영한 검증은 아니다.
+
+<a id="version-1-1-0"></a>
+## 버전 1.1.0
+
+### 변경 사항
+
+신호 해석은 opendbc speed-observation@1.1.0이 담당합니다. 기본 휠 표시와 개인화 적용 심사를 유지합니다. 구형 Sonata는 CLU11 단위를 확인하고 CLU15가 mph 계기에도 km/h로 들어오는 변환을 따릅니다. 5 Hz 수신을 고려해 계기만 230 ms로 제한하고 휠 80 ms, 단위 150 ms 검사를 유지합니다. Civic Bosch·2022와 CR-V 5G는 PT 버스와 Honda 체크섬·계기 카운터를 사용합니다. Golf Mk7은 0.32 km/h의 10비트 코드를 rawCode에 보존하며 8비트 rawByte는 0입니다. 공개 데이터의 RIVIAN_R1_GEN1은 고정 opendbc의 RIVIAN_R1에 대응합니다. GEN2 플래그가 있거나 플래그를 읽을 수 없으면 제외합니다. Rivian R1 Gen1은 개별 휠 대신 PT 0의 ESP 차량속도와 ADAS 1의 Cluster 신호만 사용합니다. 다른 버스로 자동 대체하지 않습니다.
+
+### 안전 영향
+
+선택 가능 여부와 적용 여부는 별개입니다. 독립 주행 검증·속도 구간 충족·신선도·단위 조건에 실패하면 휠 표시로 돌아갑니다. 단위가 변경되면 현재 학습기에 새 단위를 섞지 않습니다. 기존 차량 제어, 운전자 감시 및 크루즈 입력을 쓰지 않습니다. Sorento의 관측 버스와 단위, Toyota의 독립 원본은 미확인입니다. 현대 CAN FD의 CLU_SPEED는 BYTE8 원시값을 읽기 전용으로 제공하며 현재속도라는 별도 증거가 없어 표시 자격을 변경하지 않습니다.
+
+### 검증 결과
+
+[commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments) database.json에서 플랫폼별 최대 4개 장치의 한 구간씩 8개 플랫폼 29개를 추출했습니다. 장치 수는 독립 VIN 수가 아닙니다. 신호 후보가 있는 25개 구간을 해독하고, 실제 Observer 입력은 호환 레이아웃 24개 구간에 적용합니다. carState를 포함한 주행 조건을 입증하지 않으며 단일 구간으로 개인화 검증된 차량은 없습니다.
+
+| 플랫폼 | 분석 장치 | 검증 구간 보정 전 → 후보 MAE (km/h) | 초기화 |
+|---|---:|---:|---|
+| Sonata | 4 | 1.285 → 1.381 | 자체 학습 |
+| Civic Bosch | 4 | 1.409 → 1.195 | mph 관측 후보 |
+| Civic 2022 | 4 | 1.318 → 1.259 | 학습 및 검증 범위 비중첩, 자체 학습 |
+| CR-V 5G | 4 | 2.045 → 2.834 | 자체 학습 |
+| R1 Gen1 | 4 | 1.538 → 0.715 | mph 관측 후보 |
+| Golf Mk7 | 4 | 0.431 → 2.420 | 자체 학습 |
+| Sorento | 1 | 미산출 | 미지원 |
+| RAV4 TSS2 | 4 | 미산출 | 순정 1.015 배율 유지 |
+
+각 장치의 속도차 중앙값을 동일 가중치로 집계해 마지막 사용 가능 구간에서 평가했습니다. 표의 오차는 원시 수신값과 시간 정렬 전 휠 또는 ESP 속도의 비교이며 독립 영상 오차가 아닙니다. 전체 검증 구간에 고정 가산값을 대입한 탐색 결과로, 실제 적용에는 두 범위가 겹치는 구간에서만 초기 모델을 제공합니다. Civic Bosch −0.753 km/h, Rivian +2.179 km/h 모두 차량에서 다시 식별해야 합니다. 신호 의미, 개인화 수렴과 실제 차량 호환성을 서로 구별합니다.
+
+재현은 저장소 루트에서 다음과 같이 실행합니다. 공개 로그와 장치 식별자는 저장소에 넣지 않습니다.
+
+```bash
+python3 -m openpilot.selfdrive.locationd.speed_data.validation.verify_inputs --database /path/to/database.json --output /tmp/inputs.json
+python3 -m openpilot.selfdrive.locationd.speed_data.validation.replay_observer --database /path/to/database.json --output /tmp/replay.json
+```
+
+- [직접 업스트림 sunnypilot의 고정 DBC](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L411-L439)와 [comma opendbc 고정 DBC](https://github.com/commaai/opendbc/blob/66b4002800e30b0ca28f91f73e7dd872da147c76/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L411-L435)는 0x1AA의 64|8 리틀엔디언 바이트를 BYTE8로 둔다. 바이트 위치와 정수값이 정의되어 있으며 현재 차량 속도라는 의미나 단위는 확정하지 않는다.
+- [carrot a9b907f DBC](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L619-L640)는 같은 위치를 CLU_SPEED라 이름 붙인다. [carstate](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/hyundai/carstate.py#L3758-L3762)는 km/h로 해석하고 필터링해 vEgo/vEgoClu 비율을 만든다. 주석에는 mph 표시 차량에서도 kph로 보인다는 관찰이 있다. [huheas](https://github.com/huheas/carrotpilot/blob/43a030a5fe76c44697431bd75b20e82792ec611e/opendbc_repo/opendbc/car/hyundai/carstate.py#L528-L532), [IQPilot](https://github.com/IQLvbs/iqpilot/blob/e105d77d2fcc354e847926da576c27ddb7f9261b/artifacts/package_runtime/iqdbc/car/hyundai/carstate.py#L795-L799)에도 같은 해석이 존재한다. 공통 계보에서 복제된 코드이므로 독립 실차 검증으로 세지 않는다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `steering-angle-source@1.3.12`, `opendbc-integration@1.0.1`
+
+### 실제 패치 파일
+
+- [`1.1.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.1.0.patch)
+- SHA-256 `f2fb5c63d6b66960321f820cac134df0a8235957e483c2ff2d3e9fc783f9934f`
+- 원본 커밋 `13fe46b866f26a95be0934d541299aca7ddf0b2d`

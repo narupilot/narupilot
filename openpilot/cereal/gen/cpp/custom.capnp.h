@@ -887,7 +887,7 @@ struct SpeedStateSP {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 4, 1)
+    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 5, 1)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -4982,6 +4982,8 @@ public:
 
   inline float getMaxError() const;
 
+  inline  ::uint16_t getRawCode() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -5058,6 +5060,9 @@ public:
 
   inline float getMaxError();
   inline void setMaxError(float value);
+
+  inline  ::uint16_t getRawCode();
+  inline void setRawCode( ::uint16_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -9904,6 +9909,20 @@ inline float SpeedStateSP::Builder::getMaxError() {
 inline void SpeedStateSP::Builder::setMaxError(float value) {
   _builder.setDataField<float>(
       ::capnp::bounded<7>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getRawCode() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<16>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getRawCode() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<16>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setRawCode( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<16>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace

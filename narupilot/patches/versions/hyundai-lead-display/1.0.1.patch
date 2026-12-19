@@ -1,0 +1,614 @@
+From a244f4bdd4cddf6d98f4b25cc6b70b3e3c15b655 Mon Sep 17 00:00:00 2001
+From: SangUk Lee <dltkddnr04@icloud.com>
+Date: Wed, 16 Dec 2026 14:03:17 +0900
+Subject: [PATCH] feat: audit path-relative Hyundai lead positions against
+ recorded SCC frames offline
+
+---
+ .../selfdrive/car/hyundai_lead_display.py     | 105 ++++++++
+ .../car/tests/test_hyundai_lead_display.py    | 239 ++++++++++++++++++
+ .../tools/replay/hyundai_lead_display.py      | 237 +++++++++++++++++
+ 3 files changed, 581 insertions(+)
+ create mode 100644 openpilot/selfdrive/car/hyundai_lead_display.py
+ create mode 100644 openpilot/selfdrive/car/tests/test_hyundai_lead_display.py
+ create mode 100644 openpilot/tools/replay/hyundai_lead_display.py
+
+diff --git a/openpilot/selfdrive/car/hyundai_lead_display.py b/openpilot/selfdrive/car/hyundai_lead_display.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..30bfabf7a0fc70b86d35e35e8df84bf9dfcabda1
+--- /dev/null
++++ b/openpilot/selfdrive/car/hyundai_lead_display.py
+@@ -0,0 +1,105 @@
++"""Offline SCC_CONTROL display hypothesis. No CAN sender, control or radar input hooks."""
++from dataclasses import dataclass
++from math import expm1, floor, isfinite
++
++MAX_AGE_NS = 150_000_000
++# Candidate layout only. Bits 108..110 are not safe to change as display data.
++POSITION_MASK = ((1 << 32) - 1) << 24
++
++
++@dataclass(frozen=True)
++class Lead:
++  present: bool
++  distance: float
++  lateral_left: float
++  speed: float
++  track: int
++  radar: bool = False
++
++
++@dataclass(frozen=True)
++class Display:
++  distance_dm: int
++  speed_dms: int
++  right_dm: int
++
++  @property
++  def position_bits(self) -> int:
++    if not (1 <= self.distance_dm <= 2045 and -1700 <= self.speed_dms <= 2393 and -456 <= self.right_dm <= 55):
++      raise ValueError("unrepresentable lead")
++    return (self.distance_dm << 24) | ((self.speed_dms + 1700) << 35) | (((self.right_dm + 200) & 511) << 47)
++
++
++NO_TARGET_BITS = (2046 << 24) | (4094 << 35) | (200 << 47)
++
++
++def inspect_scc(data: bytes) -> tuple[int, int, int, int]:
++  """Raw dm, dm/s, dm and untouched object state, including reserved codes."""
++  if len(data) != 32:
++    raise ValueError("expected 32-byte SCC_CONTROL")
++  raw = int.from_bytes(data, "little")
++  lat = (raw >> 47) & 511
++  return (raw >> 24) & 2047, ((raw >> 35) & 4095) - 1700, (lat if lat < 256 else lat - 512) - 200, (raw >> 108) & 7
++
++
++class LeadDisplayProcessor:
++  """Use timestamped leadOne only. A missing result clears all display fields together."""
++  def __init__(self, mode: str = "adaptive"):
++    if mode not in ("raw", "fixed", "adaptive"):
++      raise ValueError(mode)
++    self.mode = mode
++    self._distance = 0.0
++    self.reset = True
++    self._time = -1
++    self._lead: Lead | None = None
++    self._right = 0.0
++
++  def clear(self) -> None:
++    self._lead = None
++    self.reset = True
++
++  def _gain(self, dt: float, innovation: float, scale: float) -> float:
++    if self.mode == "raw":
++      return 1.0
++    tau = 0.15 if self.mode == "fixed" else 0.025 + 0.155 / (1 + (innovation / scale) ** 2)
++    return -expm1(-dt / tau)
++
++  def observe(self, stamp_ns: int, lead: Lead, *, valid: bool = True) -> None:
++    self.reset = True
++    if stamp_ns <= self._time or stamp_ns < 0:
++      self._lead = None
++      return
++    dt = (stamp_ns - self._time) / 1e9
++    self._time = stamp_ns
++    old, self._lead = self._lead, None
++    if not valid or not lead.present or not all(map(isfinite, (lead.distance, lead.speed, lead.lateral_left))):
++      return
++    right = -lead.lateral_left
++    if not (0.1 <= lead.distance <= 204.5 and -170 <= lead.speed <= 239.3 and -45.6 <= right <= 5.5):
++      return
++    # Reset on gaps, reassociation or a discontinuity, including anonymous vision tracks.
++    if (old is not None and dt <= MAX_AGE_NS / 1e9 and old.track == lead.track and old.radar == lead.radar
++        and abs(lead.distance - old.distance - old.speed * dt) < 2.0 and abs(lead.speed - old.speed) < 4.0
++        and abs(lead.lateral_left - old.lateral_left) < 0.8):
++      self.reset = False
++      predicted = self._distance + old.speed * dt
++      residual = lead.distance - predicted
++      self._distance = predicted + self._gain(dt, residual, 0.35) * residual
++      delta = right - self._right
++      self._right += self._gain(dt, delta, 0.035) * delta
++    else:
++      self._distance = lead.distance
++      self._right = right
++    self._lead = lead
++
++  def sample(self, now_ns: int, *, conflicting_target: bool = False) -> Display | None:
++    age = now_ns - self._time
++    lead = self._lead
++    if lead is None or conflicting_target or not 0 <= age <= MAX_AGE_NS:
++      return None
++    distance = self._distance + lead.speed * (age / 1e9)
++    if not 0.1 <= distance <= 204.5:
++      return None
++    # Round like the DBC packer, including half steps after applying the physical offset.
++    return Display(floor(distance / 0.1 + 0.5), floor((lead.speed + 170) / 0.1 + 0.5) - 1700,
++                   floor((self._right + 20) / 0.1 + 0.5) - 200)
+diff --git a/openpilot/selfdrive/car/tests/test_hyundai_lead_display.py b/openpilot/selfdrive/car/tests/test_hyundai_lead_display.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ebbfad11a34f7e49bf4d86b8412b670be6b3f248
+--- /dev/null
++++ b/openpilot/selfdrive/car/tests/test_hyundai_lead_display.py
+@@ -0,0 +1,239 @@
++import binascii
++from dataclasses import replace
++from math import inf, nan
++from unittest import TestCase
++
++from openpilot.selfdrive.car.hyundai_lead_display import MAX_AGE_NS, NO_TARGET_BITS, POSITION_MASK, Display, Lead, LeadDisplayProcessor, inspect_scc
++
++BASE = Lead(True, 12.37, 0.2, -2.0, 10)
++
++
++class TestLeadDisplay(TestCase):
++  def setUp(self):
++    self.proc = LeadDisplayProcessor()
++    self.proc.observe(0, BASE)
++
++  def test_prediction_and_resolution(self):
++    self.assertEqual(self.proc.sample(0), Display(124, -20, -2))
++    self.assertEqual(self.proc.sample(100_000_000), Display(122, -20, -2))
++    self.assertIsNone(self.proc.sample(MAX_AGE_NS + 1))
++    self.assertIsNone(self.proc.sample(-1))
++    self.assertIsNone(self.proc.sample(0, conflicting_target=True))
++
++  def test_loss_invalid_and_reacquisition(self):
++    for invalid in (replace(BASE, present=False), replace(BASE, speed=inf), replace(BASE, distance=nan),
++                    replace(BASE, lateral_left=-inf), replace(BASE, distance=0), replace(BASE, distance=204.6),
++                    replace(BASE, speed=239.4), replace(BASE, speed=-171), replace(BASE, lateral_left=-5.6)):
++      proc = LeadDisplayProcessor()
++      proc.observe(0, BASE)
++      proc.observe(1, invalid)
++      self.assertIsNone(proc.sample(1))
++      proc.observe(2, replace(BASE, lateral_left=0.5))
++      self.assertEqual(proc.sample(2), Display(124, -20, -5))
++      proc.observe(3, BASE, valid=False)
++      self.assertIsNone(proc.sample(3))
++
++  def test_out_of_order_and_prediction_overflow(self):
++    self.proc.observe(5, BASE)
++    self.proc.observe(4, BASE)
++    self.assertIsNone(self.proc.sample(5))
++    for d, v in [(204.5, 1), (0.1, -1)]:
++      proc = LeadDisplayProcessor()
++      proc.observe(0, replace(BASE, distance=d, speed=v))
++      self.assertIsNone(proc.sample(100_000_000))
++
++  def test_smoothing_and_switch(self):
++    self.proc.observe(50_000_000, replace(BASE, distance=12.27, lateral_left=0.26))
++    self.assertEqual(self.proc.sample(50_000_000), Display(123, -20, -2))
++    self.proc.observe(100_000_000, replace(BASE, lateral_left=0.5, track=11))
++    self.assertEqual(self.proc.sample(100_000_000), Display(124, -20, -5))
++    self.proc.observe(150_000_000, replace(BASE, lateral_left=-1.2, track=11, distance=7.31))
++    self.assertEqual(self.proc.sample(150_000_000), Display(73, -20, 12))
++
++  def test_rx_vectors_and_legacy_aliases(self):
++    # Original bytes 3..6, no checksum or vehicle identifiers.
++    for raw, expected in [('fef77f64', (2046, 2394, 0, 0)), ('1d203564', (29, 0, 0, 0))]:
++      data = bytes(3) + bytes.fromhex(raw) + bytes(25)
++      self.assertEqual(inspect_scc(data), expected)
++      self.assertEqual(data[6], 0x64)
++      self.assertEqual((data[5] >> 4) & 3, 3)
++    self.assertEqual(NO_TARGET_BITS, int.from_bytes(bytes.fromhex('fef77f64'), 'little') << 24)
++    with self.assertRaises(ValueError):
++      inspect_scc(bytes(8))
++
++  def test_field_boundaries_and_control_bits(self):
++    for d in (1, 2045):
++      for v in (-1700, -1, 0, 2393):
++        for y in (-456, -201, -200, -1, 0, 55):
++          bits = Display(d, v, y).position_bits
++          for raw in (bytes(range(32)), bytes([255]) * 32, bytes(32)):
++            data = bytearray(raw)
++            data[3:7] = (bits >> 24).to_bytes(4, "little")
++            self.assertEqual(inspect_scc(bytes(data)), (d, v, y, raw[13] >> 4 & 7))
++            self.assertEqual((int.from_bytes(raw, "little") ^ int.from_bytes(data, "little")) & ~POSITION_MASK, 0)
++    for bad in (Display(2046, 0, 0), Display(1, 2394, 0), Display(1, 0, 56), Display(0, 0, 0)):
++      with self.assertRaises(ValueError):
++        _ = bad.position_bits
++
++  def test_synthetic_replay_bus_isolation(self):
++    from types import SimpleNamespace as NS
++
++    from openpilot.tools.replay.hyundai_lead_display import replay
++
++    def event(t, kind, value):
++      return NS(logMonoTime=t, valid=True, which=lambda: kind, **{kind: value})
++
++    lead = NS(present=True, dRel=3.71, yRel=0.18, vRel=0.0, radarTrackId=5, radar=True)
++    radar = NS(leadOne=lead, leadTwo=NS(**(vars(lead) | {"radarTrackId": 6, "dRel": 2.0})))
++    for bus in (0, 1, 2):
++      for state in range(8):
++        payload = bytearray(range(32))
++        payload[3:7] = bytes.fromhex("1e203564")
++        payload[13] = state << 4
++        payload[:2] = (binascii.crc_hqx(payload[2:] + b"\xa0\x01", 0) ^ 0x9F5B).to_bytes(2, "little")
++        frame = NS(address=416, dat=bytes(payload), src=bus)
++        events = [event(0, "modelV2", NS(position=NS(x=[0, 8], y=[0, 0.4]))),
++                  event(0, "longitudinalPlan", NS(longitudinalPlanSource="lead0")),
++                  event(0, "radarState", radar),
++                  event(1, "can", [frame, NS(address=416, dat=frame.dat, src=bus + 128)]),
++                  event(2, "sendcan", [frame]),
++                  event(3, "longitudinalPlan", NS(longitudinalPlanSource="lead1")),
++                  event(4, "sendcan", [frame]),
++                  event(5, "radarState", NS(leadOne=NS(**(vars(lead) | {"present": False})), leadTwo=lead)),
++                  event(6, "sendcan", [frame])]
++        counts, _ = replay(events, bus)
++        active = int(state in (1, 2))
++        self.assertEqual((counts["rx"], counts["tx"], counts["mask_checks"], counts["preview"]), (1, 3, active, active))
++        self.assertEqual(counts["changed"], active)
++        if active:
++          # -0.18 - 0.1855 m maps to -4 dm, unlike the vehicle-relative -2 dm.
++          self.assertEqual(counts["lateral_changed"], 1)
++          self.assertAlmostEqual(replay(events, bus)[1]["preview_lat_abs_m"][0], 0.0345)
++          self.assertEqual(counts["crc_changed"], 1)
++          for drop in (0, 1, 2):
++            self.assertEqual(replay(events[:drop] + events[drop+1:], bus)[0]["changed"], 0)
++          for stale in (event(1, "modelV2", NS(position=NS(x=[0, 0], y=[0, 0]))),
++                        event(1, "modelV2", NS(position=NS(x=[0, 8], y=[0, nan])))):
++            stale.valid = False
++            self.assertEqual(replay(events[:3] + [stale] + events[3:], bus)[0]["changed"], 0)
++        self.assertEqual(frame.dat, bytes(payload))
++
++  def test_frame_comparison(self):
++    from types import SimpleNamespace as NS
++
++    from openpilot.tools.replay.hyundai_lead_display import path_y
++
++    self.assertEqual(path_y(NS(x=[0, 10, 20], y=[0, 1, 3]), 15), 2)
++    for xs in ([0, 0], [0, nan], [0, 1]):
++      self.assertIsNone(path_y(NS(x=xs, y=[0, 1]), 2))
++
++  def test_camera_cancel_and_ccnc_are_unchanged(self):
++    from types import SimpleNamespace as NS
++    from unittest.mock import Mock
++
++    from opendbc.car.hyundai.hyundaicanfd import create_acc_cancel
++    from opendbc.car.hyundai.values import HyundaiFlags
++    from opendbc.sunnypilot.car.hyundai.ccnc import create_ccnc_0x162
++
++    packer = Mock()
++    bus = NS(ECAN=1)
++    fields = dict.fromkeys(("COUNTER", "CHECKSUM", "NEW_SIGNAL_1", "MainMode_ACC", "ACCMode", "ZEROS_9",
++                            "CRUISE_STANDSTILL", "ZEROS_5", "DISTANCE_SETTING", "VSetDis"), 1)
++    for camera in (False, True):
++      flags = HyundaiFlags.CANFD_CAMERA_SCC.value if camera else HyundaiFlags.CANFD_LKA_STEER_MSG.value
++      create_acc_cancel(packer, NS(flags=flags), bus, fields)
++      name, _, values = packer.make_can_msg.call_args.args
++      self.assertEqual(name, "SCC_CONTROL")
++      self.assertEqual("NEW_SIGNAL_1" in values, camera)
++      self.assertEqual((values["ACCMode"], values["aReqRaw"], values["aReqValue"]), (4, 0, 0))
++      self.assertNotIn("ACC_ObjDist", values)
++    create_ccnc_0x162(packer, bus, {}, True, True, True, False, True, 12.3)
++    name, _, values = packer.make_can_msg.call_args.args
++    self.assertEqual(name, "CCNC_0x162")
++    self.assertEqual((values["LEAD"], values["LEAD_DISTANCE"], values["LEAD_LATERAL"]), (2, 12.3, 0))
++
++  def test_prediction_compensates_constant_motion_in_all_modes(self):
++    for mode in ("raw", "fixed", "adaptive"):
++      proc = LeadDisplayProcessor(mode)
++      for i in range(20):
++        proc.observe(i * 50_000_000, replace(BASE, distance=20 - i / 10))
++        self.assertEqual(proc.sample(i * 50_000_000 + 50_000_000), Display(199 - i, -20, -2))
++
++  def test_adaptive_response_and_loss(self):
++    positions = {}
++    for mode in ("raw", "fixed", "adaptive"):
++      proc = LeadDisplayProcessor(mode)
++      proc.observe(0, Lead(True, 10, 0, 0, -1))
++      proc.observe(50_000_000, Lead(True, 11, 0.6, 0, -1))
++      positions[mode] = proc.sample(50_000_000)
++      proc.observe(100_000_000, Lead(False, 204.6, 0, 239.4, -1))
++      self.assertIsNone(proc.sample(100_000_000))
++      proc.observe(150_000_000, Lead(True, 10.5, 0.1, 0, -1))
++      self.assertEqual(proc.sample(150_000_000), Display(105, 0, -1))
++    fixed, adaptive, raw = positions["fixed"], positions["adaptive"], positions["raw"]
++    assert fixed and adaptive and raw
++    self.assertTrue(fixed.distance_dm < adaptive.distance_dm <= raw.distance_dm)
++    self.assertTrue(fixed.right_dm > adaptive.right_dm >= raw.right_dm)
++
++  def test_display_rejects_quiet_jitter_but_follows_motion(self):
++    proc = LeadDisplayProcessor()
++    proc.observe(0, Lead(True, 15, 0, 0, 4))
++    for i in range(1, 11):
++      sign = (-1) ** i
++      proc.observe(i * 50_000_000, Lead(True, 15 + sign * 0.06, sign * 0.06, 0, 4))
++      self.assertEqual(proc.sample(i * 50_000_000), Display(150, 0, 0))
++    proc.observe(550_000_000, Lead(True, 16, 0.5, 0, 4))
++    moved = proc.sample(550_000_000)
++    assert moved is not None
++    self.assertGreaterEqual(moved.distance_dm, 156)
++    self.assertLessEqual(moved.right_dm, -4)
++
++  def test_activated_frame_crc_and_every_protected_bit(self):
++    from openpilot.tools.replay.hyundai_lead_display import COORDS, audit_candidate, check_frame
++
++    def seal(raw):
++      return (binascii.crc_hqx(raw[2:] + b"\xa0\x01", 0) ^ 0x9F5B).to_bytes(2, "little") + raw[2:]
++
++    original = seal(bytes(range(32)))
++    display = Display(127, 0, -3)
++    delta = audit_candidate(original, display)
++    self.assertNotEqual(delta & COORDS, 0)
++    self.assertNotEqual(delta & 0xffff, 0)
++    shadow = (int.from_bytes(original, "little") ^ delta).to_bytes(32, "little")
++    self.assertEqual(inspect_scc(shadow), (127, inspect_scc(original)[1], -3, inspect_scc(original)[3]))
++    for bit in range(256):
++      changed = (int.from_bytes(shadow, "little") ^ (1 << bit)).to_bytes(32, "little")
++      with self.assertRaises(ValueError, msg=f"bit {bit}"):
++        check_frame(original, seal(changed) if bit >= 16 else changed, display)
++
++  def test_source_reset_and_packer_rounding(self):
++    self.proc.observe(50_000_000, replace(BASE, radar=True, lateral_left=0.25, distance=12.25))
++    self.assertTrue(self.proc.reset)
++    self.assertEqual(self.proc.sample(50_000_000), Display(123, -20, -2))
++    self.proc.clear()
++    self.assertIsNone(self.proc.sample(50_000_000))
++
++  def test_packed_hda2_dynamic_positions_only(self):
++    from types import SimpleNamespace as NS
++
++    from opendbc.can.packer import CANPacker
++    from opendbc.car.hyundai.hyundaicanfd import create_acc_control
++    from opendbc.sunnypilot.car.hyundai.lead_data_ext import CanFdLeadData
++    from openpilot.tools.replay.hyundai_lead_display import COORDS, audit_candidate
++
++    packer = CANPacker("hyundai_canfd_generated")
++    proc = LeadDisplayProcessor()
++    for index, speed in enumerate(range(-164, 348)):
++      t = index * 50_000_000
++      proc.observe(t, Lead(True, 15.36, 0.30, speed / 10, index))
++      display = proc.sample(t)
++      assert display is not None
++      _, frame, _ = create_acc_control(packer, NS(ECAN=1), True, 0, 0, False, bool(index % 2), 80, NS(leadDistanceBars=2),
++                                       CanFdLeadData(1, 15.36, speed / 10, True), True,
++                                       NS(actual_accel=-0.2, stopping=False, jerk_lower=2, jerk_upper=1))
++      self.assertEqual(inspect_scc(frame), (150, speed, 0, 1 if index % 2 else 2))
++      delta = audit_candidate(frame, display)
++      self.assertNotEqual(delta & COORDS, 0)
++      self.assertEqual(delta & ~(COORDS | 0xffff), 0)
++      candidate = (int.from_bytes(frame, "little") ^ delta).to_bytes(32, "little")
++      self.assertEqual(inspect_scc(candidate), (154, speed, -3, 1 if index % 2 else 2))
+diff --git a/openpilot/tools/replay/hyundai_lead_display.py b/openpilot/tools/replay/hyundai_lead_display.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..89921d7342d917ff5f60170330c42ccbdd02afaa
+--- /dev/null
++++ b/openpilot/tools/replay/hyundai_lead_display.py
+@@ -0,0 +1,237 @@
++"""Local rlog analysis only. Never write frames or log identifiers."""
++import argparse
++import binascii
++import json
++import math
++import statistics
++from bisect import bisect_right
++from collections import Counter, defaultdict, deque
++from itertools import pairwise
++from pathlib import Path
++
++import capnp
++import zstandard
++
++from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
++from openpilot.cereal import log
++from openpilot.selfdrive.car.hyundai_lead_display import MAX_AGE_NS, NO_TARGET_BITS, POSITION_MASK, Display, Lead, LeadDisplayProcessor, inspect_scc
++
++
++# The alternative 12-bit speed overlaps legacy validity and constants. Preserve it verbatim.
++DISTANCE_MASK = 2047 << 24
++LATERAL_MASK = 511 << 47
++COORDS = DISTANCE_MASK | LATERAL_MASK
++
++
++def check_frame(original: bytes, candidate: bytes, display: Display) -> int:
++  """Fail on any unrelated bit change, including unknown bits and the counter."""
++  if len(original) != 32 or len(candidate) != 32:
++    raise ValueError("wrong SCC length")
++  for frame in (original, candidate):
++    crc = binascii.crc_hqx(frame[2:] + b"\xa0\x01", 0) ^ 0x9F5B
++    if crc != int.from_bytes(frame[:2], "little"):
++      raise ValueError("SCC checksum mismatch")
++  diff = int.from_bytes(original, "little") ^ int.from_bytes(candidate, "little")
++  if diff & ~(COORDS | 0xffff):
++    raise ValueError("non-coordinate bit changed")
++  d, _, y, _ = inspect_scc(candidate)
++  if (d, y) != (display.distance_dm, display.right_dm):
++    raise ValueError("coordinate mismatch")
++  return diff
++
++
++def audit_candidate(data: bytes, display: Display) -> int:
++  """Activate the position processor in memory. Return the XOR only, never a packet."""
++  if len(data) != 32:
++    raise ValueError("wrong SCC length")
++  original = int.from_bytes(data, "little")
++  shadow = bytearray(((original & ~COORDS) | (display.position_bits & COORDS)).to_bytes(32, "little"))
++  shadow[:2] = hkg_can_fd_checksum(0x1A0, None, shadow).to_bytes(2, "little")
++  return check_frame(data, bytes(shadow), display)
++
++
++def path_y(position, distance):
++  xs, ys = list(position.x), list(position.y)
++  if len(xs) != len(ys) or len(xs) < 2 or not all(map(math.isfinite, (*xs, *ys))):
++    return None
++  if any(a >= b for a, b in pairwise(xs)) or not xs[0] <= distance <= xs[-1]:
++    return None
++  i = min(bisect_right(xs, distance), len(xs) - 1)
++  return ys[i-1] + (ys[i] - ys[i-1]) * (distance - xs[i-1]) / (xs[i] - xs[i-1])
++
++
++def compare_filters(window, metrics):
++  """Centered offline reference only. Never feed future observations to the processors."""
++  if len(window) != 9:
++    return
++  stamps, leads, samples = zip(*window, strict=True)
++  for axis, attr, threshold in (("long", "distance_dm", 0.4), ("lat", "right_dm", 0.12)):
++    raw = [lead.distance if axis == "long" else -lead.lateral_left for lead in leads]
++    center = statistics.mean(raw[2:7])
++    start, end = statistics.mean(raw[:3]), statistics.mean(raw[-3:])
++    delta = end - start
++    for mode in samples[4]:
++      name = f"{axis}_{mode}"
++      values = [getattr(sample[mode], attr) / 10 for sample in samples]
++      metrics[name + "_mae_m"].append(abs(values[4] - center))
++      if abs(delta) < threshold / 4:
++        metrics[name + "_jitter_m"].append(abs(values[5] - 2 * values[4] + values[3]))
++      if abs(delta) >= threshold and abs(center - (start + end) / 2) < abs(delta) / 4:
++        # Signed along-motion error converted to equivalent time using local speed.
++        metrics[name + "_lag_ms"].append((center - values[4]) * (stamps[7] - stamps[1]) / (1e6 * delta))
++
++
++def replay(events, bus: int):
++  counts = Counter()
++  metrics = defaultdict(list)
++  processors = {mode: LeadDisplayProcessor(mode) for mode in ("raw", "fixed", "adaptive")}
++  processor = processors["adaptive"]
++  window = deque(maxlen=9)
++  previous = pending_switch = last_display = position = plan = None
++  pending = []
++  path_stamp = offset = None
++  for ev in events:
++    t, kind = ev.logMonoTime, ev.which()
++    if kind == "modelV2":
++      position = (t, ev.modelV2.position) if ev.valid and (position is None or t > position[0]) else None
++      if position is None:
++        path_stamp = None
++        for variant in processors.values():
++          variant.clear()
++    elif kind == "longitudinalPlan":
++      plan = (t, str(ev.longitudinalPlan.longitudinalPlanSource)) if ev.valid else None
++    elif kind == "radarState":
++      first, second = ev.radarState.leadOne, ev.radarState.leadTwo
++      offset = path_y(position[1], first.dRel) if position and 0 <= t - position[0] <= MAX_AGE_NS else None
++      path_stamp = position[0] if position and offset is not None else None
++      if first.present and ev.valid and offset is None:
++        counts["missing_path"] += 1
++      # Convert before filtering. Never blend path-relative and vehicle-relative observations.
++      lead = Lead(first.present, first.dRel, first.yRel + (offset or 0.0), first.vRel, first.radarTrackId, first.radar)
++      for variant in processors.values():
++        variant.observe(t, lead, valid=ev.valid and offset is not None)
++      estimates = {mode: variant.sample(t) for mode, variant in processors.items()}
++      if processor.reset or None in estimates.values():
++        window.clear()
++      if None not in estimates.values():
++        window.append((t, lead, estimates))
++        compare_filters(window, metrics)
++      good = processor.sample(t) is not None
++      pending_switch = None
++      if good and previous is not None:
++        stamp, old, _ = previous
++        if processor.reset:
++          # Anonymous tracks provide a discontinuity proxy, not ground-truth identity.
++          last_display = None
++          pending_switch = t if old.track != lead.track else None
++          counts["track_changes" if old.track != lead.track else "filter_resets"] += 1
++        elif 0 < t - stamp <= MAX_AGE_NS and abs(lead.distance - old.distance) < 2:
++          # Future data is used only as an interpolation reference after sampling.
++          for when, before, after in pending:
++            if stamp <= when <= t:
++              ref = old.distance + (lead.distance - old.distance) * (when - stamp) / (t - stamp)
++              metrics["tx_abs_m"].append(abs(before - ref))
++              metrics["preview_abs_m"].append(abs(after - ref))
++      if not good:
++        pending_switch = last_display = None
++      pending.clear()
++      same = (second.present and lead.radar and second.radar and lead.track >= 0 and lead.track == second.radarTrackId
++              and all(map(math.isfinite, (second.dRel, second.yRel, second.vRel))) and second.dRel > 0)
++      previous = (t, lead, same) if good else None
++    elif ev.valid and kind in ("can", "sendcan"):
++      for frame in getattr(ev, kind):
++        if frame.address != 0x1A0 or frame.src != bus or len(frame.dat) != 32:
++          continue
++        data = frame.dat
++        dist, _, lat, state = inspect_scc(data)
++        raw = int.from_bytes(data, "little")
++        if kind == "can":
++          counts["rx"] += 1
++          counts["rx_no_target" if raw & POSITION_MASK == NO_TARGET_BITS else "rx_other"] += 1
++          counts[f"rx_state_{state}"] += 1
++          if lat:
++            counts["rx_nonzero_lat"] += 1
++          continue
++        counts["tx"] += 1
++        if dist % 10 == 0:
++          counts["tx_integer"] += 1
++        source = plan[1] if plan and 0 <= t - plan[0] <= MAX_AGE_NS else "unknown"
++        conflict = source == "lead1" and not (previous and previous[2])
++        if conflict:
++          counts["unconfirmed_lead1"] += 1
++          for variant in processors.values():
++            variant.clear()
++          window.clear()
++        display = processor.sample(t) if path_stamp is not None and 0 <= t - path_stamp <= MAX_AGE_NS else None
++        if display is not None:
++          # Diagnostic only: count conflicts caused by the old broad overlay.
++          counts["broad_alias_change"] += int(bool((display.position_bits ^ raw) & (7 << 44)))
++          if state not in (1, 2) or raw & (1 << 46) or source != "lead0":
++            counts["context_excluded"] += 1
++            display = None
++        if display is not None:
++          if abs(display.distance_dm - dist) >= 20 or not -164 <= display.speed_dms <= 347:
++            counts["range_or_speed_conflict"] += 1
++            display = None
++        if display is not None:
++          diff = audit_candidate(data, display)
++          counts["mask_checks"] += 1
++          counts["changed"] += int(bool(diff & COORDS))
++          counts["distance_changed"] += int(bool(diff & DISTANCE_MASK))
++          counts["lateral_changed"] += int(bool(diff & LATERAL_MASK))
++          counts["crc_changed"] += int(bool(diff & 0xffff))
++          counts["bit47_changed"] += int(bool(diff & (1 << 47)))
++        if display is None:
++          if state in (1, 2):
++            counts["tx_state_without_preview"] += 1
++          pending_switch = last_display = None
++          continue
++        if previous is None or conflict:
++          raise ValueError("preview without matching input")
++        stamp, lead, _ = previous
++        counts["preview"] += 1
++        counts[f"preview_source_{source}"] += 1
++        metrics["input_age_ms"].append((t - stamp) / 1e6)
++        if pending_switch is not None and t >= pending_switch:
++          metrics["switch_ms"].append((t - pending_switch) / 1e6)
++          pending_switch = None
++        if last_display is not None and 0 < t - last_display[0] <= MAX_AGE_NS:
++          metrics["tx_step_m"].append(abs(dist - last_display[1]) / 10)
++          metrics["preview_step_m"].append(abs(display.distance_dm - last_display[2]) / 10)
++          metrics["right_step_m"].append(abs(display.right_dm - last_display[3]) / 10)
++        last_display = t, dist, display.distance_dm, display.right_dm
++        pending.append((t, dist / 10, display.distance_dm / 10))
++        metrics["tx_lat_abs_m"].append(abs(lat / 10 + lead.lateral_left))
++        metrics["preview_lat_abs_m"].append(abs(display.right_dm / 10 + lead.lateral_left))
++        if offset is not None:
++          metrics["path_vs_vehicle_m"].append(abs(offset))
++  return counts, metrics
++
++
++def main():
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument("--bus", type=int, required=True, choices=range(8))
++  parser.add_argument("segments", type=Path, nargs="+")
++  args = parser.parse_args()
++  total = Counter()
++  samples = defaultdict(list)
++  for path in args.segments:
++    try:
++      with path.open("rb") as stream, zstandard.ZstdDecompressor().stream_reader(stream) as reader:
++        counts, metrics = replay(log.Event.read_multiple_bytes(reader.read()), args.bus)
++    except (capnp.KjException, zstandard.ZstdError):
++      total["excluded_segments"] += 1
++      continue
++    total["segments"] += 1
++    total.update(counts)
++    for name, values in metrics.items():
++      samples[name].extend(values)
++  if not total["changed"] or not samples["preview_abs_m"]:
++    parser.error("no comparable SCC_CONTROL and radar samples")
++  report = {k: {"n": len(v), "mean": round(statistics.mean(v), 4), "p95": round(sorted(v)[math.ceil(len(v) * 0.95) - 1], 4)}
++            for k, v in samples.items()}
++  print(json.dumps({"counts": total, "metrics": report}, indent=2))
++
++
++if __name__ == "__main__":
++  main()

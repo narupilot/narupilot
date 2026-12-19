@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 import time
 
-from opendbc.narupilot.speed import decode
-from openpilot.selfdrive.locationd.speed_data import OBSERVE, supported
+from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, HYUNDAI_FD, MQB, RIVIAN, observation, quantum
+from opendbc.narupilot.speed import decode as decode
+from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
 
 
@@ -22,17 +23,24 @@ def eligible(cs):
           and not cs.brakePressed and math.isfinite(cs.aEgo) and abs(cs.aEgo) < 3.5)
 
 
+LAYOUTS = {"honda-accord": HONDA, "honda-bosch": HONDA, "hyundai-canfd-byte8": HYUNDAI_FD,
+           "hyundai-can": HYUNDAI_CAN, "vw-mqb": MQB, "rivian": RIVIAN}
+
+
 class Observer:
   def __init__(self, learner: Learner, bus: int):
     self.learner = learner
     self.bus = bus
-    self.honda = learner.platform == "HONDA_ACCORD"
-    self.pair = (464, 777) if self.honda else (0xA0, 0x1AA)
+    self.layout = LAYOUTS[OBSERVE[learner.platform]]
+    self.pair = (self.layout.wheel, self.layout.cluster)
+    self.cluster_bus = 1 if self.layout == RIVIAN else bus
+    self.unit_at = -1.
     self.wheels: deque[tuple[float, float]] = deque(maxlen=20)
     self.consumed = -1.
     self.last: dict[int, tuple[float, int, float]] = {}
 
   def invalidate(self):
+    self.unit_at = -1.
     self.wheels.clear()
     self.last.clear()
     self.learner.interrupt()
@@ -42,25 +50,27 @@ class Observer:
       self.invalidate()
       return
     for frame in event.can:
-      if frame.src != self.bus or frame.address not in self.pair:
-        continue
       address = frame.address
+      if address not in (*self.pair, self.layout.unit):
+        continue
+      if frame.src != (self.bus if address == self.layout.wheel else self.cluster_bus):
+        continue
       t = event.logMonoTime * 1e-9
-      data = frame.dat
-      number = decode(address, data)
+      if address == self.layout.unit:
+        if quantum(self.layout, frame.dat) != self.learner.quantum or t < self.unit_at:
+          self.invalidate()
+          continue
+        self.unit_at = t
+        if address != self.layout.cluster:
+          continue
+      row = observation(self.layout, address, frame.dat, self.learner.quantum)
+      if row is None:
+        self.invalidate()
+        continue
+      number, counter, modulus = row
       prev = self.last.get(address)
-      counter = modulus = 0
-      if number is not None:
-        if self.honda:
-          if address == 777:
-            counter, modulus = (data[7] >> 4) & 3, 4
-            quantum = 1.609344 if data[7] & 128 else 1.
-            if self.learner.quantum != quantum:
-              number = None
-        else:
-          counter, modulus = data[2], 256
-      missed = prev and modulus and (counter-prev[1]) % modulus != 1
-      if number is None or missed or (prev and (t < prev[0] or t-prev[0] > .15)):
+      limit = .23 if self.layout == HYUNDAI_CAN and address == self.layout.cluster else .15
+      if prev and (not 0 <= t-prev[0] <= limit or (modulus and (counter-prev[1]) % modulus != 1)):
         self.invalidate()
         continue
       self.last[address] = (t, counter, number)
@@ -71,7 +81,8 @@ class Observer:
     wheel = self.last.get(self.pair[0])
     cluster = self.last.get(self.pair[1])
     if (not valid or not wheel or not cluster or not 0 <= now-wheel[0] < .08
-        or not 0 <= now-cluster[0] < (.15 if self.honda else .08)):
+        or not 0 <= now-cluster[0] < self.layout.max_age
+        or (self.layout == HYUNDAI_CAN and not 0 <= now-self.unit_at < .15)):
       self.learner.interrupt()
       return None, None
     x, y = wheel[2], int(cluster[2])
@@ -100,12 +111,18 @@ def main():
   if not raw:
     return
   with car.CarParams.from_bytes(raw) as cp:
-    platform = cp.carFingerprint
-    if platform not in OBSERVE:
+    platform = observation_platform(cp)
+    layout = LAYOUTS.get(OBSERVE.get(platform, ""))
+    if layout is None:
       return
-    if platform == "HONDA_ACCORD":
+    if layout == HONDA:
       from opendbc.car.honda.hondacan import CanBus as HondaBus
       bus = HondaBus(cp).pt
+    elif layout == MQB:
+      from opendbc.car.volkswagen.values import CanBus as VWBus
+      bus = VWBus(cp).pt
+    elif layout in (HYUNDAI_CAN, RIVIAN):
+      bus = 0
     else:
       bus = CanBus(cp).ECAN
     cache = cache_path(Path(Paths.comma_home() if PC else "/data") / "speedd", platform, cp.carVin)
@@ -118,21 +135,22 @@ def main():
   drive = sm['deviceState'].startedMonoTime
   if not drive or not sm['deviceState'].started:
     return
-  quantum = 1.
-  if platform == "HONDA_ACCORD":
+  step = quantum(layout, b"")
+  if layout.unit is not None:
+    unit_bus = 1 if layout == RIVIAN else bus
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
-      frames = [f.dat for e in messaging.drain_sock(sock) if e.valid for f in e.can
-                if f.src == bus and f.address == 777 and decode(777, f.dat) is not None]
-      if frames:
-        quantum = 1.609344 if frames[-1][7] & 128 else 1.
+      readings = [quantum(layout, f.dat) for e in messaging.drain_sock(sock) if e.valid for f in e.can
+                  if f.src == unit_bus and f.address == layout.unit]
+      if readings and readings[-1] is not None:
+        step = readings[-1]
         break
       time.sleep(.02)
-    else:
-      return
+  if step is None:
+    return
   if cache:
-    cache = cache.with_name(f"{cache.stem}-{'mph' if quantum > 1 else 'kph'}.json")
-  learner = Learner(platform, str(drive), quantum=quantum)
+    cache = cache.with_name(f"{cache.stem}-{'mph' if step > 1 else 'kph'}.json")
+  learner = Learner(platform, str(drive), quantum=step)
   if cache:
     learner.restore(cache)
   observer = Observer(learner, bus)
@@ -162,7 +180,8 @@ def main():
       state.active = display is not None
       state.clusterSpeed = (display or 0.) / 3.6
       state.observed = raw_speed is not None
-      state.rawByte = raw_speed or 0
+      state.rawByte = (raw_speed or 0) if layout != MQB else 0
+      state.rawCode = raw_speed or 0
       state.coverage = learner.coverage
       state.progress = learner.progress
       state.samples = learner.count
