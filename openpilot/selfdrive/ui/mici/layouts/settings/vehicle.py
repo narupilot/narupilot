@@ -23,7 +23,17 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 STEERING_ANGLE_SOURCE_PARAM = "NarupilotSteeringAngleSource"
 STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
 SPEED_SOURCE_PARAM = "SpeedSource"
-SPEED_SOURCE_LABELS = ("Wheel Sensors", "Instrument Cluster")
+
+
+def speed_source_name(cluster: bool):
+  return tr("Instrument Cluster") if cluster else tr("Wheel Sensors")
+
+
+def show_speed_source_help():
+  from openpilot.selfdrive.ui.mici.widgets.dialog import SettingDescriptionDialog
+  gui_app.push_widget(SettingDescriptionDialog(
+    tr("Speed Source"), tr("Choose wheel sensors or the instrument cluster. Disengage control to change."),
+    hint=tr("scroll for details")))
 
 
 def speed_source_state():
@@ -77,10 +87,10 @@ def speed_source_choices():
 
 def speed_source_status():
   requested = ui_state.params.get(SPEED_SOURCE_PARAM, return_default=True)
-  selected = tr(SPEED_SOURCE_LABELS[1 if requested == 1 else 0])
+  selected = speed_source_name(requested == 1)
   state = speed_source_state()
   if state is not None:
-    applied = tr(SPEED_SOURCE_LABELS[1 if state.active and state.supported and state.observed and state.validated else 0])
+    applied = speed_source_name(state.active and state.supported and state.observed and state.validated)
     status = tr("Selected: {}\nApplied: {}").format(selected, applied)
     if not state.supported:
       return status + "\n" + tr("Vehicle not supported")
@@ -215,10 +225,15 @@ class SettingMultiChoice(BigMultiToggle):
     self._allowed = allowed
     super().__init__(title, [label for label, _ in choices], select_callback=self._select, description=description)
     self.set_enabled(allowed)
+    if key == SPEED_SOURCE_PARAM:
+      self.set_long_press_callback(show_speed_source_help)
     self._refresh()
 
   def _refresh(self):
     if self._key == SPEED_SOURCE_PARAM:
+      title = tr("Speed Source")
+      if self.text != title:
+        self.set_text(title)
       self._choices = speed_source_choices()
     raw = ui_state.params.get(self._key, return_default=True)
     value = next((label for label, candidate in self._choices if candidate == raw), self._choices[0][0])
@@ -573,9 +588,9 @@ class CruiseLayoutMici(VehicleSettingsPage):
     self._initial_speed = initial_speed_button()
     speed_source = SettingMultiChoice(tr("Speed Source"), SPEED_SOURCE_PARAM, speed_source_choices(),
                                       speed_source_change_allowed,
-                                      description=tr("Choose wheel sensors or the instrument cluster. Disengage control to change."),
                                       option_allowed=lambda value: value == 0 or speed_source_supported())
-    self._speed_source_notice = GreyBigButton("", speed_source_status())
+    self._speed_source_notice = GreyBigButton("", "")
+    self._refresh_speed_notice()
     self._scroller.add_widgets([
       PersonalityButton(), self._initial_speed, speed_source, self._speed_source_notice,
       SettingToggle("disengage on accelerator", "DisengageOnAccelerator",
@@ -590,9 +605,18 @@ class CruiseLayoutMici(VehicleSettingsPage):
 
   def _update_state(self):
     super()._update_state()
+    self._refresh_speed_notice()
+
+  def _refresh_speed_notice(self):
+    notice = self._speed_source_notice
     status = speed_source_status()
-    if status != self._speed_source_notice.get_value():
-      self._speed_source_notice.set_value(status)
+    if status != notice.get_value():
+      notice.set_value(status)
+      # A third line of guidance can wrap under both full English names.
+      for size in (36, 32, 28, 24):
+        notice._sub_label.set_font_size(size)
+        if notice._sub_label.get_content_height(notice._subtitle_width_hint()) <= notice.rect.height - 2*notice.LABEL_VERTICAL_PADDING:
+          break
 
   def show_event(self):
     super().show_event()
