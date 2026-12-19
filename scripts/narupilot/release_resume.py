@@ -119,7 +119,7 @@ def patch_replay(worktree: Path, channel: str, source: str, expected: str) -> No
                  env=checker_env, check=True)
 
 
-def candidate_for(channel: str) -> dict[str, Any] | None:
+def candidate_for(channel: str, *, allow_published_historical: bool = False) -> dict[str, Any] | None:
   branch = "dev-source" if channel == "dev" else "main-source"
   branch_tip = ref_sha(branch)
   tracking_ref = f"refs/remotes/origin/{branch}"
@@ -146,8 +146,19 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   if markers != [f"Narupilot-Model-Build-Contract: {prebuilt_ref.MODEL_BUILD_CONTRACT_SCHEMA}"]:
     fail(f"{channel} candidate has a malformed or unsupported model build contract marker")
   baseline = latest_ledger_baseline()
-  if merged["staging_sha"] != baseline["staging_sha"] or merged["source_sha"] != baseline["source_sha"]:
-    fail(f"{channel} candidate does not match the latest accepted staging baseline")
+  historical = (merged["staging_sha"] != baseline["staging_sha"]
+                or merged["source_sha"] != baseline["source_sha"])
+  if historical:
+    if channel != "stable" or not allow_published_historical:
+      fail(f"{channel} candidate does not match the latest accepted staging baseline")
+    versions = [line.removeprefix("Staging-Version: ") for line in
+                git("show", "-s", "--format=%B", candidate_sha).splitlines()
+                if line.startswith("Staging-Version: ")]
+    if len(versions) != 1 or not re.fullmatch(r"sunnypilot v[A-Za-z0-9][A-Za-z0-9.+_-]* \(staging\)", versions[0]):
+      fail("historical stable candidate has no valid staging version")
+    version = versions[0]
+  else:
+    version = baseline["staging_version"]
   metadata = {
     "channel": channel,
     "branch": branch,
@@ -157,8 +168,10 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
     "source_sha": merged["source_sha"],
     "staging_sha": merged["staging_sha"],
     "patchset_sha": merged["patchset_sha"],
-    "staging_version": baseline["staging_version"],
+    "staging_version": version,
   }
+  if historical:
+    metadata["historical_read_only"] = True
   if not SHA_RE.fullmatch(metadata["source_sha"]) or not SHA_RE.fullmatch(metadata["staging_sha"]):
     fail(f"{channel} candidate source/staging metadata is malformed")
   if not PATCHSET_RE.fullmatch(metadata["patchset_sha"]):
@@ -173,9 +186,9 @@ def candidate_for(channel: str) -> dict[str, Any] | None:
   hooks = Path(os.environ["RUNNER_TEMP"]) / "release-resume-no-hooks"
   hooks.mkdir(exist_ok=True)
   subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "add", "--quiet",
-                  "--detach", str(worktree), branch_tip], check=True)
+                  "--detach", str(worktree), merge_sha if historical else branch_tip], check=True)
   try:
-    patch_replay(worktree, channel, metadata["source_sha"], branch_tip)
+    patch_replay(worktree, channel, metadata["source_sha"], merge_sha if historical else branch_tip)
   finally:
     subprocess.run(["git", "-c", f"core.hooksPath={hooks}", "worktree", "remove", "--force",
                     str(worktree)], check=True)
@@ -382,8 +395,32 @@ def discover() -> tuple[list[dict[str, Any]], list[str]]:
 
 
 def discover_channel(channel: str) -> dict[str, Any] | None:
-  item = candidate_for(channel)
+  item = candidate_for(channel, allow_published_historical=True) if channel == "stable" else candidate_for(channel)
   if item is None:
+    return None
+  if item.get("historical_read_only"):
+    latest = {"channel": channel, **latest_ledger_baseline()}
+    reviewed_stage = verify_accepted_staging(latest, discovery=True)
+    # Historical metadata is only used to authenticate a completed release.
+    # It never becomes an Actions recovery target or a deployment write.
+    verify_merged_pr_and_checks(item)
+    git("merge-base", "--is-ancestor", item["source_sha"], latest["source_sha"])
+    verify_current_staging(item["staging_sha"], item["source_sha"], item["staging_version"],
+                           item["staging_sha"], "refs/remotes/sunnypilot/master")
+    with tempfile.TemporaryDirectory() as temp:
+      archive = Path(temp) / "prebuilt.tar.gz"
+      public = public_artifact_for(item, archive.parent)
+      if public is None:
+        fail("historical stable candidate requires an already published release")
+      verify_candidate_patchset(item, public["trusted_workflow_sha"])
+      if not prebuilt_ref.deployment_ref_matches(Path.cwd(), archive, public["provenance"], channel, item["merge_sha"]):
+        fail("historical stable installation ref differs from verified release")
+      branch = prebuilt_ref.deployment_branch(channel)
+      if (verify_accepted_staging(latest, discovery=True) != reviewed_stage
+          or ref_sha(item["branch"]) != item["branch_tip_sha"]
+          or ref_sha(branch) != git("rev-parse", f"refs/remotes/narupilot/deployment/{branch}")):
+        fail("source, deployment or staging moved during historical stable verification")
+    print("stable: verified historical public release and installation ref; no writes")
     return None
   reviewed_stage = verify_accepted_staging(item, discovery=True)
   item["pr_number"] = verify_merged_pr_and_checks(item)
