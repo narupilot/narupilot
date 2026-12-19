@@ -1,0 +1,162 @@
+<!-- patch-doc
+id: speed-source-selection
+category: product
+name: 속도 소스 선택
+summary: 휠 속도와 순정 계기 속도의 관계를 차량별로 학습하고 검증된 범위에서만 표시합니다.
+-->
+
+# speed-source-selection — 속도 소스 선택
+
+## 개발 목적
+
+차량마다 다른 순정 계기판의 표시 규칙을 고분해능 휠 속도로 재현합니다. 차량마다 계수가 다른 것은 학습할 대상입니다. 플랫폼의 평균 정확도는 개별 차량의 적용 자격을 결정하지 않습니다.
+
+## 작동 원리
+
+Mici의 Vehicle → Cruise → Speed Source에서 기본 Wheel Sensors 또는 Instrument Cluster를 선택합니다. 선택값과 실제 적용 상태를 따로 표시합니다. 제어 중이거나 제어 상태를 확인할 수 없으면 변경을 거부합니다. 비지원 차량에서도 휠로 되돌릴 수 있습니다. 관측기는 지원 신호가 있는 차에서 선택과 무관하게 학습합니다. 신호 의미, 차량 식별, 개인화 검증, 현재 범위와 신선도, 사용자의 선택이 모두 충족될 때만 환산값을 표시합니다. 검증 가능한 서비스가 없으면 기존 HUD로 돌아갑니다. 기존 HUD 자체가 일부 차량에서 vEgoCluster를 우선합니다. 서비스가 정상인 지원 차량의 휠 선택은 vEgo를 사용합니다.
+
+## 변경 범위
+
+speedd 관측 프로세스, speedStateSP, SpeedSource, HUD 세 경로, Mici와 한국어 번역, 데이터 추출·평가 및 시험입니다. Dev에서 이 항목만 제거해 되돌립니다.
+
+<a id="version-1-0-0"></a>
+## 버전 1.0.0
+
+### 변경 사항
+
+플랫폼별 복수 초기 모델, 차량 자체 학습, 다음 주행에서의 적용 심사, 비정상 입력 차단 및 독립 캐시를 추가합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `steering-angle-source@1.3.12`
+
+### 안전 영향
+
+읽기 전용 CAN 입력입니다. vEgoRaw, vEgo, vEgoCluster, 크루즈 설정과 실차 제어 입력을 쓰지 않습니다. 지연은 학습 정렬에만 사용합니다. F 역변환은 시험에서만 설정·조정·재개, 제한, 개입, 정차·재출발, 추종과 모델 변경을 다룹니다. 순정 SCC는 차량의 설정 속도를 유지하며 소프트웨어 종제어도 기존 환산을 유지합니다. 실제 목표 속도 변경은 별도 검증과 승인이 필요합니다.
+
+### 검증 결과
+
+합성 시차·잡음·히스테리시스·분포 변화, 3회 주행, 복원과 교차 차량 캐시, CRC와 카운터, 저속·역주행·슬립 조건, UI 인터록과 모의 크루즈 시험을 포함합니다. 실기기와 계기판 영상 동기 비교, 실제 폐루프 및 성능 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.0.0.patch)
+- SHA-256 `994c45b3e4d1263164847f9e84b990f029e962c89d331de5f4956fb7b4e646c7`
+- 원본 커밋 `6e052e95cbc60f76d777390340ca1cbb56d86b9e`
+
+## 개인화 전환과 적용 제한
+
+[torqued의 초기화와 복원](../../openpilot/selfdrive/locationd/torqued.py)은 조향 토크 8구간의 표본을 각각 1,500개로 제한합니다. 일반 로그의 구간별 최소치는 100/300/500/500/500/500/300/100개이고 총 4,000개 조건과 2,000개 추정 표본을 구분합니다. 계산 가능하면 추정치를 보고하되 유효해야 필터를 갱신합니다. 차량·튜닝 종류·마찰·횡가속 계수·버전이 맞아야 캐시를 복원하고 유효한 과거 필터값과 학습 표본을 구별합니다. 필터 감쇠는 50에서 250까지 증가합니다. qlog와 확장 설정의 조건은 별도입니다.
+
+[speedd 학습기](../../openpilot/selfdrive/locationd/speed_data/learner.py)는 이 구분을 속도 관측에 적용합니다.
+
+1. **초기 추정** — 첫 유효 창에서 60개 이상, 폭 8 km/h 이상의 겹치는 관측으로 양자화 반 폭 밖의 평균 오차가 0.3 미만이고 차순위보다 0.15 초과 우수한 모델을 선택합니다. 동률·미지원 구간은 자체 학습합니다. 초기 모델 가중치는 5로 한 창 최대 10보다 작고, 단독 표시 권한은 없습니다.
+2. **학습** — 3~150 km/h 내 300개 관측 창에서 동적 표본으로 0~600 ms를 10 ms 간격으로 탐색합니다. 최대 12개 추정의 표준편차가 60 ms를 넘으면 중지합니다. 10 km/h 구간에서 가감속별 양자화 경계의 중심을 평균하고 누적 가중치에 따라 갱신 폭을 줄입니다. 기울기가 양수인 연속 세 매듭 이상만 허용합니다. 결측 구간을 건너뛰거나 외삽하지 않습니다.
+3. **독립 검증** — 두 주행을 거친 후보와 지연을 고정하고 다음 주행에서 학습 갱신 전에 평가합니다. 최소 3회 주행, 지연 추정 4개, 검증 300개, 모든 매듭별 학습 가중치 20과 검증 표본 20개가 필요합니다. 최근 변화량이 약 0.053 km/h 이하이고 동결 후보와 차이가 0.25 km/h 이하, 지연 변화 60 ms 이하일 때만 통과합니다. 진행률과 전체 구간 충족률은 별도 지표입니다.
+4. **적용** — 일치율 95% 이상, 평균 절대 오차 0.05 km/h 이하, 최대 한 표시 단위 이내를 모두 요구합니다. 원시값과 현재 환산값 차이가 1.5 표시 단위를 초과하거나 신호가 끊기면 사용하지 않습니다. 큰 오차 누적 또는 최근 100개 오차 합계 40단위 초과 시 재학습합니다. 학습 중인 새 후보는 검증을 통과한 동결 모델을 바로 대체하지 않습니다.
+5. **복원** — 차량과 VIN의 해시, 단위, 스키마, 체크섬을 검사하고 손상 시 백업을 시도합니다. VIN을 확인하지 못하면 영속화·적용하지 않습니다. 300초 간격과 종료 시 임시 파일을 교체합니다. 시동 후 새 검증 없이 적용하지 않습니다. 호환되지 않는 스키마는 새로 학습하며 초기화 시 관측기를 정지한 뒤 해당 차량의 /data/speedd 내 json 및 bak 쌍만 분리 보관합니다.
+
+아이오닉 5에서 255~285 ms 부근에 관측이 집중되지만 30 및 325 ms도 관측됐고 Accord는 405~490 ms였습니다. 지연 안정성과 차량별 탐색이 필요한 이유입니다. 가장 큰 아이오닉 5 군집의 다음 주행 일치율은 93.2%였습니다. 기존 차량 가설의 96.61%와 함께 고려해 95%를 잠정 하한으로 정했습니다. 1 km/h 단위 오차가 5%인 경우가 평균 0.05 km/h에 해당하고 0.25는 반올림 경계 반 폭의 절반입니다. 구간별 최솟값과 변화량은 짧은 단일 구간 또는 정속 표본만으로 통과하지 않게 설정한 보수적 설계값입니다. 통계적으로 최적이거나 실차에서 입증된 임곗값으로 간주하지 않습니다.
+
+## 공개 데이터 결과
+
+[commaCarSegments](https://huggingface.co/datasets/commaai/commaCarSegments)의 원시 CAN을 사용했습니다. 아이오닉 5 인덱스 3,594구간과 기기 116개 중 24개 기기를 표집했습니다. 전체 53개 기기 146구간에서 휠 861,147건과 계기 후보 426,377건을 분석했습니다. 기기 수는 독립 차량 수의 대리 지표이며 차량 식별을 보증하지 않습니다. 3개 이상 주행이 있는 기기는 17개였습니다.
+
+### 기기를 하나씩 제외한 검증
+
+행별 수치는 정수 일치율(%), 평균 절대 오차 및 최대 오차(km/h)입니다. 각 기기를 동일 가중하며 지연도 다른 기기에서 추정합니다. 실시간 비율은 당근 구현을 참고한 근사 비교로 같은 시각의 관측에 접근합니다. 265 ms 가설은 0~100 km/h 별도 표본입니다.
+
+|플랫폼|방법|기기|표본|일치율|MAE|최대|
+|---|---|---:|---:|---:|---:|---:|
+|HONDA_ACCORD|wheel|4|1355|43.64|1.0144|4.828|
+|HONDA_ACCORD|offset|4|1355|59.53|0.6782|3.2187|
+|HONDA_ACCORD|ratio|4|1355|53.72|0.7714|3.2187|
+|HONDA_ACCORD|linear|4|1355|55.81|0.7349|3.2187|
+|HONDA_ACCORD|piecewise|4|1355|55.42|0.7409|3.2187|
+|HONDA_ACCORD|monotone|4|1355|55.42|0.7409|3.2187|
+|HONDA_ACCORD|causal_kf_ratio|4|1355|91.31|0.19|4.828|
+|HYUNDAI_IONIQ_5|wheel|23|57460|66.36|0.7356|4.0|
+|HYUNDAI_IONIQ_5|offset|23|57460|71.81|0.6544|4.0|
+|HYUNDAI_IONIQ_5|ratio|23|57460|73.10|0.6378|4.0|
+|HYUNDAI_IONIQ_5|linear|23|57460|37.76|0.9269|4.0|
+|HYUNDAI_IONIQ_5|piecewise|23|57460|73.73|0.6326|4.0|
+|HYUNDAI_IONIQ_5|monotone|23|57460|73.73|0.6326|4.0|
+|HYUNDAI_IONIQ_5|causal_kf_ratio|23|57460|90.43|0.1164|4.0|
+|HYUNDAI_IONIQ_5|provisional_ioniq5_265ms|23|60504|17.70|2.1115|4.0|
+|HYUNDAI_IONIQ_6|wheel|7|14951|19.42|1.1735|4.0|
+|HYUNDAI_IONIQ_6|offset|7|14951|61.61|0.5314|3.0|
+|HYUNDAI_IONIQ_6|ratio|7|14951|72.24|0.4154|3.0|
+|HYUNDAI_IONIQ_6|linear|7|14951|63.48|0.5042|3.0|
+|HYUNDAI_IONIQ_6|piecewise|7|14951|78.84|0.3609|3.0|
+|HYUNDAI_IONIQ_6|monotone|7|14951|78.84|0.3609|3.0|
+|HYUNDAI_IONIQ_6|causal_kf_ratio|7|14951|91.90|0.0867|3.0|
+|KIA_EV6|wheel|11|26101|2.37|1.4943|2.0|
+|KIA_EV6|offset|11|26101|82.40|0.1807|2.0|
+|KIA_EV6|ratio|11|26101|38.01|0.7129|2.0|
+|KIA_EV6|linear|11|26101|81.76|0.1824|1.0|
+|KIA_EV6|piecewise|11|26101|93.22|0.0678|1.0|
+|KIA_EV6|monotone|11|26101|93.22|0.0678|1.0|
+|KIA_EV6|causal_kf_ratio|11|26101|91.22|0.1056|4.0|
+
+GV60은 제외 검증의 공통 범위가 부족했습니다. 상세 매듭·속도대·지연·대체 군집 비교는 [초기 모델 자료](../../openpilot/selfdrive/locationd/speed_data/priors.json)에 기록했습니다. 아이오닉 5 두 군집의 중앙 가산값은 0.136과 2.927 km/h이며 각각 18대와 5개 기기입니다. 두 군집에 단위 플래그가 혼재하며 공통 ECU 버전도 있습니다. 연식이나 지역에 임의로 할당하지 않습니다. 아이오닉 6, EV6, GV60의 중앙 가산값은 0.948, 1.484, 1.488 km/h였습니다. GV60 초기 모델의 두 기기 다음 주행 일치율은 1.17%에 불과합니다. 관측 적합도 확인 없이는 신뢰할 수 없습니다. Accord는 자체 관측으로 시작합니다.
+
+고정 비율은 EV6에서 약했고 실시간 비율은 즉시 관측을 사용합니다. 단조 구간 보간은 양의 기울기와 역변환을 검사할 수 있고 지연된 계기 관측 없이 현재 속도에서 평가할 수 있습니다. 모든 차량에서 정확도가 가장 높았다는 뜻은 아닙니다.
+
+### 같은 기기의 다른 주행
+
+초기 추정에 사용된 기기를 포함한 재생입니다. 기존 후보 범위 내 60개 후속 구간 110,482개 표본의 구간별 평균 일치율은 90.15%, MAE 0.0998 km/h, 최대 3 km/h였습니다. 후보를 보유한 구간은 130개, 동결 후보 심사를 시작한 구간은 34개, 종료 시 수치 기준을 충족한 구간은 아이오닉 5 한 개였습니다. 별도 신호 의미 검증을 통과하지 않아 실제 표시 가능 사례는 0개입니다. 축약 데이터는 실차 기어 및 모든 유효성 조건을 포함하지 않습니다. 호스트에서 약 8,772초 분량의 관측 루프 CPU 0.334초, 분석 프로세스 최대 RSS 35.0 MiB였습니다. 장치의 전체 프로세스 비용과 다릅니다.
+
+### 재현
+
+원본과 기기 식별자는 Git에 넣지 않습니다. 저장소 밖에 database.json과 기기 번호별 파생 배열을 두고 원본은 추출 뒤 폐기합니다. [추출기](../../openpilot/selfdrive/locationd/speed_data/fetch.py)의 인덱스 해시 및 스키마 인자와 [Honda 추출기](../../openpilot/selfdrive/locationd/speed_data/other.py)의 사용 예를 따릅니다. 첫 두 주행과 Honda는 DATA, 아이오닉 5 추가 주행은 EXTRA에 둡니다. 합성 픽스처는 시험에서 고정 시드로 생성합니다.
+
+```sh
+python -m openpilot.selfdrive.locationd.speed_data.priors "$DATA" "$OUTPUT"
+python -m openpilot.selfdrive.locationd.speed_data.evaluate "$DATA"
+python -m openpilot.selfdrive.locationd.speed_data.replay "$DATA" "$EXTRA"
+python -m pytest openpilot/selfdrive/locationd/test/test_speed*.py openpilot/selfdrive/ui/mici/tests/test_mici_speed_source.py
+```
+
+## 속도 신호 조사
+
+## 개발 기준 45c6f41
+
+- [차량 인터페이스](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/interfaces.py#L280-L300)는 계기 속도가 처음부터 0이면 vEgo를 대입하고, 이후 히스테리시스와 저속 0 처리를 적용한다. 순항 speedCluster가 0이면 speed로 대체한다. [동일 파일 341–343](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/interfaces.py#L341-L343)의 vEgoRaw는 네 휠 속도 평균 × 단위 변환 × wheelSpeedFactor, vEgo/aEgo는 속도 필터 출력이다. 차량별 직접 파싱 예외가 있다. vEgo는 실측 절대 진실을 보장하지 않는다.
+- [화면 속도](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/ui/sunnypilot/onroad/speed_renderer.py#L25-L31)는 vEgoCluster가 한 번이라도 0이 아니면 이를 우선하고, true_v_ego_ui 설정이면 vEgo를 쓴다. 표시 단위 변환 후 [38행](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/ui/sunnypilot/onroad/speed_renderer.py#L37-L44)에서 반올림한다. [기본 HUD](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/ui/onroad/hud_renderer.py#L75-L88)는 계기 우선이다.
+- [torqued](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/locationd/torqued.py#L182-L212)는 vEgo를 시간 보간해 횡가속도 = vEgo × yaw_rate − sin(roll) × g 계산 및 학습 속도 조건에 쓴다. [횡제어](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/controls/lib/latcontrol_torque.py#L70-L77)는 곡률 × vEgo² 사용. 속도 교체는 표시를 넘어 제어와 학습에 영향이 있다.
+- [cruise.py](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/car/cruise.py#L45-L69)는 자체 순항이면 두 설정 속도를 같게 하고 PCM이면 cruiseState.speed와 speedCluster를 각각 km/h로 변환한다. [card.py](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/car/card.py#L219-L227)가 vCruise/vCruiseCluster를 발행한다. [controlsd](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/controls/controlsd.py#L226-L232)는 후자를 HUD 설정 속도로 변환한다. [SP 종방향 계획](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/sunnypilot/selfdrive/controls/lib/longitudinal_planner.py#L59-L82)은 vCruiseCluster도 속도 제한 보조에 사용한다.
+
+## 비교
+
+- 직접 업스트림 [sunnypilot a5e55a4 torqued](https://github.com/sunnypilot/sunnypilot/blob/a5e55a425449d09d4f977f56d9a513b75b7e183c/openpilot/selfdrive/locationd/torqued.py#L182-L212)와 [HUD](https://github.com/sunnypilot/sunnypilot/blob/a5e55a425449d09d4f977f56d9a513b75b7e183c/openpilot/selfdrive/ui/onroad/hud_renderer.py#L75-L88)는 같은 vEgo 학습 / 계기 우선 표시 구조다. [commaai/openpilot 7b463c9 torqued](https://github.com/commaai/openpilot/blob/7b463c9ba4eef682ba179e5ac24da4110d65d573/openpilot/selfdrive/locationd/torqued.py#L174-L204)와 [HUD](https://github.com/commaai/openpilot/blob/7b463c9ba4eef682ba179e5ac24da4110d65d573/openpilot/selfdrive/ui/onroad/hud_renderer.py#L75-L88)도 동일한 핵심 신호를 사용한다. commaai는 직접 업스트림이 아니다.
+- [carrot-wip a9b907f 현대](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/hyundai/carstate.py#L1033-L1040)는 vEgoRaw를 휠 평균에서 구하고 vEgo를 필터링한다([866–867](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/hyundai/carstate.py#L866-L867)). CLU11 속도에 소수 보정을 더하고 단위를 변환한 vEgoCluster를 별도 필터링한다. 정확히 vCluRatio = vEgo / vEgoClu이며 vEgoClu는 필터링된 vEgoCluster이다. 둘 다 3 m/s 초과일 때만 이 비율을 쓰고 그 외 1.0이다. [1235–1239](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/hyundai/carstate.py#L1235-L1239)는 vEgo > 3 및 0.5 < 비율 < 1.2일 때 구간 비율을 저장한다. 이 비율은 GPS 실측 보정의 증거가 아니다. [순항](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/openpilot/selfdrive/car/cruise.py#L65-L74)은 별도 경로다.
+- Dev의 opendbc gitlink는 1ed5c23이며 문서의 과거 7892ef8 기준 c9f9841과 구별한다. [현대](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/hyundai/carstate.py#L98-L117)는 휠 파싱과 CLU15 계기 속도를 구분한다. [토요타](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/toyota/carstate.py#L83-L89)는 vEgo × 1.015를 계기로 설정한다. [폭스바겐](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/volkswagen/carstate.py#L120-L125)은 Kombi 계기 신호, [혼다](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/carstate.py#L80-L87)는 변속기/휠 혼합을 사용하며 [147행](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/carstate.py#L140-L147)에 계기 신호 경로가 있다. 차량별 지원 여부와 CAN 신호 검증이 필요하다.
+
+이 절은 소스 대조 결과입니다.
+
+## carrot 필터 계수와 비현대 표본
+
+[carrot 인터페이스 515–524](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/interfaces.py#L515-L524), [544–549](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/interfaces.py#L544-L549), [KF 구현](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/common/simple_kalman.py#L4-L43)을 적용하면 dt=0.01 s, Q=[[0,0],[0,100]], R=0.3, 100회 반복의 K=[0.17406039,1.6592564]이다. 첫 계수는 약 0.17406이지만 단순 지수평활 계수로만 해석하면 안 된다. 상태 갱신은 x0'= (1−K0)x0 + dt*x1 + K0*z, x1'=−K1*x0 + x1 + K1*z이다. 측정 차이가 2 m/s 초과면 상태를 [z,0]으로 재설정한다. 갱신은 호출 주기 기준이며 로그 재표본화가 같은 결과를 보장하지 않는다.
+
+Honda Accord 5개 독립 장치의 [WHEEL_SPEEDS와 CAR_SPEED DBC](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/honda/_honda_common.dbc#L76-L80) 기반 원시 CAN을 익명 추출했다. 464의 네 휠 ×0.01 km/h 평균과 777의 ROUGH_CAR_SPEED_2 및 IMPERIAL_UNIT으로 [혼다 해석](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/carstate.py#L144-L148)에 따라 km/h로 환산했다. 각 파일에는 tw/wheel/tc/cluster만 저장하며 시간 단위는 초다. 별도 GPS 참값은 없다.
+
+## 신호 의미와 표시 적용 자격
+
+## 현대·기아 CAN FD
+
+- [직접 업스트림 sunnypilot의 고정 DBC](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L411-L439)와 [comma opendbc 고정 DBC](https://github.com/commaai/opendbc/blob/66b4002800e30b0ca28f91f73e7dd872da147c76/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L411-L435)는 0x1AA의 64|8 리틀엔디언 바이트를 BYTE8로 둔다. 바이트 위치와 정수값이 정의되어 있으며 현재 차량 속도라는 의미나 단위는 확정하지 않는다.
+- [carrot a9b907f DBC](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L619-L640)는 같은 위치를 CLU_SPEED라 이름 붙인다. [carstate](https://github.com/ajouatom/openpilot/blob/a9b907f0f542b99c7f913e28121e81fda30e38cd/opendbc_repo/opendbc/car/hyundai/carstate.py#L3758-L3762)는 km/h로 해석하고 필터링해 vEgo/vEgoClu 비율을 만든다. 주석에는 mph 표시 차량에서도 kph로 보인다는 관찰이 있다. [huheas](https://github.com/huheas/carrotpilot/blob/43a030a5fe76c44697431bd75b20e82792ec611e/opendbc_repo/opendbc/car/hyundai/carstate.py#L528-L532), [IQPilot](https://github.com/IQLvbs/iqpilot/blob/e105d77d2fcc354e847926da576c27ddb7f9261b/artifacts/package_runtime/iqdbc/car/hyundai/carstate.py#L795-L799)에도 같은 해석이 존재한다. 공통 계보에서 복제된 코드이므로 독립 실차 검증으로 세지 않는다.
+- [Palisade 소유자 관찰](https://community.sunnypilot.ai/t/2026-palisade-hybrid-lx3-lateral-works-longitudinal-blocked-by-no-decode-buttons/5649)은 0x1AA byte6/8이 SET 속도를 따른다고 보고한다. 다른 차종 또는 ECU에서 동일 의미라는 증거는 없다. 차종·상태에 따른 반례를 우선 검증해야 한다.
+- [SCC_CONTROL 0x1A0의 VSetDis](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L374-L391)는 설정 속도다. [0x1FA의 ISLW_SpdCluMainDis](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L552-L565)는 이름만으로 현재 속도로 볼 수 없다. [DBC 주석과 값 정의](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L878-L889)는 속도제한/표지 정보를 설명한다. CCNC [0x161/162](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/hyundai/hyundai_canfd.dbc#L230-L300)는 표시 상태와 제한속도 관련 필드다. 조사한 12개 로그에는 0xA0, 0x1AA, 0x1A0, 0x1FA가 있었고 0x161/162는 없었다. 0x1A0 설정 속도와 0x1FA 속도제한은 독립 실차 계기 현재속도의 정답으로 사용할 수 없다.
+- 동일 CAN 로그의 휠 속도와 BYTE8 상관은 신호 후보의 근거다. 독립 순정 계기 표시, 동기화 영상 또는 별도 GPS 측정이 없어 BYTE8이 실제 계기 현재속도인지, 계기 보정값인지 확정할 수 없다. GPS도 순정 계기 표시 자체를 증명하지 않는다. 정확한 단위, 정지·저속·가감속, 순항 설정 변경, 비활성 상태, 지역·차량별 반례를 분리해야 한다.
+
+## 적용 자격
+
+공개 commaCarSegments에서 플랫폼 4종 각 3개 장치를 선택해 carParams를 확인했다. 12개 모두 플랫폼·flags·carFw 목록을 포함했고 ECU 주소/버전 조합의 해시는 12개 모두 달랐다. 차종별 세대는 플랫폼 이름이 일부 구분하나 모든 모델 연식과 트림을 확정하지 않는다. 일부 플래그는 같은 차종에 공통이고 일부 EV6는 서로 달랐다. 펌웨어 목록 차이는 ECU 질의 범위 차이에서도 생길 수 있다. 지역을 직접 나타내는 필드는 이 표본에서 확인하지 못했으며 지역·연식을 추측해 허용 목록을 만들 근거가 없다.
+- [UI 상태](https://github.com/narupilot/narupilot/blob/45c6f413387f417b27ceccea6b9abca0378dd9e7/openpilot/selfdrive/ui/ui_state.py#L273-L275)는 CarParamsPersistent를 읽는다. [CarParams 스키마](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/car.capnp#L464-L474)와 [CarFw](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/car.capnp#L667-L679)는 플랫폼·플래그·ECU 버전 정보를 제공한다. 검증된 조합을 별도로 확보하면 UI 허용 여부를 판정하는 것은 기술적으로 가능하다. 플랫폼만으로 지역·펌웨어별 의미를 보증할 수 없다. 미확인 조합과 신호 누락·오래된 값은 기존 표시로 복귀해야 한다. 제어용 vEgo나 안전 검증은 변경하지 않는다.
+
+## Honda 단위와 비트 검증
+
+- [Accord가 선택한 DBC](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/values.py#L184-L192)는 Civic hatchback 생성 DBC이며 [공통 정의를 포함](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/honda/honda_civic_hatchback_ex_2017_can.dbc)한다. [휠](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/honda/_honda_common.dbc#L76-L80)은 Motorola 15비트 ×0.01 km/h이다. [CAR_SPEED](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/dbc/generator/honda/_honda_common.dbc#L118-L126)의 ROUGH_CAR_SPEED_2 표기 단위는 mph이지만 [실제 차량 인터페이스](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/carstate.py#L140-L148)는 IMPERIAL_UNIT에 따라 mph 또는 km/h로 해석한다. 따라서 표본 추출도 해당 비트를 적용한다.
+- 임의 1,000개 8바이트 입력에 대해 opendbc의 DBC Signal.get_raw_value와 추출기의 Motorola 구현을 네 휠·ROUGH_CAR_SPEED_2·IMPERIAL_UNIT에서 비교해 6,000건 일치했다. 이는 비트 해독 검증이다. 원시 휠 평균과 계기를 비교한 것이며 [Honda vEgo](https://github.com/sunnypilot/opendbc/blob/1ed5c2331c72d832ad39affeb09ad2eb684f75f6/opendbc/car/honda/carstate.py#L80-L87)의 저속 변속기 혼합과 KF까지 재현하지 않았다. 별도 차량의 표시 허용 근거로 바로 전용할 수 없다.
+- 같은 Honda 표본 중 3개 원본 로그의 CAR_SPEED 1,800프레임은 모두 IMPERIAL_UNIT=1이었다. ROUGH_CAR_SPEED_2를 mph에서 km/h로 환산한 값과 0.01 km/h 정밀도의 CAR_SPEED 간 평균 절대 차이는 각각 1.20, 0.75, 0.90 km/h였다. 단순 km/h 해석은 각각 14.09, 14.69, 17.86 km/h였다. 이 실측은 해당 미국식 단위 표본에 한정되며 계기 표시를 별도 촬영한 검증은 아니다.

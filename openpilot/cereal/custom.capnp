@@ -506,7 +506,22 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
   fused @8 :Bool;  # false while passing the raw fix through
 }
 
-struct CustomReserved11 @0xc2243c65e0340384 {
+struct SpeedStateSP @0xc2243c65e0340384 {
+  platform @0 :Text;
+  supported @1 :Bool;
+  active @2 :Bool;
+  clusterSpeed @3 :Float32; # instantaneous m/s, display only
+  observed @4 :Bool;
+  rawByte @5 :UInt8;
+  coverage @6 :Float32;
+  progress @7 :Float32;
+  samples @8 :UInt32;
+  trips @9 :UInt16;
+  shifted @10 :Bool;
+  validated @11 :Bool; # personalized fit quality, not signal identity
+  matchRate @12 :Float32;
+  meanError @13 :Float32; # km/h
+  maxError @14 :Float32; # km/h
 }
 
 struct CustomReserved12 @0x9ccdc8676701b412 {
