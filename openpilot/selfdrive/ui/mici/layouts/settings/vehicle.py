@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
 Licensed under the MIT License; see LICENSE.md.
 """
 import json
+import time
 
 from opendbc.sunnypilot.car.interfaces import has_bsm
 from openpilot.common.basedir import BASEDIR
@@ -16,10 +17,84 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mad
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller import NavScroller
 
 STEERING_ANGLE_SOURCE_PARAM = "NarupilotSteeringAngleSource"
 STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
+SPEED_SOURCE_PARAM = "SpeedSource"
+SPEED_SOURCE_LABELS = ("Wheel Sensors", "Instrument Cluster")
+
+
+def speed_source_state():
+  """Return a fresh onroad status for the current vehicle, if available."""
+  cp = ui_state.CP
+  if cp is None or not ui_state.is_onroad():
+    return None
+  service = "speedStateSP"
+  sm = ui_state.sm
+  if (service not in sm.alive or not sm.alive[service] or not sm.valid[service]
+      or not ui_state.received_since_started(service) or not 0 <= time.monotonic() - sm.logMonoTime[service] * 1e-9 < .15):
+    return None
+  state = sm[service]
+  return state if state.platform == cp.carFingerprint else None
+
+
+def speed_source_supported():
+  cp = ui_state.CP
+  if cp is None:
+    return False
+  if ui_state.is_onroad():
+    state = speed_source_state()
+    if state is not None:
+      return state.supported
+  from openpilot.selfdrive.locationd.speed_data import observation_platform, supported
+  return supported(observation_platform(cp))
+
+
+def speed_source_change_allowed():
+  if not ui_state.ignition and ui_state.is_offroad():
+    interlock = True
+  else:
+    interlock = (ui_state.sm.all_checks(['carControl']) and ui_state.received_since_started('carControl')
+                 and not ui_state.sm['carControl'].latActive and not ui_state.sm['carControl'].longActive)
+  # Permit restoring wheel sensors even if the cluster is no longer supported.
+  return interlock and (speed_source_supported() or ui_state.params.get(SPEED_SOURCE_PARAM, return_default=True) == 1)
+
+
+def speed_source_choices():
+  state = speed_source_state()
+  if state is None or not state.supported:
+    label = tr("Instrument Cluster (Unavailable)")
+  elif getattr(state, "ready", False):
+    label = tr("Instrument Cluster (Ready)")
+  elif getattr(state, "partial", False):
+    label = tr("Instrument Cluster (Partial)")
+  else:
+    label = tr("Instrument Cluster (Learning)")
+  return [(tr("Wheel Sensors"), 0), (label, 1)]
+
+
+def speed_source_status():
+  requested = ui_state.params.get(SPEED_SOURCE_PARAM, return_default=True)
+  selected = tr(SPEED_SOURCE_LABELS[1 if requested == 1 else 0])
+  state = speed_source_state()
+  if state is not None:
+    applied = tr(SPEED_SOURCE_LABELS[1 if state.active and state.supported and state.observed and state.validated else 0])
+    status = tr("Selected: {}\nApplied: {}").format(selected, applied)
+    if not state.supported:
+      return status + "\n" + tr("Vehicle not supported")
+  else:
+    status = tr("Selected: {}\nApplied: {}").format(selected, tr("Unavailable"))
+    if ui_state.CP is None:
+      return status + "\n" + tr("Start vehicle to identify")
+    if ui_state.is_onroad():
+      return status + "\n" + tr("Speed source status unavailable")
+    if not speed_source_supported():
+      return status + "\n" + tr("Vehicle not supported")
+  if not speed_source_change_allowed():
+    return status + "\n" + tr("Disengage control to change")
+  return status
 
 
 def steering_angle_preference(value: str | None) -> str:
@@ -143,12 +218,17 @@ class SettingMultiChoice(BigMultiToggle):
     self._refresh()
 
   def _refresh(self):
+    if self._key == SPEED_SOURCE_PARAM:
+      self._choices = speed_source_choices()
     raw = ui_state.params.get(self._key, return_default=True)
     value = next((label for label, candidate in self._choices if candidate == raw), self._choices[0][0])
     # BigMultiToggle indexes the current label even while capability data is changing.
     self._options = [label for label, v in self._choices if label == value or self._option_allowed(v)]
     if value != self.get_value():
       self.set_value(value)
+    if self._key == SPEED_SOURCE_PARAM:
+      # Use the stock long-title size to leave two lines for the status.
+      self._label.set_font_size(42)
 
   def _update_state(self):
     super()._update_state()
@@ -491,8 +571,13 @@ class CruiseLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
     self._initial_speed = initial_speed_button()
+    speed_source = SettingMultiChoice(tr("Speed Source"), SPEED_SOURCE_PARAM, speed_source_choices(),
+                                      speed_source_change_allowed,
+                                      description=tr("Choose wheel sensors or the instrument cluster. Disengage control to change."),
+                                      option_allowed=lambda value: value == 0 or speed_source_supported())
+    self._speed_source_notice = GreyBigButton("", speed_source_status())
     self._scroller.add_widgets([
-      PersonalityButton(), self._initial_speed,
+      PersonalityButton(), self._initial_speed, speed_source, self._speed_source_notice,
       SettingToggle("disengage on accelerator", "DisengageOnAccelerator",
                     description="Disengage cruise assistance when you press the accelerator pedal."),
       SettingToggle("intelligent cruise button management", "IntelligentCruiseButtonManagement",
@@ -502,6 +587,12 @@ class CruiseLayoutMici(VehicleSettingsPage):
       submenu("cruise speed increments", IncrementPage(), "Change short and long button increments."),
       submenu("speed limit", SpeedLimitPage(), "Choose mode, source and offset."),
     ])
+
+  def _update_state(self):
+    super()._update_state()
+    status = speed_source_status()
+    if status != self._speed_source_notice.get_value():
+      self._speed_source_notice.set_value(status)
 
   def show_event(self):
     super().show_event()
