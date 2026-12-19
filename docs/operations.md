@@ -219,3 +219,11 @@ main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드�
 신뢰된 main-source의 narupilot-opendbc.yml은 매일 또는 수동 실행으로 [차량 인터페이스 Dev 릴리스](https://github.com/narupilot/opendbc/releases)를 확인합니다. 본체 upstream과 공식 gitlink, 릴리스의 고정 태그·배포 트리·소스 계보·아카이브 체크섬을 검사합니다. 현재 선택과 같거나 통합 패치가 없으면 쓰지 않습니다. 수동 실행은 임의 커밋을 받지 않습니다.
 
 변경이 있으면 읽기 전용 작업과 쓰기 직전 작업에서 제안을 각각 생성해 지문을 비교합니다. narupilot-automation 환경은 최종 브랜치와 초안 PR 생성에만 쓰기 토큰을 제공합니다. narupilot-opendbc- 접두사의 초안은 자동 병합에서 제외합니다. 검토자가 차량별 변경과 안전 회귀 및 본체 검증을 확인한 후 dev-source에 일반 병합합니다. Stable 제품·승인 목록에는 반영하지 않습니다. 배포와 검증에 실패하면 기존 설치 커밋을 유지하고 이전 고정 버전의 재생으로 복구합니다.
+
+[의존 패치 갱신](https://github.com/narupilot/narupilot/pull/181)은 opendbc-integration을 먼저 교체합니다. speed-source-selection, hyundai-lead-display, maneuver-linked-turn-signals 중 의존 버전이 바뀌는 항목은 신규 버전으로 등록합니다. 기존 기능 diff가 바이트 단위로 일치해야 하며 승인되지 않은 다른 의존 경로나 파일은 거부합니다. 이전 버전과 Stable의 선택은 보존합니다.
+
+opendbc 자체의 원장 확인은 본체와 같은 승인 원본과 gitlink를 사용합니다. 신규 미러와 초안 쓰기는 [별도 저장소 운영 절차](https://github.com/narupilot/opendbc/blob/main-source/docs/operations.md)를 따릅니다. 본체의 환경 자격 증명을 다른 저장소로 복사하지 않습니다.
+
+## 과거 Stable 게시 검증
+
+[복구 수정](https://github.com/narupilot/narupilot/pull/180) 이후 최신 수용 기준선과 이미 게시된 Stable의 기준선이 다르면 이전 후보를 새 게시 대상으로 삼지 않습니다. 현재 원장과 보류를 확인하고 과거 공식 staging, 원본 계보, 승인 병합과 검사, 당시 패치 지문, 공개 자산 및 설치 트리를 대조합니다. 모든 검사가 일치하면 읽기 전용으로 종료합니다. 공개 자산 누락이나 불일치가 있으면 복구 실패로 유지합니다. 이 경로는 신규 Stable 게시나 다운그레이드를 허용하지 않습니다.
