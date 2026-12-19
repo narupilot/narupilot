@@ -40,6 +40,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `mirror` | [narupilot Mirror](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md) | 허용한 기기에 로컬 네트워크로 차량 화면과 카메라 영상을 전송합니다. | — | [1.0.16](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md#version-1-0-16) |
 | `steering-delay` | [조향 지연 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-delay.md) | 조향 지연 자동 학습과 수동 설정을 모든 소비 경로에 동일하게 반영합니다. | — | [1.0.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-delay.md#version-1-0-0) |
 | `speed-source-selection` | [속도 소스 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md) | 휠 속도와 순정 계기 속도의 관계를 차량별로 학습하고 검증된 범위에서만 표시합니다. | — | [1.0.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md#version-1-0-0) |
+| `opendbc-integration` | [차량 인터페이스 연동](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/opendbc-integration.md) | 검증된 차량 인터페이스 커밋을 고정하고 속도 관측 프레임 해독을 위임합니다. | — | [1.0.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/opendbc-integration.md#version-1-0-0) |
 
 ### 내부 인프라·운영 정책 패치
 
