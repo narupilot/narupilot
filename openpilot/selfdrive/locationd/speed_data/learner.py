@@ -22,7 +22,7 @@ class Learner:
     self.platform = platform
     self.drive = drive
     self.prior = prior
-    self.models = priors(platform)
+    self.models = priors(platform, quantum)
     self.seed = "local"
     self.quantum = quantum
     self.validated_bins: dict[int, int] = {}

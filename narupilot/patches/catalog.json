@@ -1136,6 +1136,20 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.1.0",
+          "file": "versions/speed-source-selection/1.1.0.patch",
+          "sha256": "0b535da83f714fd93508d8ba92e6d1d5daf0d310621841dc0177250ba4c2b733",
+          "source_commit": "c972fea45f30390209dae18ef78d8d4951974fdf",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "steering-angle-source@1.3.12",
+            "opendbc-integration@1.0.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -1149,6 +1163,90 @@
           "source_commit": "23d829bcb0cbe00261c3cfa5f20c03bb032ef6b5",
           "depends_on": [
             "speed-source-selection@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/opendbc-integration/1.0.1.patch",
+          "sha256": "d2007ba8d5b1d51a0fb712b7449cd480e3a2450226341df79c62f6a09763f753",
+          "source_commit": "8ea6d681dd0fa63f1ebedaafdf67033c424038db",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hyundai-lead-display",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/hyundai-lead-display/1.0.0.patch",
+          "sha256": "6cd09db9eff4e0164ab1deb2c798dfbd32156830ffe5970ad574ff66720f5662",
+          "source_commit": "aece4f66fc502f3e57376e9ea8a6e97f8914d50b",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/hyundai-lead-display/1.0.1.patch",
+          "sha256": "2397e880f3d4b11c8916221fa7ba84b73ebf12d31c2002d4e8805a6a075382ce",
+          "source_commit": "a244f4bdd4cddf6d98f4b25cc6b70b3e3c15b655",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.2",
+          "file": "versions/hyundai-lead-display/1.0.2.patch",
+          "sha256": "30bf1d72b38b83d611548f853f3d8d548633b98b5b51e6276ac6b990cef61032",
+          "source_commit": "6e6155e7c469e241f43cd4e4cdabb2931d461b4d",
+          "depends_on": [
+            "opendbc-integration@1.0.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
+    },
+    {
+      "id": "maneuver-linked-turn-signals",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/maneuver-linked-turn-signals/1.0.0.patch",
+          "sha256": "329bed4a3312418dd26f66b457fd01b41d1abfa4391422f65da576c24d89792d",
+          "source_commit": "4142b54fe9acfbd6ecc4aabe17f5be3538d4df8e",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/maneuver-linked-turn-signals/1.0.1.patch",
+          "sha256": "1289d21a56a2e3f3e03881e06e75f4e64017c6026b1a6e76b56d2c3be985c55b",
+          "source_commit": "cfe9ac976f9c0cfa70aae4c8c5932a115f9ed5e9",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.2",
+          "file": "versions/maneuver-linked-turn-signals/1.0.2.patch",
+          "sha256": "39de6c5e8a08a062542e41da3148c5468734ab2b01e416e33e50d70960aa5367",
+          "source_commit": "0f71e076098626d2d7c01c2f0e3b01ccd54926c9",
+          "depends_on": [
+            "opendbc-integration@1.0.1"
           ],
           "approval": {
             "status": "experimental"

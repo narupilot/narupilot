@@ -123,7 +123,7 @@ class TestSpeedLearning(unittest.TestCase):
     for field, val in {"canValid": False, "gearShifter": "reverse", "standstill": True, "espActive": True, "brakePressed": True, "aEgo": 4.}.items():
       assert not eligible(SimpleNamespace(**(vars(cs) | {field: val})))
     assert decode(160, bytes(24)) is None and decode(426, bytes(16)) is None
-    obs = Observer(Learner('TEST', 'drive'), 1)
+    obs = Observer(Learner('HYUNDAI_IONIQ_5', 'drive'), 1)
     obs.last = {160: (1., 10, 30.), 426: (1., 10, 32.)}
     assert obs.sample(1.01, True, True) == (32, None)
     assert obs.sample(1.21, True, True) == (None, None)

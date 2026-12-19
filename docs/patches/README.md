@@ -6,6 +6,8 @@
 
 ## 제품 패치
 
+- [maneuver-linked-turn-signals — 메뉴버 연동 방향지시등 요청 상태 머신](maneuver-linked-turn-signals.md)
+- [hyundai-lead-display — 현대·기아 선행차 표시](hyundai-lead-display.md)
 - [opendbc-integration — 차량 인터페이스 연동](opendbc-integration.md)
 - [speed-source-selection — 속도 소스 선택](speed-source-selection.md)
 - [steering-delay — 조향 지연 선택](steering-delay.md)

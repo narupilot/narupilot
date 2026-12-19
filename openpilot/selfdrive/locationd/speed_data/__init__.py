@@ -51,11 +51,12 @@ def supported(platform: str) -> bool:
   return platform in VERIFIED
 
 
-def priors(platform: str) -> dict[str, Curve]:
+def priors(platform: str, quantum: float = 1.) -> dict[str, Curve]:
   try:
     models = json.loads(Path(__file__).with_name("priors.json").read_text())
     if models["schema"] == 1:
-      return {row["name"]: Curve(tuple(row["wheel"]), tuple(row["cluster"])) for row in models["platforms"].get(platform, [])}
+      return {row["name"]: Curve(tuple(row["wheel"]), tuple(row["cluster"])) for row in models["platforms"].get(platform, [])
+              if row.get("quantum", quantum) == quantum}
   except (OSError, ValueError, TypeError, KeyError, AttributeError):
     pass
   return {}
