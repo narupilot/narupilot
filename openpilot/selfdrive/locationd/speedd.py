@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import time
 
+from opendbc.narupilot.speed import decode
 from openpilot.selfdrive.locationd.speed_data import OBSERVE, supported
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
 
@@ -19,27 +20,6 @@ def cache_path(root: Path, platform: str, vin: str) -> Path | None:
 def eligible(cs):
   return (cs.canValid and str(cs.gearShifter) == 'drive' and not cs.standstill and not cs.espActive
           and not cs.brakePressed and math.isfinite(cs.aEgo) and abs(cs.aEgo) < 3.5)
-
-
-def decode(address: int, data: bytes):
-  if address in (464, 777):
-    from opendbc.car.honda.hondacan import honda_checksum
-    if len(data) != 8 or honda_checksum(address, None, bytearray(data)) != data[-1] & 15:
-      return None
-    if address == 777:
-      return data[3] if data[3] < 255 else None
-    packed = int.from_bytes(data, 'big')
-    wheels = [((packed >> shift) & 0x7fff) * .01 for shift in (49, 34, 19, 4)]
-    return sum(wheels) / 4 if max(wheels) <= 200 and max(wheels)-min(wheels) < 3 else None
-  from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
-  if (address, len(data)) not in ((0xA0, 24), (0x1AA, 16)):
-    return None
-  if hkg_can_fd_checksum(address, None, bytearray(data)) != int.from_bytes(data[:2], "little"):
-    return None
-  if address == 0x1AA:
-    return data[8] if data[8] < 255 else None
-  values = [(int.from_bytes(data[i:i+2], 'little') & 0x3fff) / 32 for i in (8, 10, 12, 14)]
-  return sum(values) / 4 if max(values) <= 200 and max(values)-min(values) < 3 else None
 
 
 class Observer:
