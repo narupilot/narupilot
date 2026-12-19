@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "analysis": "raw-can-1",
+  "signals": {
+    "hyundai-canfd-byte8": {
+      "platforms": [
+        "HYUNDAI_IONIQ_5",
+        "HYUNDAI_IONIQ_6",
+        "KIA_EV6",
+        "GENESIS_GV60_EV_1ST_GEN"
+      ],
+      "identity_verified": false,
+      "wheel": "ECAN 0xA0 64,80,96,112|14LE 1/32 km/h",
+      "cluster": "ECAN 0x1AA 64|8 candidate, raw integer"
+    },
+    "honda-accord": {
+      "platforms": [
+        "HONDA_ACCORD"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
+      "cluster": "PT 777 ROUGH_CAR_SPEED_2, IMPERIAL_UNIT, opendbc 1ed5c23 carstate.py"
+    },
+    "honda-bosch": {
+      "platforms": [
+        "HONDA_CIVIC_BOSCH",
+        "HONDA_CIVIC_2022",
+        "HONDA_CRV_5G"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 464 WHEEL_SPEEDS 0.01 km/h",
+      "cluster": "PT 777 ROUGH_CAR_SPEED_2 and IMPERIAL_UNIT"
+    },
+    "hyundai-can": {
+      "platforms": [
+        "HYUNDAI_SONATA"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 902 WHL_SPD11 1/32 km/h",
+      "cluster": "PT 1322 CLU15 with CLU11 unit conversion"
+    },
+    "vw-mqb": {
+      "platforms": [
+        "VOLKSWAGEN_GOLF_MK7"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 178 ESP_19 0.0075 km/h",
+      "cluster": "PT 779 Kombi_01 0.32 km/h"
+    },
+    "rivian": {
+      "platforms": [
+        "RIVIAN_R1"
+      ],
+      "identity_verified": true,
+      "wheel": "PT 520 ESP_Status fused vehicle speed 0.01 km/h",
+      "cluster": "ADAS 1265 Cluster with Cluster_Unit"
+    }
+  }
+}
