@@ -53,7 +53,7 @@ def _render(language: str, output: Path | None):
   multilang.change_language(language)
   assert multilang.language == language
   messages = ("Speed Source", "Wheel Sensors", "Instrument Cluster", "Instrument Cluster (Learning)",
-              "Instrument Cluster (Partial)", "Instrument Cluster (Ready)", "Instrument Cluster (Unavailable)",
+              "Instrument Cluster (Default)", "Instrument Cluster (Partial)", "Instrument Cluster (Ready)", "Instrument Cluster (Unavailable)",
               "Selected: {}\nApplied: {}", "Choose wheel sensors or the instrument cluster. Disengage control to change.")
   if language == "ko":
     for msg in messages:
@@ -79,7 +79,7 @@ def _render(language: str, output: Path | None):
     def __init__(self):
       super().__init__(
         speedStateSP=SimpleNamespace(platform="HYUNDAI_IONIQ_5", supported=True, active=False,
-                                     validated=False, observed=False, partial=False, ready=False),
+                                     validated=False, observed=False, partial=False, ready=False, defaultModel=False),
         carControl=SimpleNamespace(latActive=False, longActive=False),
       )
       self.alive = {"speedStateSP": True}
@@ -117,7 +117,7 @@ def _render(language: str, output: Path | None):
   try:
     if language == "ko":
       missing = glyph("?")
-      for char in "또센태판휠부분적용":
+      for char in "또센태판휠부분적용기본":
         pixels = glyph(char)
         assert np.any(pixels) and not np.array_equal(pixels, missing), char
     page = vehicle.CruiseLayoutMici()
@@ -125,7 +125,7 @@ def _render(language: str, output: Path | None):
     source = next(w for w in page._scroller.items if getattr(w, "_key", None) == vehicle.SPEED_SOURCE_PARAM)
     assert isinstance(source, vehicle.SettingMultiChoice)
     notice = page._speed_source_notice
-    phases = ("offroad", "learning", "partial", "ready", "applied", "disengage", "unavailable", "unsupported", "wheel")
+    phases = ("offroad", "learning", "partial", "ready", "default", "applied", "disengage", "unavailable", "unsupported", "wheel")
     frame = 0
     deadline = time.monotonic() + 90
     for rendered, _, _ in gui_app.render():
@@ -172,12 +172,14 @@ def _render(language: str, output: Path | None):
         elif phase == "partial":
           cluster.partial, cluster.ready = False, True
         elif phase == "ready":
+          cluster.defaultModel = True
+        elif phase == "default":
           cluster.validated = cluster.observed = cluster.active = True
         elif phase == "applied":
           sm["carControl"].latActive = True
         elif phase == "disengage":
           sm["carControl"].latActive = False
-          cluster.supported = cluster.active = cluster.ready = False
+          cluster.supported = cluster.active = cluster.ready = cluster.defaultModel = False
         elif phase == "unsupported":
           source._select(source._options[0])
           assert params.get(vehicle.SPEED_SOURCE_PARAM) == 0

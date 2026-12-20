@@ -76,6 +76,8 @@ def speed_source_choices():
   state = speed_source_state()
   if state is None or not state.supported:
     label = tr("Instrument Cluster (Unavailable)")
+  elif state.defaultModel:
+    label = tr("Instrument Cluster (Default)")
   elif getattr(state, "ready", False):
     label = tr("Instrument Cluster (Ready)")
   elif getattr(state, "partial", False):
