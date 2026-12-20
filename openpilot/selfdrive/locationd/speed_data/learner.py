@@ -12,37 +12,68 @@ import numpy as np
 
 from openpilot.selfdrive.locationd.speed_data import Curve, MAX_KPH, priors
 
-VERSION = 4
+from openpilot.selfdrive.locationd.speed_data.defaults import identify, load_defaults
+
+VERSION = 5
 CENTERS = tuple(range(5, MAX_KPH+1, 10))
 LAGS = np.arange(0, 601, 10)
 WINDOW = 300  # about 30 seconds at 10 Hz
 
 
-def compose(spans: list[tuple[float, float, Curve]]) -> Curve:
+def compose(spans: list[tuple[float, float, Curve]], base: Curve | None = None) -> Curve:
   """Identity outside approved spans. Bound correction by distance to each edge.
 
   At each knot, clip the frozen target between two increasing envelopes.
   Joining the resulting strictly increasing knots preserves monotonicity.
   Include half-band points so even an isolated end band has an interior.
   """
-  values = {0.: 0., float(MAX_KPH): float(MAX_KPH)}
+  values = dict(zip(base.wheel, base.cluster, strict=True)) if base else {0.: 0., float(MAX_KPH): float(MAX_KPH)}
   for lo, hi, frozen in spans:
     for x in np.arange(lo, hi+.01, .5):
       y = frozen.forward(x)
       if y is None:
         raise ValueError("unsupported display span")
-      width = min(x-lo, hi-x if hi < MAX_KPH else MAX_KPH)
-      values[float(x)] = float(x + np.clip(y-x, -.9*width, .9*width))
+      # Distance in the fallback curve's range keeps both envelopes increasing.
+      b = base.forward(x) if base else x
+      left = base.forward(lo) if base else lo
+      right = base.forward(hi) if base else hi
+      if b is None or left is None or right is None:
+        raise ValueError("incomplete fallback")
+      width = min(b-left, right-b if hi < MAX_KPH else MAX_KPH)
+      values[float(x)] = float(b + np.clip(y-b, -.9*width, .9*width))
   knots = tuple(sorted(values))
   return Curve(knots, tuple(values[k] for k in knots))
 
 
+def estimate_lag(t, w, y, quantum):
+  idx = t > t[0] + .65
+  dynamic = idx & (np.abs(np.gradient(w, t)) > 1.3)
+  if dynamic.sum() >= 40 and np.ptp(w[dynamic]) > 10:
+    errors = []
+    for delay in LAGS:
+      x = np.interp(t[dynamic] - delay/1000, t, w)
+      groups = (x // 10).astype(int)
+      residual = y[dynamic] - x
+      bias = np.bincount(groups, weights=residual) / np.maximum(np.bincount(groups), 1)
+      errors.append(np.minimum(1., (residual - bias[groups])**2).mean())
+    best = int(LAGS[np.argmin(errors)])
+    if best < 600 and min(errors) < .22*quantum**2:
+      return best
+  return None
+
+
 class Learner:
-  def __init__(self, platform: str, drive: str, prior: Curve | None = None, quantum: float = 1.):
+  def __init__(self, platform: str, drive: str, prior: Curve | None = None, quantum: float = 1., firmware: str = ""):
     self.platform = platform
     self.drive = drive
     self.prior = prior
     self.models = priors(platform, quantum)
+    self.firmware = firmware
+    self.defaults = load_defaults(platform, quantum)
+    self.default_curve: Curve | None = None
+    self.default_base: Curve | None = None
+    self.default_hint: str | None = None
+    self.vote: str | None = None
     self.seed = "local"
     self.quantum = quantum
     self.validated_bins: dict[int, int] = {}
@@ -84,6 +115,8 @@ class Learner:
 
   def interrupt(self):
     self.window.clear()
+    self.vote = None
+    self.default_curve = self.default_base = None
     self.suspend()
 
   def suspend(self):
@@ -110,23 +143,18 @@ class Learner:
   def fit(self):
     self.suspend()
     self.decisions.clear()
+    self.default_curve = self.default_base = None
     t, w, y = np.asarray(self.window).T
     idx = t > t[0] + .65
-    dynamic = idx & (np.abs(np.gradient(w, t)) > 1.3)
-    if dynamic.sum() >= 40 and np.ptp(w[dynamic]) > 10:
-      errors = []
-      for delay in LAGS:
-        x = np.interp(t[dynamic] - delay/1000, t, w)
-        groups = (x // 10).astype(int)
-        residual = y[dynamic] - x
-        bias = np.bincount(groups, weights=residual) / np.maximum(np.bincount(groups), 1)
-        errors.append(np.minimum(1., (residual - bias[groups])**2).mean())
-      best = int(LAGS[np.argmin(errors)])
-      if best < 600 and min(errors) < .22*self.quantum**2:
-        self.lags = (self.lags + [best])[-12:]
+    delay = estimate_lag(t, w, y, self.quantum)
+    if delay is not None:
+      self.lags = (self.lags + [delay])[-12:]
     if not self.lags or np.std(self.lags) > 60:
+      self.vote = None
       return
     x = np.interp(t - np.median(self.lags)/1000, t, w)
+    if self.defaults:
+      self.match_default(x[idx], y[idx])
     if not self.initialized and not self.bins:
       self.choose_prior(x[idx], y[idx])
     # Compare the frozen previous trip before consuming any new training observations.
@@ -214,6 +242,17 @@ class Learner:
       self.trips = (self.trips+[self.drive])[-16:]
     self.assess(old)
 
+  def match_default(self, x, y):
+    # Two non-overlapping live windows; disk state cannot substitute a vote.
+    key = identify(self.defaults, x, y, self.quantum)
+    self.default_curve = self.default_base = None
+    if key and key == self.vote and len(self.lags) >= 2:
+      curve = self.defaults[key]
+      self.default_base = compose([(curve.wheel[0], curve.wheel[-1], curve)])
+      self.default_curve = curve
+      self.default_hint = key
+    self.vote = key
+
   def assess(self, old: list[Curve]):
     # Sample independence and the clock apply to the entire drive. Accuracy,
     # convergence and support belong to the frozen ten-km/h band.
@@ -260,7 +299,7 @@ class Learner:
     if not spans:
       return
     try:
-      self.composite = compose(spans)
+      self.composite = compose(spans, self.default_base)
     except ValueError:
       self.suspend()
       return
@@ -311,10 +350,16 @@ class Learner:
 
   def display(self, wheel: float, raw: float) -> float | None:
     from openpilot.selfdrive.locationd.speed_data import supported
-    if not supported(self.platform) or not self.qualified or not self.composite or not 0 <= wheel <= MAX_KPH:
+    if not supported(self.platform) or not 0 <= wheel <= MAX_KPH:
       return None
-    if int(wheel//10)*10+5 not in self.approved:
-      return None
+    if not self.qualified or not self.composite or int(wheel//10)*10+5 not in self.approved:
+      if not self.default_curve or not self.default_base or not 0 <= raw <= MAX_KPH:
+        return None
+      target = self.default_curve.forward(wheel)
+      if (target is None or (self.quantum == 1. and (raw >= 255 or target >= 254.5))
+          or abs(target-raw) > 1.5*self.quantum):
+        return None
+      return self.default_base.forward(wheel)
     # The raw signal validates the unblended model. Checking the taper against
     # the cluster would cut the ramp short precisely at the transition.
     y = next((f.forward(wheel) for f in self.frozen if f.wheel[0] <= wheel <= f.wheel[-1]), None)
@@ -339,14 +384,14 @@ class Learner:
     self.initialized = True
 
   def save(self, path: Path, now: float, *, closing=False):
-    if (not closing and now-self.written < 300) or not (self.bins or self.shifted):
+    if (not closing and now-self.written < 300) or not (self.bins or self.shifted or self.default_hint):
       return
     path.parent.mkdir(parents=True, exist_ok=True)
     def pack(curve):
       return [curve.wheel, curve.cluster] if curve else None
     payload = json.dumps([VERSION, path.stem, self.platform, self.quantum, self.bins, self.trips, self.lags, pack(self.previous),
                           pack(self.candidate), self.shifted, [pack(f) for f in self.fragments],
-                          self.stats, sorted(self.decisions), sorted(self.quarantined)], allow_nan=False)
+                          self.stats, sorted(self.decisions), sorted(self.quarantined), self.firmware, self.default_hint], allow_nan=False)
     tmp = None
     try:
       with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as f:
@@ -370,7 +415,7 @@ class Learner:
       if hashlib.sha256(data.encode()).hexdigest() != digest:
         return None
       version, identity, platform, quantum, bins, trips, lags, previous, candidate, shifted, *extra = json.loads(data)
-      if identity != path.stem or version not in (3, VERSION) or quantum != self.quantum or platform != self.platform or not isinstance(shifted, bool):
+      if identity != path.stem or version not in (3, 4, VERSION) or quantum != self.quantum or platform != self.platform or not isinstance(shifted, bool):
         return None
       if not isinstance(trips, list) or len(trips) > 16 or not all(isinstance(s, str) for s in trips):
         return None
@@ -395,7 +440,14 @@ class Learner:
       if version == 3:
         if extra:
           return None
-        return points, trips, lags, unpack(previous), main, shifted, [main] if main else [], {}, set()
+        return points, trips, lags, unpack(previous), main, shifted, [main] if main else [], {}, set(), None
+      hint = None
+      if version == VERSION:
+        *extra, firmware, hint = extra
+        if firmware != self.firmware:
+          return None
+        if hint is not None and (not isinstance(hint, str) or hint not in self.defaults):
+          hint = None
       rows, stats, approved, quarantined = extra
       fragments = [unpack(row) for row in rows]
       if any(f is None for f in fragments):
@@ -414,13 +466,23 @@ class Learner:
         if k not in CENTERS or k in approved:
           return None
         points.pop(k, None)
-      return points, trips, lags, unpack(previous), main, shifted, fragments, evidence, set(approved)
+      return points, trips, lags, unpack(previous), main, shifted, fragments, evidence, set(approved), hint
     except (OSError, ValueError, AttributeError, TypeError, OverflowError, RecursionError):
       return None
 
   def restore(self, path: Path):
     # A second restore on the same instance must not retain live evidence.
     self.interrupt()
+    self.default_hint = None
+    self.last_approved.clear()
+    self.last_evidence.clear()
+    self.delta = 100.
+    self.shifted = False
+    self.bins.clear()
+    self.fragments.clear()
+    self.lags.clear()
+    self.trips.clear()
+    self.previous = self.candidate = None
     self.independent = None
     self.frozen = []
     self.stats.clear()
@@ -433,7 +495,7 @@ class Learner:
     saved = self._load(path) or self._load(path.with_suffix('.bak'))
     if saved:
       (self.bins, self.trips, self.lags, self.previous, self.candidate, self.shifted,
-       self.fragments, self.last_evidence, self.last_approved) = saved
+       self.fragments, self.last_evidence, self.last_approved, self.default_hint) = saved
       if self.drive not in self.trips and len(set(self.trips)) >= 2 and len(self.lags) >= 3 and np.std(self.lags) <= 60:
         self.frozen = self.fragments.copy()
         self.independent = self.candidate

@@ -526,6 +526,7 @@ struct SpeedStateSP @0xc2243c65e0340384 {
   partial @16 :Bool;
   ready @17 :Bool;
   returnOffset @18 :Float32; # m/s, decaying visual residual only on statistical withdrawal
+  defaultModel @19 :Bool; # identified default model is available
 }
 
 struct CustomReserved12 @0x9ccdc8676701b412 {

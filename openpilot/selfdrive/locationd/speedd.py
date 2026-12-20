@@ -41,6 +41,7 @@ class Observer:
     self.last_speed: float | None = None
     self.last_display_time = -1.
     self.last_bands: set[int] = set()
+    self.last_default: set[int] = set()
     self.return_band: int | None = None
     self.return_anchor = 0.
     self.last: dict[int, tuple[float, int, float]] = {}
@@ -120,14 +121,18 @@ class Observer:
     return wheel+self.offset
 
   def update_display(self, state, now, valid, identified, requested, fallback=None):
-    # Learn even with Wheel Sensors selected. A prior cannot authorize display.
+    # Learn even with Wheel Sensors selected. Training seeds alone cannot authorize display.
     raw_speed, available = self.sample(now, valid, identified)
     state.observed = raw_speed is not None
     state.ready = identified and self.learner.ready
     state.partial = identified and self.learner.qualified and not state.ready
     state.returnOffset = 0.
     base = self.last[self.pair[0]][2] if raw_speed is not None and fallback is None else fallback
-    bands = self.learner.approved
+    default = self.learner.default_curve
+    state.defaultModel = bool(identified and default and not self.learner.qualified)
+    bands = self.learner.approved.copy()
+    default_bands = set(range(int(default.wheel[0])+5, int(default.wheel[-1]), 10)) if default else set()
+    bands.update(default_bands)
     if not identified or raw_speed is None or base is None or not math.isfinite(base) or not 0 <= base <= 255:
       self.last_speed = self.return_band = None
       self.offset = 0.
@@ -153,7 +158,7 @@ class Observer:
         if c in self.last_bands:
           self.return_anchor = self.offset
         if (c not in bands and (c in self.last_bands or c == self.return_band)
-            and self.learner.reasons.get(c) in ("convergence", "accuracy")
+            and (self.learner.reasons.get(c) in ("convergence", "accuracy") or c in self.last_default or c == self.return_band)
             and self.offset and abs(base+self.return_anchor-raw) <= 1.5*self.learner.quantum):
           self.transition(now, base, base)
           state.returnOffset = self.offset/3.6
@@ -162,7 +167,8 @@ class Observer:
           self.offset = 0.
           self.return_band = None
           self.last_speed, self.last_display_time = base, now
-    self.last_bands = bands.copy()
+    self.last_default = default_bands
+    self.last_bands = bands
     state.validated = available is not None
     state.active = requested and available is not None
     state.clusterSpeed = available / 3.6 if requested and available is not None else 0.
@@ -199,6 +205,9 @@ def main():
       bus = hyundai_fd_bus(cp)
       if bus is None:
         return
+    # No VIN, addresses or firmware bytes in the public state or filenames.
+    versions = sorted((int(f.address), int(f.subAddress), bytes(f.fwVersion).hex()) for f in cp.carFw)
+    firmware = hashlib.sha256(repr(versions).encode()).hexdigest()
     cache = cache_path(Path(Paths.comma_home() if PC else "/data") / "speedd", platform, cp.carVin)
   sm = messaging.SubMaster(['carState', 'deviceState'], poll='carState')
   sock = messaging.sub_sock('can')
@@ -224,7 +233,7 @@ def main():
     return
   if cache:
     cache = cache.with_name(f"{cache.stem}-{'mph' if step > 1 else 'kph'}.json")
-  learner = Learner(platform, str(drive), quantum=step)
+  learner = Learner(platform, str(drive), quantum=step, firmware=firmware)
   if cache:
     learner.restore(cache)
   observer = Observer(learner, bus)
