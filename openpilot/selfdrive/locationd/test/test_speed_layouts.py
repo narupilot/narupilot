@@ -121,3 +121,26 @@ def test_canfd_missing_wrong_bus_bad_crc_and_discontinuous_counter():
   assert send(1.10, 3, 63) == (63, None)
   assert send(1.12, 5, 63) == (None, None)
   assert observer.sample(1.3, True, True) == (None, None)
+
+
+def test_public_extensions_match_existing_pt_layout():
+  from opendbc.can.dbc import DBC
+  from opendbc.car import Bus
+  from opendbc.car.values import PLATFORMS
+  from openpilot.selfdrive.locationd.speed_data import OBSERVE
+  from openpilot.selfdrive.locationd.speedd import LAYOUTS
+
+  def shape(platform, addresses):
+    db = DBC(PLATFORMS[platform].config.dbc_dict[Bus.pt])
+    return [{k:(s.start_bit, s.size, s.factor, s.offset, s.is_signed, s.is_little_endian)
+             for k,s in db.msgs[a].sigs.items()} for a in addresses]
+  for reference, peers in [
+    ('HONDA_ACCORD', ['ACURA_RDX_3G','HONDA_CIVIC','HONDA_ODYSSEY','HONDA_PILOT','HONDA_RIDGELINE']),
+    ('HYUNDAI_SONATA', ['KIA_STINGER']),
+    ('VOLKSWAGEN_GOLF_MK7', ['VOLKSWAGEN_ATLAS_MK1','VOLKSWAGEN_TIGUAN_MK2']),
+  ]:
+    layout = LAYOUTS[OBSERVE[reference]]
+    addresses = {layout.wheel, layout.cluster, layout.unit} - {None}
+    for peer in peers:
+      assert supported(peer) and LAYOUTS[OBSERVE[peer]] == layout
+      assert shape(reference, addresses) == shape(peer, addresses), peer

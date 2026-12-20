@@ -23,7 +23,7 @@ def eligible(cs):
           and not cs.brakePressed and math.isfinite(cs.aEgo) and abs(cs.aEgo) < 3.5)
 
 
-LAYOUTS = {"honda-accord": HONDA, "honda-bosch": HONDA, "hyundai-canfd-byte8": HYUNDAI_FD,
+LAYOUTS = {"honda-digital": HONDA, "honda-accord": HONDA, "honda-bosch": HONDA, "hyundai-canfd-byte8": HYUNDAI_FD,
            "hyundai-can": HYUNDAI_CAN, "vw-mqb": MQB, "rivian": RIVIAN}
 
 
