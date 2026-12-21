@@ -185,3 +185,108 @@ class TestDriverSide(unittest.TestCase):
     connect(params, VIN_B)
     seat.refresh(dm)
     assert dm.fixed_side is None and params.get("IsRhdDetected") is None
+
+  def test_corruption_preserves_manual_repair_only(self):
+    from openpilot.selfdrive.monitoring.driver_side import SideReader
+    params = Params(str(self.root))
+    key = connect(params)
+    assert set_side(params, key, True)
+    reader = SideReader()
+    path = next(self.root.rglob(key))
+    for bad in (b"", b"R", b"other:R", f"{key}:L\n".encode(), b"\xff"*1000):
+      path.write_bytes(bad)
+      assert reader.read(params) == (None, None)
+      assert reader.read(params, repair=True) == (key, None) and reader.damaged
+      assert not set_side(params, key, True, initial=True)
+      assert path.read_bytes() == bad
+      assert set_side(params, key, False)
+      assert reader.read(params) == (key, False) and not reader.damaged
+
+  def test_live_change_detection_and_cache_misses(self):
+    from openpilot.selfdrive.monitoring import driver_side
+    params = Params(str(self.root))
+    key = connect(params)
+    reader = driver_side.SideReader()
+    with patch.object(driver_side, "_identity", wraps=driver_side._identity) as parse:
+      for _ in range(20):
+        assert reader.read(params) == (key, None)
+      assert parse.call_count == 1
+    assert set_side(params, key, True)
+    assert reader.read(params) == (key, True)
+    assert set_side(params, key, False)
+    assert reader.read(params) == (key, False)
+    path = next(self.root.rglob(key))
+    path.write_bytes(f"{key}:?".encode())
+    assert reader.read(params) == (None, None)
+    path.unlink()
+    assert reader.read(params) == (key, None)
+    assert set_side(params, key, True)
+    assert reader.read(params) == (key, True)
+    other = connect(params, VIN_B)
+    assert reader.read(params) == (other, None)
+    assert not set_side(params, key, False)
+
+  def test_manager_and_card_transitions(self):
+    from openpilot.common.params import ParamKeyFlag
+    from openpilot.selfdrive.monitoring.driver_side import SideReader
+    params = Params(str(self.root))
+    reader = SideReader()
+    key = connect(params)
+    assert set_side(params, key, True)
+    assert reader.read(params) == (key, True)
+    params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
+    assert reader.read(params) == (None, None)
+    params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
+    assert params.get("CarParams") is None
+    cached = params.get("CarParamsPersistent")
+    assert cached and cached == params.get("CarParamsCache")
+    params.put("CarParams", cached, block=True)
+    assert reader.read(params) == (None, None)
+    params.put_bool("ControlsReady", True, block=True)
+    assert reader.read(params) == (key, True)
+    params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
+    assert params.get("CarParamsPersistent") == cached
+    assert params.get("CarParamsCache") is None
+    assert reader.read(params) == (None, None)
+    connect(params, VIN_B)
+    for name in ("CarParamsCache", "CarParamsPersistent", "CarParams"):
+      params.put(name, cached, block=True)
+      assert reader.read(params) == (None, None)
+      assert not set_side(params, key, False)
+      connect(params, VIN_B)
+    connect(params)
+    assert reader.read(params) == (key, True)
+
+  def test_failed_publish_and_directory_sync(self):
+    import os
+    import stat
+    params = Params(str(self.root))
+    key = connect(params)
+    sync = os.fsync
+    operations = []
+
+    def record(fd):
+      operations.append("dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+      sync(fd)
+
+    with patch("os.fsync", side_effect=record):
+      assert set_side(params, key, False, initial=True)
+      assert set_side(params, key, True)
+    assert operations == ["dir", "file", "dir"]*2
+    for step in ("os.replace", "os.link"):
+      with patch(step, side_effect=OSError("interrupted")):
+        if step == "os.link":
+          next(self.root.rglob(key)).unlink()
+          assert not set_side(params, key, True, initial=True)
+          assert read_side(params) == (key, None)
+        else:
+          assert not set_side(params, key, False)
+          assert read_side(params) == (key, True)
+    assert set_side(params, key, True)
+    for index in range(3):
+      effects = [None]*index + [OSError("sync failed")]
+      with patch("os.fsync", side_effect=effects):
+        assert not set_side(params, key, False)
+      # After rename the new record is visible, but persistence was not acknowledged.
+      assert read_side(params) == (key, index != 2)
+    assert set_side(params, key, False)

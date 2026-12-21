@@ -89,6 +89,36 @@ class TestDriverSide(unittest.TestCase):
       save.assert_not_called()
       self.assertEqual(widget.get_value(), "Left")
 
+  def test_repair_and_sync_failure_retry(self):
+    from pathlib import Path
+    import tempfile
+    from openpilot.common.params import Params
+    from openpilot.selfdrive.monitoring.test_driver_side import connect, VIN_A
+    from openpilot.selfdrive.monitoring.driver_side import read_side, set_side
+    with tempfile.TemporaryDirectory() as directory:
+      params = Params(directory)
+      self.state.CP.carVin = VIN_A
+      self.state.params = params
+      key = connect(params)
+      assert set_side(params, key, True)
+      record = next(Path(directory).rglob(key))
+      record.write_bytes(b"")
+      widget = vehicle.DriverSideToggle()
+      assert widget.enabled and widget.get_value() == "Error"
+      widget._handle_mouse_release(None)
+      assert read_side(params) == (key, False) and widget.get_value() == "Left"
+      with patch("os.fsync", side_effect=[None, None, OSError("sync failed")]):
+        widget._handle_mouse_release(None)
+      assert widget.get_value() == "Error"
+      self.sm['carState'].standstill = False
+      assert not widget.enabled
+      self.sm['carState'].standstill = True
+      widget._handle_mouse_release(None)
+      assert read_side(params) == (key, True) and widget.get_value() == "Right"
+      params.remove("CarParamsCache")
+      widget._refresh()
+      assert not widget.enabled and widget.get_value() == "VIN unavailable"
+
 
 class Messages(dict):
   def __init__(self, values):
