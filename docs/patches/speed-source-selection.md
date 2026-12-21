@@ -457,3 +457,28 @@ speedStateSP가 있는 15건 434,100개 중 4,280개인 한 건을 빼면 기존
 - [`1.5.1.patch`](../../narupilot/patches/versions/speed-source-selection/1.5.1.patch)
 - SHA-256 `d2190d9a365e1b3cc88d76677ced627c4b16fd8e2c7848bf1c9e0ce3b4a3b8f7`
 - 원본 커밋 `ef1ca64c1b5d9d3cb55cd10809298b1e53a3ed55`
+
+<a id="version-1-5-2"></a>
+## 버전 1.5.2
+
+### 변경 사항
+
+1.5.1의 주석 철자를 수정하고 검증된 opendbc Dev 버전으로 고정합니다. 학습과 표시 동작은 동일합니다.
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+패치 재적용만 확인했습니다. 제품 및 실기기 검증은 미수행입니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `steering-angle-source@1.3.12`, `opendbc-integration@1.0.4`
+
+### 실제 패치 파일
+
+- [`1.5.2.patch`](../../narupilot/patches/versions/speed-source-selection/1.5.2.patch)
+- SHA-256 `1797a61cccbd6aca97249dc8cf7e7ca4a58fec069dadd91c92c6604a07f55bd7`
+- 원본 커밋 `e299cce679055a401fcd90c0c38036b4d4c186f7`

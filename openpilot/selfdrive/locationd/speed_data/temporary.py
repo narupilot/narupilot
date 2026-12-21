@@ -43,7 +43,7 @@ class TripCorrection:
     residual = y[use]-aligned
     train = residual[:, :-8]
     # Each observed code describes an interval of width q. Estimate its
-    # centre robustly and penalize excursions outside that interval.
+    # center robustly and penalize excursions outside that interval.
     offsets = np.median(train, axis=1)
     error = abs(train-offsets[:, None])
     loss = np.mean(np.maximum(error-.5*self.q, 0)**2 + .025*error**2, axis=1)
