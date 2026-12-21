@@ -32,7 +32,7 @@ def dmonitoringd_thread():
     elif valid:
       DM.run_step(sm, demo=demo_mode)
       if not demo_mode:
-        seat.confirm(DM)
+        seat.applied(DM)
 
     # publish
     dat = DM.get_state_packet(valid=valid)

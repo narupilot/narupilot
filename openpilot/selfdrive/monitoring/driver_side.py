@@ -77,13 +77,31 @@ class DriverSide:
   def __init__(self, params):
     self.params = params
     self.key: str | None = None
+    self.params.remove("IsRhdDetected")
 
   def refresh(self, dm):
     key, right = read_side(self.params)
     if key != self.key:
+      self.params.remove("IsRhdDetected")
       dm.reset_wheel_position()
       self.key = key
     dm.fixed_side = right
+
+  def applied(self, dm):
+    # The legacy key is an output only. A pending control disengagement may
+    # keep the old seat active even after a manual selection was persisted.
+    self.confirm(dm)
+    cached = self.params.get("IsRhdDetected")
+    if self.key is None or dm.fixed_side is None:
+      if cached is not None:
+        self.params.remove("IsRhdDetected")
+      return
+    actual = bool(dm.wheel_on_right)
+    if cached != actual:
+      if _identity(self.params) == self.key:
+        self.params.put_bool("IsRhdDetected", actual, block=True)
+      else:
+        self.params.remove("IsRhdDetected")
 
   def confirm(self, dm):
     if not self.key or dm.fixed_side is not None:

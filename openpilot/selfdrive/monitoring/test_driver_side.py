@@ -39,20 +39,21 @@ def test_first_detection_and_restart(tmp_path, right):
   seat.refresh(dm)
   for _ in range(dm.settings._WHEELPOS_FILTER_MIN_COUNT-1):
     observe(dm, float(right))
-  seat.confirm(dm)
+  seat.applied(dm)
   assert read_side(params) == (key, None)
+  assert params.get("IsRhdDetected") is None
   for _ in range(10):
     observe(dm, float(right))
-    seat.confirm(dm)
+    seat.applied(dm)
   assert read_side(params) == (key, right)
   reboot = DriverMonitoring()
   restored = DriverSide(Params(str(tmp_path)))
   restored.refresh(reboot)
   for _ in range(400):
     observe(reboot, float(not right))
-    restored.confirm(reboot)
+    restored.applied(reboot)
   assert reboot.wheel_on_right == right and reboot.wheelpos_offsetter.filtered_stat.n == 0
-  assert params.get_bool("IsRhdDetected") != right
+  assert params.get("IsRhdDetected") is right
   assert read_side(params) == (key, right)
 
 
@@ -71,7 +72,7 @@ def test_manual_wins_between_detection_and_install(tmp_path):
     link(src, dst)
 
   with patch('openpilot.selfdrive.monitoring.driver_side.os.link', side_effect=race):
-    seat.confirm(dm)
+    seat.applied(dm)
   assert dm.fixed_side is False and read_side(params) == (key, False)
 
 
@@ -134,7 +135,7 @@ def test_ineligible_and_ambiguous_evidence(tmp_path):
   assert dm.wheelpos_offsetter.filtered_stat.n == 0
   for _ in range(350):
     observe(dm, .52)
-  seat.confirm(dm)
+  seat.applied(dm)
   assert read_side(params) == (key, None)
   assert connect(params, VIN_B) != key
   seat.refresh(dm)
@@ -149,3 +150,36 @@ def test_upstream_engagement_guard():
   assert not dm.wheel_on_right
   observe(dm, 1.)
   assert dm.wheel_on_right
+
+
+def test_cache_mirrors_applied_side_and_never_restores_it(tmp_path):
+  params = Params(str(tmp_path))
+  key = connect(params)
+  params.put_bool("IsRhdDetected", True, block=True)
+  seat, dm = DriverSide(params), DriverMonitoring()
+  seat.refresh(dm)
+  assert dm.fixed_side is None and params.get("IsRhdDetected") is None
+  assert set_side(params, key, False)
+  seat.refresh(dm)
+  observe(dm, 1.)
+  seat.applied(dm)
+  assert params.get("IsRhdDetected") is False
+  assert set_side(params, key, True)
+  seat.refresh(dm)
+  observe(dm, 1., engaged=True)
+  seat.applied(dm)
+  assert params.get("IsRhdDetected") is False and read_side(params) == (key, True)
+  observe(dm, 1.)
+  seat.applied(dm)
+  assert params.get("IsRhdDetected") is True
+  params.put_bool("IsRhdDetected", False, block=True)
+  seat.refresh(dm)
+  observe(dm, 0.)
+  seat.applied(dm)
+  assert dm.fixed_side is True and params.get("IsRhdDetected") is True
+  params.remove("CarParamsCache")
+  seat.refresh(dm)
+  assert dm.fixed_side is None and params.get("IsRhdDetected") is None
+  connect(params, VIN_B)
+  seat.refresh(dm)
+  assert dm.fixed_side is None and params.get("IsRhdDetected") is None
