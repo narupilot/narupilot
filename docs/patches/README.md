@@ -6,6 +6,8 @@
 
 ## 제품 패치
 
+- [driver-side — 차량별 운전석 위치](driver-side.md)
+
 - [maneuver-linked-turn-signals — 메뉴버 연동 방향지시등 요청 상태 머신](maneuver-linked-turn-signals.md)
 - [hyundai-lead-display — 현대·기아 선행차 표시](hyundai-lead-display.md)
 - [opendbc-integration — 차량 인터페이스 연동](opendbc-integration.md)

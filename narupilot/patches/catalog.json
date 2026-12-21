@@ -1391,6 +1391,63 @@
           }
         }
       ]
+    },
+    {
+      "id": "driver-side",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/driver-side/1.0.0.patch",
+          "sha256": "aa6d6818d9e7658b248e80e5cb470cf8f8a0ce35efb0c9685f31946d103bd35f",
+          "source_commit": "ca46f589b22be00b50fd8bfd7fcbe040bef18de2",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "speed-source-selection@1.4.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.1",
+          "file": "versions/driver-side/1.0.1.patch",
+          "sha256": "0640c48bfcfa65c5108dda20cf4f8a94045c58d2b3bf727a19df47ed399576c2",
+          "source_commit": "8f043e29826a3333b27e67db5f00b6122f904fb9",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "speed-source-selection@1.4.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.2",
+          "file": "versions/driver-side/1.0.2.patch",
+          "sha256": "1581b959194c98fc022b3e415aab6924ce093ff6f3c613735000439072a7573b",
+          "source_commit": "8ede5985f744d612c7ed0ca8b8f3ad47ed730b5c",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "speed-source-selection@1.4.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.3",
+          "file": "versions/driver-side/1.0.3.patch",
+          "sha256": "59794909f4a8fe0d040bb5413790edd1db0291b27c6d7bfc9d1f7a030c6afb1c",
+          "source_commit": "afe484a39ccc78b239aa3efa733d5284dd9ef8d0",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "speed-source-selection@1.4.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {

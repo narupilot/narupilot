@@ -1,0 +1,666 @@
+From ca46f589b22be00b50fd8bfd7fcbe040bef18de2 Mon Sep 17 00:00:00 2001
+From: dltkddnr04 <37734227+dltkddnr04@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 11:12:36 +0900
+Subject: [PATCH] =?UTF-8?q?=EC=9A=B4=EC=A0=84=EC=84=9D=20=EB=B0=A9?=
+ =?UTF-8?q?=ED=96=A5=EC=9D=84=20VIN=EB=B3=84=EB=A1=9C=20=EC=B5=9C=EC=B4=88?=
+ =?UTF-8?q?=20=ED=99=95=EC=A0=95=ED=95=98=EA=B3=A0=20=EC=A0=95=EC=B0=A8=20?=
+ =?UTF-8?q?=EC=A4=91=20Mici=EC=97=90=EC=84=9C=20=EC=A7=81=EC=A0=91=20?=
+ =?UTF-8?q?=EC=A7=80=EC=A0=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../selfdrive/monitoring/dmonitoringd.py      |  12 +-
+ openpilot/selfdrive/monitoring/driver_side.py |  99 ++++++++++++
+ openpilot/selfdrive/monitoring/policy.py      |  17 +-
+ .../selfdrive/monitoring/test_driver_side.py  | 151 ++++++++++++++++++
+ .../ui/mici/layouts/settings/vehicle.py       |  89 +++++++++++
+ .../ui/mici/tests/test_driver_side_toggle.py  | 100 ++++++++++++
+ openpilot/selfdrive/ui/translations/app.pot   |  20 +++
+ openpilot/selfdrive/ui/translations/app_ko.po |  20 +++
+ 8 files changed, 497 insertions(+), 11 deletions(-)
+ create mode 100644 openpilot/selfdrive/monitoring/driver_side.py
+ create mode 100644 openpilot/selfdrive/monitoring/test_driver_side.py
+ create mode 100644 openpilot/selfdrive/ui/mici/tests/test_driver_side_toggle.py
+
+diff --git a/openpilot/selfdrive/monitoring/dmonitoringd.py b/openpilot/selfdrive/monitoring/dmonitoringd.py
+index caff23baa01c06c39d3fa6d1e28b7a3d9f39dbc8..47e2008c85e7a84f4f049cb1c3ca9e5f4433f75e 100755
+--- a/openpilot/selfdrive/monitoring/dmonitoringd.py
++++ b/openpilot/selfdrive/monitoring/dmonitoringd.py
+@@ -2,6 +2,7 @@
+ import openpilot.cereal.messaging as messaging
+ from openpilot.common.params import Params
+ from openpilot.common.realtime import config_realtime_process
++from openpilot.selfdrive.monitoring.driver_side import DriverSide
+ from openpilot.selfdrive.monitoring.policy import DriverMonitoring
+ 
+ 
+@@ -13,7 +14,8 @@ def dmonitoringd_thread():
+   sm = messaging.SubMaster(['driverStateV2', 'extrinsicsCalibration', 'carState', 'selfdriveState', 'modelV2',
+                             'carControl'], poll='driverStateV2')
+ 
+-  DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=params.get_bool("AlwaysOnDM"))
++  seat = DriverSide(params)
++  DM = DriverMonitoring(always_on=params.get_bool("AlwaysOnDM"))
+   demo_mode=False
+ 
+   # 20Hz <- dmonitoringmodeld
+@@ -23,11 +25,14 @@ def dmonitoringd_thread():
+       # iterate when model has new output
+       continue
+ 
++    seat.refresh(DM)
+     valid = sm.all_checks()
+     if demo_mode and sm.valid['driverStateV2']:
+       DM.run_step(sm, demo=True)
+     elif valid:
+       DM.run_step(sm, demo=demo_mode)
++      if not demo_mode:
++        seat.confirm(DM)
+ 
+     # publish
+     dat = DM.get_state_packet(valid=valid)
+@@ -38,11 +43,6 @@ def dmonitoringd_thread():
+       DM.always_on = params.get_bool("AlwaysOnDM")
+       demo_mode = params.get_bool("IsDriverViewEnabled")
+ 
+-    # save rhd virtual toggle every 5 mins
+-    if (sm['driverStateV2'].frameId % 6000 == 0 and not demo_mode and
+-     DM.wheelpos_offsetter.filtered_stat.n > DM.settings._WHEELPOS_FILTER_MIN_COUNT and
+-     DM.wheel_on_right == (DM.wheelpos_offsetter.filtered_stat.M > DM.settings._WHEELPOS_THRESHOLD)):
+-      params.put_bool("IsRhdDetected", DM.wheel_on_right)
+ 
+ def main():
+   dmonitoringd_thread()
+diff --git a/openpilot/selfdrive/monitoring/driver_side.py b/openpilot/selfdrive/monitoring/driver_side.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e5f39cc4de34c4e45146fa009ed1ace9cfe5cb1
+--- /dev/null
++++ b/openpilot/selfdrive/monitoring/driver_side.py
+@@ -0,0 +1,99 @@
++"""One latched seat per VIN. Manual writes replace, detection only creates."""
++import hashlib
++import os
++from pathlib import Path
++import tempfile
++
++import capnp
++from opendbc.car.structs import car
++from opendbc.car.vin import is_valid_vin
++
++
++def _identity(params) -> str | None:
++  if params.get_bool("IsOffroad") or not params.get_bool("ControlsReady"):
++    return None
++  raw = params.get("CarParams")
++  # card publishes the same serialized CP to all three keys. Never trust
++  # a persistent or cached VIN alone, including during startup transitions.
++  if not raw or raw != params.get("CarParamsCache") or raw != params.get("CarParamsPersistent"):
++    return None
++  try:
++    with car.CarParams.from_bytes(raw) as cp:
++      vin = cp.carVin
++      if not cp.carFingerprint or cp.brand in ("", "mock") or not is_valid_vin(vin) or len(set(vin)) == 1:
++        return None
++      return hashlib.sha256(vin.encode("ascii")).hexdigest()
++  except (capnp.KjException, ValueError, UnicodeError, OverflowError):
++    return None
++
++
++def _directory(params):
++  root = Path(params.get_param_path())
++  return root.parent / (root.name + "_driver_side")
++
++
++def read_side(params) -> tuple[str | None, bool | None]:
++  try:
++    key = _identity(params)
++    if key is None:
++      return None, None
++    try:
++      record = (_directory(params) / key).read_bytes()
++    except FileNotFoundError:
++      return key, None
++    if record not in (f"{key}:L".encode(), f"{key}:R".encode()):
++      return None, None
++    return key, record.endswith(b":R")
++  except OSError:
++    return None, None
++
++
++def set_side(params, key: str, right: bool, *, initial=False) -> bool:
++  if not key or type(right) is not bool or read_side(params)[0] != key:
++    return False
++  directory = _directory(params)
++  try:
++    directory.mkdir(mode=0o700, exist_ok=True)
++    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as tmp:
++      try:
++        tmp.write(f"{key}:{'R' if right else 'L'}".encode())
++        tmp.flush()
++        os.fsync(tmp.fileno())
++        if _identity(params) != key:
++          return False
++        # No check-then-replace race: a concurrent manual choice always wins.
++        if initial:
++          os.link(tmp.name, directory / key)
++        else:
++          os.replace(tmp.name, directory / key)
++      finally:
++        Path(tmp.name).unlink(missing_ok=True)
++    return True
++  except OSError:
++    return False
++
++
++class DriverSide:
++  def __init__(self, params):
++    self.params = params
++    self.key: str | None = None
++
++  def refresh(self, dm):
++    key, right = read_side(self.params)
++    if key != self.key:
++      dm.reset_wheel_position()
++      self.key = key
++    dm.fixed_side = right
++
++  def confirm(self, dm):
++    if not self.key or dm.fixed_side is not None:
++      return
++    stats = dm.wheelpos_offsetter
++    if stats.filtered_stat.n < dm.settings._WHEELPOS_FILTER_MIN_COUNT:
++      return
++    # Only latch a decisive result shared by raw and filtered observations.
++    # Ambiguous observations still use upstream's live seat selection.
++    right = bool(dm.wheel_on_right)
++    if all((v >= .8 if right else v <= .2) for v in (stats.raw_stat.M, stats.filtered_stat.M)):
++      set_side(self.params, self.key, right, initial=True)
++      self.refresh(dm)
+diff --git a/openpilot/selfdrive/monitoring/policy.py b/openpilot/selfdrive/monitoring/policy.py
+index 1acacbafd2e0779707b4ac8284714bd1922f9b93..00887fac3b00436fffa4a55888d2104cf59d0a75 100644
+--- a/openpilot/selfdrive/monitoring/policy.py
++++ b/openpilot/selfdrive/monitoring/policy.py
+@@ -172,8 +172,8 @@ class DriverMonitoring:
+     self.always_on_sleep_filter = AlwaysOnSleepFilter(self.settings)
+ 
+     # init driver status
+-    wheelpos_filter_raw_priors = (self.settings._WHEELPOS_DATA_AVG, self.settings._WHEELPOS_DATA_VAR, 2)
+-    self.wheelpos_offsetter = RunningStatFilter(raw_priors=wheelpos_filter_raw_priors, max_trackable=self.settings._WHEELPOS_MAX_COUNT)
++    self.fixed_side: bool | None = None
++    self.reset_wheel_position()
+     self.pose = DriverPose(settings=self.settings)
+     self.blink = DriverBlink()
+     self.phone_prob = 0.
+@@ -213,6 +213,10 @@ class DriverMonitoring:
+     self._reset_awareness()
+     self._set_policy(MonitoringPolicy.vision)
+ 
++  def reset_wheel_position(self):
++    wheelpos_filter_raw_priors = (self.settings._WHEELPOS_DATA_AVG, self.settings._WHEELPOS_DATA_VAR, 2)
++    self.wheelpos_offsetter = RunningStatFilter(raw_priors=wheelpos_filter_raw_priors, max_trackable=self.settings._WHEELPOS_MAX_COUNT)
++
+   def _reset_awareness(self):
+     self.awareness = 1.
+     self.last_vision_awareness = 1.
+@@ -292,13 +296,16 @@ class DriverMonitoring:
+ 
+     rhd_pred = driver_state.wheelOnRightProb
+     # calibrates only when there's movement and either face detected
+-    if car_speed > self.settings._WHEELPOS_CALIB_MIN_SPEED and (driver_state.leftDriverData.faceProb > self.settings._FACE_THRESHOLD or
+-                                          driver_state.rightDriverData.faceProb > self.settings._FACE_THRESHOLD):
++    if (self.fixed_side is None and not demo_mode and car_speed > self.settings._WHEELPOS_CALIB_MIN_SPEED and
++        max(driver_state.leftDriverData.faceProb, driver_state.rightDriverData.faceProb) > self.settings._FACE_THRESHOLD
++        and 0 <= rhd_pred <= 1):
+       self.wheelpos_offsetter.push_and_update(rhd_pred)
+ 
+     wheelpos_calibrated = self.wheelpos_offsetter.filtered_stat.n >= self.settings._WHEELPOS_FILTER_MIN_COUNT
+ 
+-    if wheelpos_calibrated or demo_mode:
++    if self.fixed_side is not None:
++      self.wheel_on_right = self.fixed_side
++    elif wheelpos_calibrated or demo_mode:
+       self.wheel_on_right = self.wheelpos_offsetter.filtered_stat.M > self.settings._WHEELPOS_THRESHOLD
+     else:
+       self.wheel_on_right = self.wheel_on_right_default # use default/saved if calibration is unfinished
+diff --git a/openpilot/selfdrive/monitoring/test_driver_side.py b/openpilot/selfdrive/monitoring/test_driver_side.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5309ff4c380a002c18d4f641974b2cbcca80f6d1
+--- /dev/null
++++ b/openpilot/selfdrive/monitoring/test_driver_side.py
+@@ -0,0 +1,151 @@
++from pathlib import Path
++from unittest.mock import patch
++
++import pytest
++from opendbc.car.structs import car
++
++from openpilot.common.params import Params
++from openpilot.selfdrive.monitoring.driver_side import DriverSide, read_side, set_side
++from openpilot.selfdrive.monitoring.policy import DriverMonitoring
++from openpilot.selfdrive.monitoring.test_monitoring import make_msg
++
++VIN_A = "ABCDEFGH123456789"
++VIN_B = "ABCDEFGH123456780"
++
++
++def connect(params, vin=VIN_A):
++  cp = car.CarParams.new_message(carVin=vin, carFingerprint="test", brand="hyundai")
++  raw = cp.to_bytes()
++  for key in ("CarParams", "CarParamsCache", "CarParamsPersistent"):
++    params.put(key, raw, block=True)
++  params.put_bool("ControlsReady", True, block=True)
++  return read_side(params)[0]
++
++
++def observe(dm, probability, *, engaged=False, demo=False, speed=20., face=True):
++  msg = make_msg(face)
++  msg.rightDriverData = msg.leftDriverData
++  msg.wheelOnRightProb = probability
++  dm._update_states(msg, [0., 0., 0.], speed, engaged, False, demo)
++
++
++@pytest.mark.parametrize('right', [False, True])
++def test_first_detection_and_restart(tmp_path, right):
++  params = Params(str(tmp_path))
++  params.put_bool("IsRhdDetected", not right, block=True)
++  key = connect(params)
++  assert key and read_side(params) == (key, None)
++  seat, dm = DriverSide(params), DriverMonitoring()
++  seat.refresh(dm)
++  for _ in range(dm.settings._WHEELPOS_FILTER_MIN_COUNT-1):
++    observe(dm, float(right))
++  seat.confirm(dm)
++  assert read_side(params) == (key, None)
++  for _ in range(10):
++    observe(dm, float(right))
++    seat.confirm(dm)
++  assert read_side(params) == (key, right)
++  reboot = DriverMonitoring()
++  restored = DriverSide(Params(str(tmp_path)))
++  restored.refresh(reboot)
++  for _ in range(400):
++    observe(reboot, float(not right))
++    restored.confirm(reboot)
++  assert reboot.wheel_on_right == right and reboot.wheelpos_offsetter.filtered_stat.n == 0
++  assert params.get_bool("IsRhdDetected") != right
++  assert read_side(params) == (key, right)
++
++
++def test_manual_wins_between_detection_and_install(tmp_path):
++  params = Params(str(tmp_path))
++  key = connect(params)
++  seat, dm = DriverSide(params), DriverMonitoring()
++  seat.refresh(dm)
++  for _ in range(350):
++    observe(dm, 1.)
++  import os
++  link = os.link
++
++  def race(src, dst):
++    assert set_side(params, key, False)
++    link(src, dst)
++
++  with patch('openpilot.selfdrive.monitoring.driver_side.os.link', side_effect=race):
++    seat.confirm(dm)
++  assert dm.fixed_side is False and read_side(params) == (key, False)
++
++
++def test_car_change_and_reconnect(tmp_path):
++  params = Params(str(tmp_path))
++  a = connect(params)
++  assert set_side(params, a, True)
++  seat, dm = DriverSide(params), DriverMonitoring()
++  seat.refresh(dm)
++  observe(dm, 0.)
++  assert dm.wheel_on_right
++  b = connect(params, VIN_B)
++  assert a != b and not set_side(params, a, True)
++  seat.refresh(dm)
++  assert dm.fixed_side is None and read_side(params) == (b, None)
++  observe(dm, 0.)
++  assert not dm.wheel_on_right
++  assert set_side(params, b, False)
++  assert connect(params) == a and read_side(params) == (a, True)
++  assert connect(params, VIN_B) == b and read_side(params) == (b, False)
++  assert not any(VIN_A in p.name or VIN_B in p.name for p in Path(tmp_path).rglob('*'))
++
++
++@pytest.mark.parametrize("invalid", ["", "0"*17, "X"*17, "I"*17, "TEST", "abcdefghi12345678"])
++def test_bad_identity(tmp_path, invalid):
++  params = Params(str(tmp_path))
++  a = connect(params)
++  assert set_side(params, a, True)
++  assert connect(params, invalid) is None and not set_side(params, a, False)
++  assert read_side(params) == (None, None)
++
++
++def test_stale_identity_and_damaged_record(tmp_path):
++  params = Params(str(tmp_path))
++  key = connect(params)
++  assert set_side(params, key, False)
++  for name in ("CarParams", "CarParamsCache", "CarParamsPersistent"):
++    params.put(name, b"bad", block=True)
++    assert read_side(params) == (None, None) and not set_side(params, key, True)
++    connect(params)
++  params.put_bool("IsOffroad", True, block=True)
++  assert read_side(params) == (None, None)
++  params.put_bool("IsOffroad", False, block=True)
++  params.put_bool("ControlsReady", False, block=True)
++  assert read_side(params) == (None, None)
++  connect(params)
++  next(tmp_path.rglob(key)).write_bytes(b"other:R")
++  assert read_side(params) == (None, None) and not set_side(params, key, True, initial=True)
++
++
++def test_ineligible_and_ambiguous_evidence(tmp_path):
++  params = Params(str(tmp_path))
++  key = connect(params)
++  seat, dm = DriverSide(params), DriverMonitoring()
++  seat.refresh(dm)
++  for _ in range(350):
++    observe(dm, 1., face=False)
++    observe(dm, 1., speed=0.)
++    observe(dm, 1., demo=True)
++  assert dm.wheelpos_offsetter.filtered_stat.n == 0
++  for _ in range(350):
++    observe(dm, .52)
++  seat.confirm(dm)
++  assert read_side(params) == (key, None)
++  assert connect(params, VIN_B) != key
++  seat.refresh(dm)
++  assert dm.wheelpos_offsetter.filtered_stat.n == 0
++
++
++def test_upstream_engagement_guard():
++  dm = DriverMonitoring()
++  observe(dm, 0.)
++  dm.fixed_side = True
++  observe(dm, 1., engaged=True)
++  assert not dm.wheel_on_right
++  observe(dm, 1.)
++  assert dm.wheel_on_right
+diff --git a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+index 4a88faaf0000e067a30539056bb7369eccee0903..8d4585a30f188d1250148fed52ba47ac75941dd1 100644
+--- a/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++++ b/openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
+ Licensed under the MIT License; see LICENSE.md.
+ """
+ import json
++import hashlib
+ import time
+ 
+ from opendbc.sunnypilot.car.interfaces import has_bsm
+@@ -15,6 +16,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
+ from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationCircleButton
+ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
+ from openpilot.selfdrive.ui.ui_state import ui_state
++from openpilot.system.ui.widgets import Widget
+ from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
+ from openpilot.system.ui.lib.application import gui_app
+ from openpilot.system.ui.lib.multilang import tr
+@@ -25,6 +27,92 @@ STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
+ SPEED_SOURCE_PARAM = "SpeedSource"
+ 
+ 
++def driver_side_change_allowed(key):
++  # Require live evidence from this driving session before changing monitoring.
++  if not key or not ui_state.is_onroad() or ui_state.CP is None:
++    return False
++  vin = ui_state.CP.carVin
++  if not vin or hashlib.sha256(vin.encode("utf-8")).hexdigest() != key:
++    return False
++  sm = ui_state.sm
++  services = ("carState", "carControl", "selfdriveState", "selfdriveStateSP")
++  now = time.monotonic()
++  if (not sm.all_checks(list(services)) or
++      any(not ui_state.received_since_started(s) or not 0 <= now - sm.logMonoTime[s] * 1e-9 < .5 for s in services)):
++    return False
++  car = sm["carState"]
++  control = sm["carControl"]
++  return (car.standstill and abs(car.vEgo) < .1 and not control.latActive and not control.longActive
++          and not sm["selfdriveState"].enabled and not sm["selfdriveStateSP"].mads.enabled)
++
++
++class DriverSideToggle(BigMultiToggle):
++  def __init__(self):
++    self._side_key = None
++    self._side = None
++    super().__init__(tr("Driver Side"), [tr("Left"), tr("Right")], select_callback=self._select_side)
++    self.set_enabled(self._allowed)
++    self._refresh()
++
++  def _read(self):
++    from openpilot.selfdrive.monitoring.driver_side import read_side
++    return read_side(ui_state.params)
++
++  def _allowed(self):
++    key, _ = self._read()
++    return driver_side_change_allowed(key)
++
++  def _refresh(self):
++    self._side_key, self._side = self._read()
++    self._options = [tr("Left"), tr("Right")]
++    self.set_text(tr("Driver Side"))
++    if self._side_key is None:
++      value = tr("VIN unavailable")
++    elif self._side is None:
++      value = tr("Not selected")
++    else:
++      value = self._options[int(self._side)]
++    if self.get_value() != value:
++      self.set_value(value)
++
++  def _update_state(self):
++    super()._update_state()
++    self._refresh()
++
++  def _draw_content(self, btn_y):
++    if self.value in self._options:
++      super()._draw_content(btn_y)
++    else:
++      BigButton._draw_content(self, btn_y)
++      x = self._rect.x + self._rect.width - self._txt_enabled_toggle.width
++      for i in range(2):
++        self._draw_pill(x, btn_y + 35 * i, False)
++
++  def _save_side(self, key, right):
++    from openpilot.selfdrive.monitoring.driver_side import set_side
++    current_key, _ = self._read()
++    saved = (key is not None and current_key == key and driver_side_change_allowed(key)
++             and set_side(ui_state.params, key, right))
++    self._refresh()
++    return saved
++
++  def _select_side(self, label):
++    if label in self._options:
++      self._save_side(self._side_key, label == self._options[1])
++    else:
++      self._refresh()
++
++  def _handle_mouse_release(self, mouse_pos):
++    if not self._allowed():
++      self._refresh()
++      return
++    if self._side is not None:
++      super()._handle_mouse_release(mouse_pos)
++      return
++    Widget._handle_mouse_release(self, mouse_pos)
++    self._save_side(self._side_key, False)
++
++
+ def speed_source_name(cluster: bool):
+   return tr("Instrument Cluster") if cluster else tr("Wheel Sensors")
+ 
+@@ -751,6 +839,7 @@ class VehicleLayoutMici(VehicleSettingsPage):
+   def __init__(self):
+     super().__init__()
+     self._scroller.add_widgets([
++      DriverSideToggle(),
+       submenu("vehicle specific", BrandPage(), "Settings for the selected vehicle brand.",
+               visible=lambda: vehicle_brand() in ("hyundai", "subaru", "tesla", "toyota")),
+       submenu("steering", SteeringLayoutMici(), "Lateral control and steering settings.", gui_app.texture("icons_mici/wheel.png", 64, 64)),
+diff --git a/openpilot/selfdrive/ui/mici/tests/test_driver_side_toggle.py b/openpilot/selfdrive/ui/mici/tests/test_driver_side_toggle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c269e095a8a301f8173f7047b1880a969bf52d86
+--- /dev/null
++++ b/openpilot/selfdrive/ui/mici/tests/test_driver_side_toggle.py
+@@ -0,0 +1,100 @@
++import time
++import hashlib
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++from openpilot.selfdrive.ui.mici.layouts.settings import vehicle
++
++
++class TestDriverSide(unittest.TestCase):
++  def setUp(self):
++    messages = {
++      "carState": SimpleNamespace(standstill=True, vEgo=0.),
++      "carControl": SimpleNamespace(latActive=False, longActive=False),
++      "selfdriveState": SimpleNamespace(enabled=False),
++      "selfdriveStateSP": SimpleNamespace(mads=SimpleNamespace(enabled=False)),
++    }
++    self.sm = Messages(messages)
++    self.key = hashlib.sha256(b"TESTVIN").hexdigest()
++    self.state = SimpleNamespace(CP=SimpleNamespace(carVin="TESTVIN"), sm=self.sm, params=Mock(), is_onroad=lambda: True,
++                                 received_since_started=lambda _: True)
++    self.patches = [
++      patch.object(vehicle, "ui_state", self.state),
++      patch.object(vehicle, "tr", side_effect=lambda s: s),
++      patch.object(vehicle.gui_app, "texture", return_value=Mock(width=84, height=66)),
++      patch.object(vehicle.gui_app, "font", return_value=Mock()),
++    ]
++    for p in self.patches:
++      p.start()
++      self.addCleanup(p.stop)
++
++  def test_requires_fresh_stopped_and_disengaged_session(self):
++    self.assertTrue(vehicle.driver_side_change_allowed(self.key))
++    for service in self.sm:
++      with self.subTest(service=service):
++        self.sm.logMonoTime[service] = time.monotonic_ns() - 1_000_000_000
++        self.assertFalse(vehicle.driver_side_change_allowed(self.key))
++        self.sm.logMonoTime[service] = time.monotonic_ns()
++        self.state.received_since_started = lambda s, target=service: s != target
++        self.assertFalse(vehicle.driver_side_change_allowed(self.key))
++        self.state.received_since_started = lambda _: True
++    for obj, attr, value in ((self.sm["carState"], "standstill", False),
++                             (self.sm["carState"], "vEgo", .2),
++                             (self.sm["carControl"], "latActive", True),
++                             (self.sm["carControl"], "longActive", True),
++                             (self.sm["selfdriveState"], "enabled", True),
++                             (self.sm["selfdriveStateSP"].mads, "enabled", True)):
++      with self.subTest(attr=attr):
++        old = getattr(obj, attr)
++        setattr(obj, attr, value)
++        self.assertFalse(vehicle.driver_side_change_allowed(self.key))
++        setattr(obj, attr, old)
++    self.state.is_onroad = lambda: False
++    self.assertFalse(vehicle.driver_side_change_allowed(self.key))
++    self.state.is_onroad = lambda: True
++    self.sm.checks = False
++    self.assertFalse(vehicle.driver_side_change_allowed(self.key))
++
++  def test_unknown_cycles_and_rechecks_identity(self):
++    with (patch.object(vehicle.DriverSideToggle, "_read", return_value=(self.key, None)) as read,
++          patch("openpilot.selfdrive.monitoring.driver_side.set_side", return_value=True) as save):
++      widget = vehicle.DriverSideToggle()
++      self.assertEqual(widget.get_value(), "Not selected")
++      self.assertEqual(widget._options, ["Left", "Right"])
++      widget._handle_mouse_release(None)
++      save.assert_called_once_with(self.state.params, self.key, False)
++      read.return_value = (self.key, False)
++      widget._refresh()
++      self.assertEqual(widget.get_value(), "Left")
++      widget._handle_mouse_release(None)
++      self.assertEqual(save.call_args.args, (self.state.params, self.key, True))
++      save.reset_mock()
++      read.return_value = ("other", None)
++      widget._select_side("Right")
++      save.assert_not_called()
++
++  def test_missing_identity_disables_and_known_side_rechecks(self):
++    with (patch.object(vehicle.DriverSideToggle, "_read", return_value=(None, None)) as read,
++          patch("openpilot.selfdrive.monitoring.driver_side.set_side", return_value=True) as save):
++      widget = vehicle.DriverSideToggle()
++      self.assertFalse(widget.enabled)
++      self.assertEqual(widget.get_value(), "VIN unavailable")
++      read.return_value = (self.key, False)
++      widget._refresh()
++      self.assertTrue(widget.enabled)
++      self.assertEqual(widget.get_value(), "Left")
++      self.sm["selfdriveStateSP"].mads.enabled = True
++      widget._select_side("Right")
++      save.assert_not_called()
++      self.assertEqual(widget.get_value(), "Left")
++
++
++class Messages(dict):
++  def __init__(self, values):
++    super().__init__(values)
++    self.logMonoTime = {k: time.monotonic_ns() for k in values}
++    self.checks = True
++
++  def all_checks(self, services):
++    return self.checks
+diff --git a/openpilot/selfdrive/ui/translations/app.pot b/openpilot/selfdrive/ui/translations/app.pot
+index dbbecd05f9adc1e3833593a8f63da4fe28e90b91..2c9c944ef2586a8c454b85a95bf09def430111c1 100644
+--- a/openpilot/selfdrive/ui/translations/app.pot
++++ b/openpilot/selfdrive/ui/translations/app.pot
+@@ -1227,3 +1227,23 @@ msgstr ""
+ #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+ msgid "scroll for details"
+ msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Driver Side"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Left"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Right"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Not selected"
++msgstr ""
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "VIN unavailable"
++msgstr ""
+diff --git a/openpilot/selfdrive/ui/translations/app_ko.po b/openpilot/selfdrive/ui/translations/app_ko.po
+index 33eca4f33b311c6e24e0058588c940438ab067bc..bc5599ec188a46571a1f77842b1982bbf7598549 100644
+--- a/openpilot/selfdrive/ui/translations/app_ko.po
++++ b/openpilot/selfdrive/ui/translations/app_ko.po
+@@ -1225,3 +1225,23 @@ msgstr "계기판 (부분 적용)"
+ #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+ msgid "scroll for details"
+ msgstr "밀어서 세부 내용 보기"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Driver Side"
++msgstr "운전자 위치"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Left"
++msgstr "왼쪽"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Right"
++msgstr "오른쪽"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "Not selected"
++msgstr "미선택"
++
++#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
++msgid "VIN unavailable"
++msgstr "차량 확인 불가"
