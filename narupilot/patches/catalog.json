@@ -1377,6 +1377,24 @@
           }
         }
       ]
+    },
+    {
+      "id": "driver-side",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/driver-side/1.0.0.patch",
+          "sha256": "aa6d6818d9e7658b248e80e5cb470cf8f8a0ce35efb0c9685f31946d103bd35f",
+          "source_commit": "ca46f589b22be00b50fd8bfd7fcbe040bef18de2",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "speed-source-selection@1.4.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {
