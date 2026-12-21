@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
 Licensed under the MIT License; see LICENSE.md.
 """
 import json
+import hashlib
 import time
 
 from opendbc.sunnypilot.car.interfaces import has_bsm
@@ -15,6 +16,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationCircleButton
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.widgets import Widget
 from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -23,6 +25,92 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 STEERING_ANGLE_SOURCE_PARAM = "NarupilotSteeringAngleSource"
 STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
 SPEED_SOURCE_PARAM = "SpeedSource"
+
+
+def driver_side_change_allowed(key):
+  # Require live evidence from this driving session before changing monitoring.
+  if not key or not ui_state.is_onroad() or ui_state.CP is None:
+    return False
+  vin = ui_state.CP.carVin
+  if not vin or hashlib.sha256(vin.encode("utf-8")).hexdigest() != key:
+    return False
+  sm = ui_state.sm
+  services = ("carState", "carControl", "selfdriveState", "selfdriveStateSP")
+  now = time.monotonic()
+  if (not sm.all_checks(list(services)) or
+      any(not ui_state.received_since_started(s) or not 0 <= now - sm.logMonoTime[s] * 1e-9 < .5 for s in services)):
+    return False
+  car = sm["carState"]
+  control = sm["carControl"]
+  return (car.standstill and abs(car.vEgo) < .1 and not control.latActive and not control.longActive
+          and not sm["selfdriveState"].enabled and not sm["selfdriveStateSP"].mads.enabled)
+
+
+class DriverSideToggle(BigMultiToggle):
+  def __init__(self):
+    self._side_key = None
+    self._side = None
+    super().__init__(tr("Driver Side"), [tr("Left"), tr("Right")], select_callback=self._select_side)
+    self.set_enabled(self._allowed)
+    self._refresh()
+
+  def _read(self):
+    from openpilot.selfdrive.monitoring.driver_side import read_side
+    return read_side(ui_state.params)
+
+  def _allowed(self):
+    key, _ = self._read()
+    return driver_side_change_allowed(key)
+
+  def _refresh(self):
+    self._side_key, self._side = self._read()
+    self._options = [tr("Left"), tr("Right")]
+    self.set_text(tr("Driver Side"))
+    if self._side_key is None:
+      value = tr("VIN unavailable")
+    elif self._side is None:
+      value = tr("Not selected")
+    else:
+      value = self._options[int(self._side)]
+    if self.get_value() != value:
+      self.set_value(value)
+
+  def _update_state(self):
+    super()._update_state()
+    self._refresh()
+
+  def _draw_content(self, btn_y):
+    if self.value in self._options:
+      super()._draw_content(btn_y)
+    else:
+      BigButton._draw_content(self, btn_y)
+      x = self._rect.x + self._rect.width - self._txt_enabled_toggle.width
+      for i in range(2):
+        self._draw_pill(x, btn_y + 35 * i, False)
+
+  def _save_side(self, key, right):
+    from openpilot.selfdrive.monitoring.driver_side import set_side
+    current_key, _ = self._read()
+    saved = (key is not None and current_key == key and driver_side_change_allowed(key)
+             and set_side(ui_state.params, key, right))
+    self._refresh()
+    return saved
+
+  def _select_side(self, label):
+    if label in self._options:
+      self._save_side(self._side_key, label == self._options[1])
+    else:
+      self._refresh()
+
+  def _handle_mouse_release(self, mouse_pos):
+    if not self._allowed():
+      self._refresh()
+      return
+    if self._side is not None:
+      super()._handle_mouse_release(mouse_pos)
+      return
+    Widget._handle_mouse_release(self, mouse_pos)
+    self._save_side(self._side_key, False)
 
 
 def speed_source_name(cluster: bool):
@@ -751,6 +839,7 @@ class VehicleLayoutMici(VehicleSettingsPage):
   def __init__(self):
     super().__init__()
     self._scroller.add_widgets([
+      DriverSideToggle(),
       submenu("vehicle specific", BrandPage(), "Settings for the selected vehicle brand.",
               visible=lambda: vehicle_brand() in ("hyundai", "subaru", "tesla", "toyota")),
       submenu("steering", SteeringLayoutMici(), "Lateral control and steering settings.", gui_app.texture("icons_mici/wheel.png", 64, 64)),

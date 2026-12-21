@@ -1,0 +1,99 @@
+"""One latched seat per VIN. Manual writes replace, detection only creates."""
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+
+import capnp
+from opendbc.car.structs import car
+from opendbc.car.vin import is_valid_vin
+
+
+def _identity(params) -> str | None:
+  if params.get_bool("IsOffroad") or not params.get_bool("ControlsReady"):
+    return None
+  raw = params.get("CarParams")
+  # card publishes the same serialized CP to all three keys. Never trust
+  # a persistent or cached VIN alone, including during startup transitions.
+  if not raw or raw != params.get("CarParamsCache") or raw != params.get("CarParamsPersistent"):
+    return None
+  try:
+    with car.CarParams.from_bytes(raw) as cp:
+      vin = cp.carVin
+      if not cp.carFingerprint or cp.brand in ("", "mock") or not is_valid_vin(vin) or len(set(vin)) == 1:
+        return None
+      return hashlib.sha256(vin.encode("ascii")).hexdigest()
+  except (capnp.KjException, ValueError, UnicodeError, OverflowError):
+    return None
+
+
+def _directory(params):
+  root = Path(params.get_param_path())
+  return root.parent / (root.name + "_driver_side")
+
+
+def read_side(params) -> tuple[str | None, bool | None]:
+  try:
+    key = _identity(params)
+    if key is None:
+      return None, None
+    try:
+      record = (_directory(params) / key).read_bytes()
+    except FileNotFoundError:
+      return key, None
+    if record not in (f"{key}:L".encode(), f"{key}:R".encode()):
+      return None, None
+    return key, record.endswith(b":R")
+  except OSError:
+    return None, None
+
+
+def set_side(params, key: str, right: bool, *, initial=False) -> bool:
+  if not key or type(right) is not bool or read_side(params)[0] != key:
+    return False
+  directory = _directory(params)
+  try:
+    directory.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as tmp:
+      try:
+        tmp.write(f"{key}:{'R' if right else 'L'}".encode())
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        if _identity(params) != key:
+          return False
+        # No check-then-replace race: a concurrent manual choice always wins.
+        if initial:
+          os.link(tmp.name, directory / key)
+        else:
+          os.replace(tmp.name, directory / key)
+      finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    return True
+  except OSError:
+    return False
+
+
+class DriverSide:
+  def __init__(self, params):
+    self.params = params
+    self.key: str | None = None
+
+  def refresh(self, dm):
+    key, right = read_side(self.params)
+    if key != self.key:
+      dm.reset_wheel_position()
+      self.key = key
+    dm.fixed_side = right
+
+  def confirm(self, dm):
+    if not self.key or dm.fixed_side is not None:
+      return
+    stats = dm.wheelpos_offsetter
+    if stats.filtered_stat.n < dm.settings._WHEELPOS_FILTER_MIN_COUNT:
+      return
+    # Only latch a decisive result shared by raw and filtered observations.
+    # Ambiguous observations still use upstream's live seat selection.
+    right = bool(dm.wheel_on_right)
+    if all((v >= .8 if right else v <= .2) for v in (stats.raw_stat.M, stats.filtered_stat.M)):
+      set_side(self.params, self.key, right, initial=True)
+      self.refresh(dm)

@@ -1225,3 +1225,23 @@ msgstr "계기판 (부분 적용)"
 #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 msgid "scroll for details"
 msgstr "밀어서 세부 내용 보기"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Driver Side"
+msgstr "운전자 위치"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Left"
+msgstr "왼쪽"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Right"
+msgstr "오른쪽"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Not selected"
+msgstr "미선택"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "VIN unavailable"
+msgstr "차량 확인 불가"
