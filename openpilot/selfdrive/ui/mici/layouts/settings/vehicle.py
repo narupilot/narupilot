@@ -48,6 +48,9 @@ def driver_side_change_allowed(key):
 
 class DriverSideToggle(BigMultiToggle):
   def __init__(self):
+    from openpilot.selfdrive.monitoring.driver_side import SideReader
+    self._reader = SideReader()
+    self._failed_key = None
     self._side_key = None
     self._side = None
     super().__init__(tr("Driver Side"), [tr("Left"), tr("Right")], select_callback=self._select_side)
@@ -55,8 +58,7 @@ class DriverSideToggle(BigMultiToggle):
     self._refresh()
 
   def _read(self):
-    from openpilot.selfdrive.monitoring.driver_side import read_side
-    return read_side(ui_state.params)
+    return self._reader.read(ui_state.params, repair=True)
 
   def _allowed(self):
     key, _ = self._read()
@@ -64,10 +66,14 @@ class DriverSideToggle(BigMultiToggle):
 
   def _refresh(self):
     self._side_key, self._side = self._read()
+    if self._side_key != self._failed_key:
+      self._failed_key = None
     self._options = [tr("Left"), tr("Right")]
     self.set_text(tr("Driver Side"))
     if self._side_key is None:
       value = tr("VIN unavailable")
+    elif self._failed_key or self._reader.damaged:
+      value = tr("Error")
     elif self._side is None:
       value = tr("Not selected")
     else:
@@ -91,8 +97,10 @@ class DriverSideToggle(BigMultiToggle):
   def _save_side(self, key, right):
     from openpilot.selfdrive.monitoring.driver_side import set_side
     current_key, _ = self._read()
-    saved = (key is not None and current_key == key and driver_side_change_allowed(key)
-             and set_side(ui_state.params, key, right))
+    allowed = key is not None and current_key == key and driver_side_change_allowed(key)
+    saved = allowed and set_side(ui_state.params, key, right)
+    self._retry_right = right
+    self._failed_key = key if allowed and not saved else None
     self._refresh()
     return saved
 
@@ -105,6 +113,9 @@ class DriverSideToggle(BigMultiToggle):
   def _handle_mouse_release(self, mouse_pos):
     if not self._allowed():
       self._refresh()
+      return
+    if self._failed_key:
+      self._save_side(self._failed_key, self._retry_right)
       return
     if self._side is not None:
       super()._handle_mouse_release(mouse_pos)

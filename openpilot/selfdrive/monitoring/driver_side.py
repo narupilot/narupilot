@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import stat
 import tempfile
 
 import capnp
@@ -32,28 +33,85 @@ def _directory(params):
   return root.parent / (root.name + "_driver_side")
 
 
-def read_side(params) -> tuple[str | None, bool | None]:
+def _stamp(path):
   try:
-    key = _identity(params)
-    if key is None:
-      return None, None
+    info = os.lstat(path)
+  except FileNotFoundError:
+    return None
+  if not stat.S_ISREG(info.st_mode):
+    raise OSError("invalid driver-side input")
+  return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+class SideReader:
+  """Process-local memoization. Check every input for replacement on every poll."""
+  def __init__(self):
+    self.paths = ()
+    self.identity_stamp = None
+    self.key: str | None = None
+    self.record_stamp = None
+    self.right: bool | None = None
+    self.damaged = False
+
+  def read(self, params, *, repair=False) -> tuple[str | None, bool | None]:
     try:
-      record = (_directory(params) / key).read_bytes()
-    except FileNotFoundError:
-      return key, None
-    if record not in (f"{key}:L".encode(), f"{key}:R".encode()):
+      root = params.get_param_path()
+      if not self.paths or self.root != root:
+        self.root = root
+        self.paths = tuple(os.path.join(root, k) for k in
+                           ("IsOffroad", "ControlsReady", "CarParams", "CarParamsCache", "CarParamsPersistent"))
+        self.identity_stamp = None
+      stamp = tuple(_stamp(p) for p in self.paths)
+      if self.identity_stamp != stamp:
+        key = _identity(params)
+        if key is None or stamp != tuple(_stamp(p) for p in self.paths):
+          self.identity_stamp = None
+          return None, None
+        self.key = key
+        self.path = _directory(params) / key
+        self.identity_stamp = stamp
+        self.record_stamp = None
+      key = self.key
+      if key is None:
+        return None, None
+      record = _stamp(self.path)
+      if record is None:
+        self.record_stamp, self.right, self.damaged = None, None, False
+      elif record != self.record_stamp:
+        with self.path.open("rb") as f:
+          data = f.read(67)  # two-byte suffix, plus one byte to detect trailing data
+        if record != _stamp(self.path):
+          return None, None
+        self.damaged = data not in (f"{key}:L".encode(), f"{key}:R".encode())
+        self.right = None if self.damaged else data.endswith(b":R")
+        self.record_stamp = record
+      if self.damaged and not repair:
+        return None, None
+      return key, self.right
+    except OSError:
+      self.identity_stamp = None
       return None, None
-    return key, record.endswith(b":R")
-  except OSError:
-    return None, None
+
+
+def read_side(params) -> tuple[str | None, bool | None]:
+  return SideReader().read(params)
+
+
+def _sync_directory(directory):
+  fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+  try:
+    os.fsync(fd)
+  finally:
+    os.close(fd)
 
 
 def set_side(params, key: str, right: bool, *, initial=False) -> bool:
-  if not key or type(right) is not bool or read_side(params)[0] != key:
+  if not key or type(right) is not bool or SideReader().read(params, repair=not initial)[0] != key:
     return False
   directory = _directory(params)
   try:
     directory.mkdir(mode=0o700, exist_ok=True)
+    _sync_directory(directory.parent)
     with tempfile.NamedTemporaryFile(dir=directory, delete=False) as tmp:
       try:
         tmp.write(f"{key}:{'R' if right else 'L'}".encode())
@@ -68,6 +126,7 @@ def set_side(params, key: str, right: bool, *, initial=False) -> bool:
           os.replace(tmp.name, directory / key)
       finally:
         Path(tmp.name).unlink(missing_ok=True)
+    _sync_directory(directory)
     return True
   except OSError:
     return False
@@ -76,11 +135,12 @@ def set_side(params, key: str, right: bool, *, initial=False) -> bool:
 class DriverSide:
   def __init__(self, params):
     self.params = params
+    self.reader = SideReader()
     self.key: str | None = None
     self.params.remove("IsRhdDetected")
 
   def refresh(self, dm):
-    key, right = read_side(self.params)
+    key, right = self.reader.read(self.params)
     if key != self.key:
       self.params.remove("IsRhdDetected")
       dm.reset_wheel_position()
