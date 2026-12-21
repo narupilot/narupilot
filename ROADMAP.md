@@ -6,6 +6,9 @@
 
 ## 제품 개발
 
+- [x] [운전석 위치 1.0.3 · Dev 소스 #202](https://github.com/narupilot/narupilot/pull/202)와 [Linux 검증](https://github.com/narupilot/narupilot/actions/runs/50717143428). VIN이 확인된 차량의 손상 기록 수동 복구, 디렉터리 동기화와 매 프레임 변경 감지를 적용했습니다. 정차·비제어 및 차량 식별 조건은 유지합니다.
+- [ ] 실기기에서 저장 도중 전원 차단과 재시작 후 기록 내구성 및 감시 루프 처리 시간을 확인합니다.
+
 - [x] [차량별 운전석 위치 1.0.2 · Dev 소스 #199](https://github.com/narupilot/narupilot/pull/199)와 [Linux 검증](https://github.com/narupilot/narupilot/actions/runs/50713111414). VIN별 최초 판정과 정차·비제어 상태의 왼쪽/오른쪽 지정을 지원합니다. `IsRhdDetected`는 현재 차량에 적용된 방향만 반영합니다.
 - [ ] 실기기에서 최초 좌우 판정, 재시동, 다른 차량 재연결과 수동 지정 후 감시 좌석을 확인합니다.
 
