@@ -70,3 +70,28 @@ VIN별 영속 기록만 원본입니다. 1.0.1부터 IsRhdDetected는 현재 차
 - [1.0.1.patch](../../narupilot/patches/versions/driver-side/1.0.1.patch)
 - SHA-256 `0640c48bfcfa65c5108dda20cf4f8a94045c58d2b3bf727a19df47ed399576c2`
 - 원본 커밋 `8f043e29826a3333b27e67db5f00b6122f904fb9`
+
+<a id="version-1-0-2"></a>
+## 버전 1.0.2
+
+### 변경 사항
+
+기본 Linux 검사 환경에서 외부 pytest 설치 전에 실행할 수 있도록 기존 회귀 시험을 unittest와 저장소의 parameterized로 구성했습니다. 제품 동작은 1.0.1과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.4.1`
+
+### 안전 영향
+
+제어 중 전환 방지로 새 값의 적용이 늦어지면 현재 감시 좌석을 유지합니다. 순정 모델, 경고와 안전 제한은 변경하지 않습니다.
+
+### 검증 결과
+
+로컬 44개 시험과 하위 검사 16개 통과. 이전 차량 캐시 제거, 확정 전 공백, 수동 지정과 자동 판정 경합, 제어 해제 전후 적용값, 캐시 오염 및 VIN 변경을 검증했습니다. 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [1.0.2.patch](../../narupilot/patches/versions/driver-side/1.0.2.patch)
+- SHA-256 `1581b959194c98fc022b3e415aab6924ce093ff6f3c613735000439072a7573b`
+- 원본 커밋 `8ede5985f744d612c7ed0ca8b8f3ad47ed730b5c`

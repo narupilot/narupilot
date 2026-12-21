@@ -1406,6 +1406,19 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.0.2",
+          "file": "versions/driver-side/1.0.2.patch",
+          "sha256": "1581b959194c98fc022b3e415aab6924ce093ff6f3c613735000439072a7573b",
+          "source_commit": "8ede5985f744d612c7ed0ca8b8f3ad47ed730b5c",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "speed-source-selection@1.4.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     }
