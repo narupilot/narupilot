@@ -6,6 +6,9 @@
 
 ## 제품 개발
 
+- [x] [차량별 운전석 위치 1.0.2 · Dev 소스 #199](https://github.com/narupilot/narupilot/pull/199)와 [Linux 검증](https://github.com/narupilot/narupilot/actions/runs/50713111414). VIN별 최초 판정과 정차·비제어 상태의 왼쪽/오른쪽 지정을 지원합니다. `IsRhdDetected`는 현재 차량에 적용된 방향만 반영합니다.
+- [ ] 실기기에서 최초 좌우 판정, 재시동, 다른 차량 재연결과 수동 지정 후 감시 좌석을 확인합니다.
+
 - [x] 2026-12-17 [Stable 승인 #168](https://github.com/narupilot/narupilot/pull/168)과 [게시 #170](https://github.com/narupilot/narupilot/pull/170). `vehicle-ui@1.4.1`과 `software-update-ui@1.0.3`을 [일반 릴리스](https://github.com/narupilot/narupilot/releases/tag/v2026.003.000-stable-e49441729019940f2d08a452cde7eba93a85c609)와 [설치용 main](https://github.com/narupilot/narupilot/commit/2ea2bff3d34e1598dcf458d82d1dd8067d08e577)에 반영했습니다. [Stable 검증](https://github.com/narupilot/narupilot/actions/runs/49987727352) 및 [Dev 목록 동기화 #169](https://github.com/narupilot/narupilot/pull/169) 완료. 실기기 검증 미수행.
   - MDPS 선택, Steering Delay, JetLink, Mirror는 Dev에 유지합니다. Stable에는 순정 지연 설정이 표시되지만 Dev의 지연 소비 경로 통합과 SunnyLink 추가 쓰기 검증은 포함되지 않습니다.
 
