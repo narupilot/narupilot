@@ -191,7 +191,7 @@ def speed_source_status():
   selected = speed_source_name(requested == 1)
   state = speed_source_state()
   if state is not None:
-    applied = speed_source_name(state.active and state.supported and state.observed and state.validated)
+    applied = speed_source_name(state.active and state.supported and state.observed and (state.validated or getattr(state, "temporary", False)))
     status = tr("Selected: {}\nApplied: {}").format(selected, applied)
     if not state.supported:
       return status + "\n" + tr("Vehicle not supported")

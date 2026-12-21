@@ -402,6 +402,11 @@ class Learner:
       if path.exists() and self._load(path) is not None:
         path.replace(path.with_suffix('.bak'))
       tmp.replace(path)
+      folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+      try:
+        os.fsync(folder)
+      finally:
+        os.close(folder)
       self.written = now
     finally:
       if tmp:

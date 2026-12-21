@@ -526,6 +526,7 @@ struct SpeedStateSP @0xc2243c65e0340384 {
   partial @16 :Bool;
   ready @17 :Bool;
   returnOffset @18 :Float32; # m/s, decaying visual residual only on statistical withdrawal
+  temporary @20 :Bool; # current drive only, never personal validation
   defaultModel @19 :Bool; # identified default model is available
 }
 
