@@ -87,3 +87,49 @@ def test_local_fit_does_not_turn_latency_or_bad_codes_into_offset():
   assert model.display(10., 100., 103.) is None
   model.observe(10., 40., 255.)
   assert model.offset is None
+
+
+def test_new_process_does_not_reuse_a_different_or_missing_identity(tmp_path):
+  import subprocess
+  import sys
+  program = """
+import sys
+from pathlib import Path
+from openpilot.selfdrive.locationd.speed_data.session import open_session
+from openpilot.selfdrive.locationd.test.test_speed_session import train
+root, vin, drive = sys.argv[1:]
+learner, cache = open_session(Path(root), 'HONDA_ACCORD', vin, 'fw', 1., int(drive))
+before = len(learner.trips)
+train(learner)
+if cache:
+  learner.save(cache, 65., closing=True)
+print(before, len(learner.trips), int(cache is not None))
+"""
+  def run(vin, drive):
+    return subprocess.check_output([sys.executable, '-c', program, str(tmp_path), vin, str(drive)], text=True).strip()
+  assert run('0'*17, 1) == run('0'*17, 2) == '0 1 0'
+  assert not list(tmp_path.iterdir())
+  assert run('XBCD0123456789101', 1) == '0 1 1'
+  assert run('XBCD0123456789101', 1) == '1 1 1'
+  assert run('XBCD0123456789101', 2) == '1 2 1'
+  assert run('XBCD0123456789102', 3) == '0 1 1'
+  assert run('0'*17, 4) == '0 1 0'
+
+
+def test_trip_transition_preserves_direction_and_rejects_conflicting_codes():
+  from types import SimpleNamespace
+  from openpilot.selfdrive.locationd.speedd import Observer
+  learner, _ = open_session(Path('.'), 'HYUNDAI_IONIQ_5', '', '', 1., 42)
+  obs = Observer(learner, 1)
+  state = SimpleNamespace()
+  shown = []
+  for i in range(200):
+    t = i*.05
+    wheel = 40+i*.025
+    obs.last = {160: (t, 0, wheel), 426: (t, 0, round(wheel+3))}
+    obs.update_display(state, t, True, False, True, wheel)
+    shown.append(state.clusterSpeed*3.6 if state.active else wheel+state.returnOffset*3.6)
+  assert state.temporary and min(np.diff(shown)) >= 0 and max(np.diff(shown)) < .13
+  obs.last = {160: (10., 0, 45.), 426: (10., 0, 255)}
+  obs.update_display(state, 10., True, False, True, 45.)
+  assert not state.active and not state.returnOffset
