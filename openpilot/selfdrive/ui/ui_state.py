@@ -161,7 +161,7 @@ class UIState(UIStateSP):
           if (state.observed and not state.active and not state.validated and abs(offset) < 4
               and 0 <= original + offset <= 75):
             return original + offset
-        if (state.validated and state.active and state.observed
+        if ((state.validated or getattr(state, "temporary", False)) and state.active and state.observed
             and 0 <= state.clusterSpeed <= 75 and abs(state.clusterSpeed - original) < 4):
           return state.clusterSpeed
     return original

@@ -124,3 +124,53 @@ VIN별 원본, IsRhdDetected 출력 캐시, 최초 판정과 수동 우선권을
 - [1.0.3.patch](../../narupilot/patches/versions/driver-side/1.0.3.patch)
 - SHA-256 `59794909f4a8fe0d040bb5413790edd1db0291b27c6d7bfc9d1f7a030c6afb1c`
 - 원본 커밋 `afe484a39ccc78b239aa3efa733d5284dd9ef8d0`
+
+<a id="version-1-0-4"></a>
+## 버전 1.0.4
+
+### 변경 사항
+
+의존 버전을 갱신합니다. 제품 변경은 재적용합니다.
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+패치 재적용만 확인했습니다. 제품 및 실기기 검증은 미수행입니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.5.1`
+
+### 실제 패치 파일
+
+- [`1.0.4.patch`](../../narupilot/patches/versions/driver-side/1.0.4.patch)
+- SHA-256 `b2b14a5fef53157e8f24c725e06b3ec6a592751a60433a80c3eec7b624bfb9eb`
+- 원본 커밋 `f6855882e1d24b9d607690e499c277eccce5f612`
+
+<a id="version-1-0-5"></a>
+## 버전 1.0.5
+
+### 변경 사항
+
+의존 버전을 갱신합니다. 제품 변경은 재적용합니다.
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+패치 재적용만 확인했습니다. 제품 및 실기기 검증은 미수행입니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.5.2`
+
+### 실제 패치 파일
+
+- [`1.0.5.patch`](../../narupilot/patches/versions/driver-side/1.0.5.patch)
+- SHA-256 `1ef8eacd0507d222a93dcd6040603f05b635e5abb16080f6351edf6e0403bc40`
+- 원본 커밋 `1c298f5adddd0822755c8c62527fd54010838ecd`

@@ -8,7 +8,8 @@ from openpilot.selfdrive.ui.mici.layouts.settings import vehicle
 
 class FakeSubMaster(dict):
   def __init__(self):
-    super().__init__(speedStateSP=SimpleNamespace(platform="TEST", supported=True, active=False, validated=False, observed=True, partial=False, ready=False),
+    super().__init__(speedStateSP=SimpleNamespace(platform="TEST", supported=True, active=False, validated=False, observed=True,
+                                                  partial=False, ready=False, defaultModel=False),
                      carControl=SimpleNamespace(latActive=False, longActive=False))
     self.alive = {"speedStateSP": True}
     self.valid = {"speedStateSP": True}
@@ -156,14 +157,17 @@ class TestMiciSpeedSource(unittest.TestCase):
       state.ready = True
       widget._refresh()
       assert widget.get_value() == "Instrument Cluster (Ready)"
+      state.defaultModel = True
+      widget._refresh()
+      assert widget.get_value() == "Instrument Cluster (Default)"
       assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
       state.validated = state.observed = state.active = True
       assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
       state.observed = False
       widget._refresh()
-      assert widget.get_value() == "Instrument Cluster (Ready)"
+      assert widget.get_value() == "Instrument Cluster (Default)"
       assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
-      state.ready = state.partial = False
+      state.ready = state.partial = state.defaultModel = False
       widget._refresh()
       assert widget.get_value() == "Instrument Cluster (Learning)"
       self.sm.valid["speedStateSP"] = False
@@ -172,6 +176,24 @@ class TestMiciSpeedSource(unittest.TestCase):
       self.sm["carControl"].latActive = True
       widget._select("Wheel Sensors")
       self.params.put.assert_called_once()
+
+  def test_default_availability_is_separate_from_applied_and_preference(self):
+    state = self.sm["speedStateSP"]
+    state.defaultModel = True
+    state.ready = True
+    self.params.get.return_value = 1
+    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Default)"
+    assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
+    state.active = state.validated = True
+    assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
+    state.observed = False
+    assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
+    state.supported = False
+    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Unavailable)"
+    state.supported = True
+    self.sm.valid["speedStateSP"] = False
+    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Unavailable)"
+    self.params.put.assert_not_called()
 
   def test_default_and_cluster_preference_survive_manager_restart(self):
     import tempfile
@@ -204,7 +226,7 @@ def check_speed_catalog_and_language_restart(tmp_path):
   catalog = Path(str(TRANSLATIONS_DIR))
   expected = {
     "Speed Source": "속도 소스", "Wheel Sensors": "휠 센서", "Instrument Cluster": "계기판",
-    "Instrument Cluster (Learning)": "계기판 (학습 중)", "Instrument Cluster (Partial)": "계기판 (부분 적용)",
+    "Instrument Cluster (Default)": "계기판 (기본)", "Instrument Cluster (Learning)": "계기판 (학습 중)", "Instrument Cluster (Partial)": "계기판 (부분 적용)",
     "Instrument Cluster (Ready)": "계기판 (준비됨)", "Instrument Cluster (Unavailable)": "계기판 (확인 불가)",
     "Selected: {}\nApplied: {}": "선택: {}\n적용: {}", "Unavailable": "확인 불가",
     "Start vehicle to identify": "차량 시동 후 확인", "Vehicle not supported": "지원하지 않는 차량",
