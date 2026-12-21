@@ -15,7 +15,7 @@ summary: 차량별로 최초 감지한 운전석을 기억하며 정차 중 왼�
 
 Mici Vehicle의 Driver Side(운전자 위치)는 왼쪽과 오른쪽만 순환합니다. 미선택은 두 표시등을 모두 끄며 첫 터치는 왼쪽, 다음 터치는 오른쪽을 저장합니다. 차량 정보가 확인되지 않으면 선택할 수 없습니다. 연결된 차량의 현재 세션에서 정차와 제어 해제를 확인하고 저장 직전에 다시 검사합니다.
 
-기존 전역 IsRhdDetected를 읽거나 쓰지 않습니다. 현재 CarParams, CarParamsCache, CarParamsPersistent가 일치하고 ControlsReady이며 유효한 VIN이 있을 때만 해시 키로 저장합니다. 전원이 꺼진 차량의 과거 캐시만으로는 선택할 수 없습니다. 본체의 차량 식별 결과를 사용하며 추가 VIN 조회는 수행하지 않습니다.
+VIN별 영속 기록만 원본입니다. 1.0.1부터 IsRhdDetected는 현재 차량의 적용 방향을 알리는 출력 캐시입니다. 현재 CarParams, CarParamsCache, CarParamsPersistent가 일치하고 ControlsReady이며 유효한 VIN이 있을 때만 해시 키로 저장합니다. 전원이 꺼진 차량의 과거 캐시만으로는 선택할 수 없습니다. 본체의 차량 식별 결과를 사용하며 추가 VIN 조회는 수행하지 않습니다.
 
 ## 변경 범위
 
@@ -45,3 +45,28 @@ Mici Vehicle의 Driver Side(운전자 위치)는 왼쪽과 오른쪽만 순환�
 - [1.0.0.patch](../../narupilot/patches/versions/driver-side/1.0.0.patch)
 - SHA-256 `aa6d6818d9e7658b248e80e5cb470cf8f8a0ce35efb0c9685f31946d103bd35f`
 - 원본 커밋 `ca46f589b22be00b50fd8bfd7fcbe040bef18de2`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+차량별 설정 관리자가 유효한 감시 프레임을 처리한 뒤 실제 좌석 방향이 바뀌었을 때만 IsRhdDetected를 갱신합니다. 최초 판정 전과 차량 식별 실패 시에는 캐시를 비웁니다. 매니저 시작과 시동 상태 전환에도 지웁니다. 캐시를 선택이나 학습의 입력으로 쓰지 않으며 다른 전역 키를 만들지 않습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.4.1`
+
+### 안전 영향
+
+제어 중 전환 방지로 새 값의 적용이 늦어지면 현재 감시 좌석을 유지합니다. 순정 모델, 경고와 안전 제한은 변경하지 않습니다.
+
+### 검증 결과
+
+로컬 44개 시험과 하위 검사 16개 통과. 이전 차량 캐시 제거, 확정 전 공백, 수동 지정과 자동 판정 경합, 제어 해제 전후 적용값, 캐시 오염 및 VIN 변경을 검증했습니다. 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [1.0.1.patch](../../narupilot/patches/versions/driver-side/1.0.1.patch)
+- SHA-256 `0640c48bfcfa65c5108dda20cf4f8a94045c58d2b3bf727a19df47ed399576c2`
+- 원본 커밋 `8f043e29826a3333b27e67db5f00b6122f904fb9`
