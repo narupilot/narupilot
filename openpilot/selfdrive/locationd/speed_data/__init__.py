@@ -72,7 +72,7 @@ def priors(platform: str, quantum: float = 1.) -> dict[str, Curve]:
     models = json.loads(Path(__file__).with_name("priors.json").read_text())
     if models["schema"] == 1:
       return {row["name"]: Curve(tuple(row["wheel"]), tuple(row["cluster"])) for row in models["platforms"].get(platform, [])
-              if row.get("quantum", quantum) == quantum}
+              if row.get("quantum", 1.) == quantum}
   except (OSError, ValueError, TypeError, KeyError, AttributeError):
     pass
   return {}

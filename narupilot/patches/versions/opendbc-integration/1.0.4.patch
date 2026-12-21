@@ -1,0 +1,30 @@
+From 376eea65d0240664d66da94f9551c23788ce1f76 Mon Sep 17 00:00:00 2001
+From: dltkddnr04 <37734227+dltkddnr04@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:24:16 +0900
+Subject: [PATCH] narupilot opendbc-integration@1.0.4
+
+---
+ .gitmodules  | 2 +-
+ opendbc_repo | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/.gitmodules b/.gitmodules
+index f384a0ab6a77c6e34ccdf1754e1a275de9262ae3..7c701e26c6138b5f832288b782973746569761c0 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -3,7 +3,7 @@
+   url = https://github.com/sunnyhaibin/panda.git
+ [submodule "opendbc"]
+   path = opendbc_repo
+-  url = https://github.com/sunnypilot/opendbc.git
++  url = https://github.com/narupilot/opendbc.git
+ [submodule "msgq"]
+   path = msgq_repo
+   url = https://github.com/sunnypilot/msgq.git
+diff --git a/opendbc_repo b/opendbc_repo
+index 4cae2ae05b4d861867e2716f353925c4faadd579..a634095cb6316f802c0e4c37a2e8b5485f5e97bb 160000
+--- a/opendbc_repo
++++ b/opendbc_repo
+@@ -1 +1 @@
+-Subproject commit 4cae2ae05b4d861867e2716f353925c4faadd579
++Subproject commit a634095cb6316f802c0e4c37a2e8b5485f5e97bb

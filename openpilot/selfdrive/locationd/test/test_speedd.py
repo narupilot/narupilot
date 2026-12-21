@@ -253,7 +253,7 @@ def test_learning_is_independent_of_selection_and_auto_applies(tmp_path):
       observer.last = {160: (t, 0, wheel), 426: (t, 0, raw)}
       observer.wheels.append((t, wheel))
       observer.update_display(state, t, True, True, trip == 2)
-      if state.active and first is None:
+      if state.active and state.validated and first is None:
         first = t
       if not state.active:
         assert state.clusterSpeed == 0.

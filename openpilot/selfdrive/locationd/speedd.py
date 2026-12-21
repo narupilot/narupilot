@@ -3,6 +3,7 @@ from collections import deque
 import hashlib
 import math
 import os
+import signal
 from pathlib import Path
 import time
 
@@ -10,12 +11,8 @@ from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, HYUNDAI_FD, MQB, RIVIA
 from opendbc.narupilot.speed import decode as decode
 from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
-
-
-def cache_path(root: Path, platform: str, vin: str) -> Path | None:
-  if len(vin) != 17 or not vin.isalnum() or len(set(vin)) < 3:
-    return None
-  return root / (hashlib.sha256((platform + "\0" + vin).encode()).hexdigest() + ".json")
+from openpilot.selfdrive.locationd.speed_data.session import cache_path as cache_path, open_session
+from openpilot.selfdrive.locationd.speed_data.temporary import TripCorrection
 
 
 def eligible(cs):
@@ -23,13 +20,14 @@ def eligible(cs):
           and not cs.brakePressed and math.isfinite(cs.aEgo) and abs(cs.aEgo) < 3.5)
 
 
-LAYOUTS = {"honda-accord": HONDA, "honda-bosch": HONDA, "hyundai-canfd-byte8": HYUNDAI_FD,
+LAYOUTS = {"honda-digital": HONDA, "honda-accord": HONDA, "honda-bosch": HONDA, "hyundai-canfd-byte8": HYUNDAI_FD,
            "hyundai-can": HYUNDAI_CAN, "vw-mqb": MQB, "rivian": RIVIAN}
 
 
 class Observer:
   def __init__(self, learner: Learner, bus: int):
     self.learner = learner
+    self.trip = TripCorrection(learner.quantum)
     self.bus = bus
     self.layout = LAYOUTS[OBSERVE[learner.platform]]
     self.pair = (self.layout.wheel, self.layout.cluster)
@@ -38,9 +36,11 @@ class Observer:
     self.wheels: deque[tuple[float, float]] = deque(maxlen=20)
     self.consumed = -1.
     self.offset = 0.
+    self.trip_transition = False
     self.last_speed: float | None = None
     self.last_display_time = -1.
     self.last_bands: set[int] = set()
+    self.last_default: set[int] = set()
     self.return_band: int | None = None
     self.return_anchor = 0.
     self.last: dict[int, tuple[float, int, float]] = {}
@@ -50,6 +50,7 @@ class Observer:
     self.wheels.clear()
     self.last.clear()
     self.learner.interrupt()
+    self.trip.reset()
 
   def receive(self, event):
     if not event.valid:
@@ -89,6 +90,7 @@ class Observer:
     if (not valid or not wheel or not cluster or not 0 <= now-wheel[0] < .08
         or not 0 <= now-cluster[0] < self.layout.max_age
         or (self.layout == HYUNDAI_CAN and not 0 <= now-self.unit_at < .15)):
+      self.trip.reset()
       self.learner.interrupt()
       return None, None
     x, y = wheel[2], int(cluster[2])
@@ -97,6 +99,7 @@ class Observer:
       nearest = min(self.wheels, key=lambda item: abs(item[0]-cluster[0]), default=(wheel[0], x))
       if abs(nearest[0]-cluster[0]) <= .03:
         self.learner.observe(cluster[0], nearest[1], y*self.learner.quantum)
+        self.trip.observe(cluster[0], nearest[1], y*self.learner.quantum)
         self.consumed = cluster[0]
     # Display uses the current wheel sample, never the historical alignment buffer.
     display = self.learner.display(x, y*self.learner.quantum) if requested else None
@@ -120,15 +123,22 @@ class Observer:
     return wheel+self.offset
 
   def update_display(self, state, now, valid, identified, requested, fallback=None):
-    # Learn even with Wheel Sensors selected. A prior cannot authorize display.
+    # Learn even with Wheel Sensors selected. Training seeds alone cannot authorize display.
     raw_speed, available = self.sample(now, valid, identified)
     state.observed = raw_speed is not None
     state.ready = identified and self.learner.ready
     state.partial = identified and self.learner.qualified and not state.ready
     state.returnOffset = 0.
     base = self.last[self.pair[0]][2] if raw_speed is not None and fallback is None else fallback
-    bands = self.learner.approved
-    if not identified or raw_speed is None or base is None or not math.isfinite(base) or not 0 <= base <= 255:
+    default = self.learner.default_curve
+    state.defaultModel = bool(identified and default and not self.learner.qualified)
+    bands = self.learner.approved.copy()
+    default_bands = set(range(int(default.wheel[0])+5, int(default.wheel[-1]), 10)) if default else set()
+    bands.update(default_bands)
+    was_trip = self.trip_transition
+    self.trip_transition = False
+    state.temporary = False
+    if raw_speed is None or base is None or not math.isfinite(base) or not 0 <= base <= 255:
       self.last_speed = self.return_band = None
       self.offset = 0.
       available = None
@@ -138,6 +148,12 @@ class Observer:
       if available is not None:
         # Use the same axis as the unmodified UI fallback (filtered vEgo).
         available = self.learner.display(base, raw)
+      if (requested and available is None and supported(self.learner.platform) and
+          self.learner.reasons.get(c) not in ("accuracy", "convergence", "drift") and
+          c not in bands and c not in self.learner.quarantined and c not in self.last_bands and self.return_band is None):
+        available = self.trip.display(now, base, raw)
+        state.temporary = available is not None
+        self.trip_transition = state.temporary
       if not requested:
         self.last_speed = self.return_band = None
         self.offset = 0.
@@ -152,8 +168,13 @@ class Observer:
         # within the SAME band. Never query a revoked model for a new target.
         if c in self.last_bands:
           self.return_anchor = self.offset
-        if (c not in bands and (c in self.last_bands or c == self.return_band)
-            and self.learner.reasons.get(c) in ("convergence", "accuracy")
+        if (was_trip and self.offset and 3 <= base <= 255 and 0 <= raw < 255
+            and abs(base+self.offset-raw) <= 1.5*self.learner.quantum):
+          self.transition(now, base, base)
+          self.trip_transition = bool(self.offset)
+          state.returnOffset = self.offset/3.6
+        elif (c not in bands and (c in self.last_bands or c == self.return_band)
+            and (self.learner.reasons.get(c) in ("convergence", "accuracy") or c in self.last_default or c == self.return_band)
             and self.offset and abs(base+self.return_anchor-raw) <= 1.5*self.learner.quantum):
           self.transition(now, base, base)
           state.returnOffset = self.offset/3.6
@@ -162,8 +183,9 @@ class Observer:
           self.offset = 0.
           self.return_band = None
           self.last_speed, self.last_display_time = base, now
-    self.last_bands = bands.copy()
-    state.validated = available is not None
+    self.last_default = default_bands
+    self.last_bands = bands
+    state.validated = available is not None and not state.temporary
     state.active = requested and available is not None
     state.clusterSpeed = available / 3.6 if requested and available is not None else 0.
     return raw_speed
@@ -177,6 +199,13 @@ def main():
   from openpilot.common.hardware.hw import Paths
   from openpilot.common.params import Params
 
+  stopping = False
+
+  def stop(signum, frame):
+    nonlocal stopping
+    stopping = True
+
+  signal.signal(signal.SIGTERM, stop)
   parent = os.getppid()
   params = Params()
   raw = params.get("CarParams")
@@ -199,7 +228,10 @@ def main():
       bus = hyundai_fd_bus(cp)
       if bus is None:
         return
-    cache = cache_path(Path(Paths.comma_home() if PC else "/data") / "speedd", platform, cp.carVin)
+    # No VIN, addresses or firmware bytes in the public state or filenames.
+    versions = sorted((int(f.address), int(f.subAddress), bytes(f.fwVersion).hex()) for f in cp.carFw)
+    firmware = hashlib.sha256(repr(versions).encode()).hexdigest()
+    vin = cp.carVin
   sm = messaging.SubMaster(['carState', 'deviceState'], poll='carState')
   sock = messaging.sub_sock('can')
   pm = messaging.PubMaster(['speedStateSP'])
@@ -222,17 +254,14 @@ def main():
       time.sleep(.02)
   if step is None:
     return
-  if cache:
-    cache = cache.with_name(f"{cache.stem}-{'mph' if step > 1 else 'kph'}.json")
-  learner = Learner(platform, str(drive), quantum=step)
-  if cache:
-    learner.restore(cache)
+  root = Path(Paths.comma_home() if PC else "/data") / "speedd"
+  learner, cache = open_session(root, platform, vin, firmware, step, drive)
   observer = Observer(learner, bus)
   publish = 0.
   requested = False
   last_read = -1.
   try:
-    while os.getppid() == parent and sm['deviceState'].started and sm['deviceState'].startedMonoTime == drive:
+    while not stopping and os.getppid() == parent and sm['deviceState'].started and sm['deviceState'].startedMonoTime == drive:
       sm.update(100)
       for event in messaging.drain_sock(sock):
         observer.receive(event)

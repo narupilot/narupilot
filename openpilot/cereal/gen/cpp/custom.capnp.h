@@ -4990,6 +4990,10 @@ public:
 
   inline float getReturnOffset() const;
 
+  inline bool getDefaultModel() const;
+
+  inline bool getTemporary() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -5078,6 +5082,12 @@ public:
 
   inline float getReturnOffset();
   inline void setReturnOffset(float value);
+
+  inline bool getDefaultModel();
+  inline void setDefaultModel(bool value);
+
+  inline bool getTemporary();
+  inline void setTemporary(bool value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -9980,6 +9990,34 @@ inline float SpeedStateSP::Builder::getReturnOffset() {
 inline void SpeedStateSP::Builder::setReturnOffset(float value) {
   _builder.setDataField<float>(
       ::capnp::bounded<9>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getDefaultModel() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getDefaultModel() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setDefaultModel(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getTemporary() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<272>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getTemporary() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<272>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setTemporary(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<272>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace

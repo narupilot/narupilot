@@ -13,8 +13,8 @@ software-update-ui@1.0.3
 jetlink@1.1.8
 mirror@1.0.16
 steering-delay@1.0.0
-opendbc-integration@1.0.3
-speed-source-selection@1.4.1
-hyundai-lead-display@1.0.4
-maneuver-linked-turn-signals@1.0.4
-driver-side@1.0.3
+opendbc-integration@1.0.4
+speed-source-selection@1.5.2
+hyundai-lead-display@1.0.5
+maneuver-linked-turn-signals@1.0.5
+driver-side@1.0.5
