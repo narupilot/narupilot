@@ -100,8 +100,10 @@ def test_ambiguous_ecu_and_platform_quarantine(tmp_path):
 def test_backup_corruption_recovery_and_privacy(tmp_path):
   learner, path = open_session(tmp_path, 'A', VIN_A, FW, 1., 1)
   assert path is not None
+  assert (learner.restore_status, learner.save_status, learner.identity_scope) == ('new', 'idle', 'vin')
   seed(learner)
   assert save_session(learner, path, 0., closing=True)
+  assert learner.save_status == 'saved'
   learner.trips.append('second')
   assert not save_session(learner, path, 10.)
   assert save_session(learner, path, 301.)
@@ -109,7 +111,40 @@ def test_backup_corruption_recovery_and_privacy(tmp_path):
   assert VIN_A not in text and '0102' not in text and '0304' not in text
   path.write_text('truncated')
   recovered, _ = open_session(tmp_path, 'A', VIN_A, FW, 1., 2)
-  assert recovered.trips == ['first'] and not recovered.qualified
+  assert recovered.trips == ['first'] and not recovered.qualified and recovered.restore_status == 'backup'
+  path.with_suffix('.bak').unlink()
+  invalid, _ = open_session(tmp_path, 'A', VIN_A, FW, 1., 3)
+  assert invalid.restore_status == 'invalid' and not invalid.trips
+
+
+def test_save_failure_is_reported_without_losing_previous_record(tmp_path, monkeypatch):
+  learner, path = open_session(tmp_path, 'A', VIN_A, FW, 1., 1)
+  assert path is not None
+  seed(learner)
+  assert save_session(learner, path, 0., closing=True)
+  def fail_replace(*args):
+    raise OSError('storage unavailable')
+  monkeypatch.setattr('openpilot.selfdrive.locationd.speed_data.session.os.replace', fail_replace)
+  assert not save_session(learner, path, 1., closing=True)
+  assert learner.save_status == 'failed'
+  restored, _ = open_session(tmp_path, 'A', VIN_A, FW, 1., 2)
+  assert restored.restore_status == 'restored' and restored.trips == ['first']
+
+
+def test_invalid_model_payload_uses_valid_backup(tmp_path):
+  from openpilot.selfdrive.locationd.speed_data.session import digest
+  for platform, firmware in [('ecu', FW), ('platform', [])]:
+    learner, path = open_session(tmp_path, platform, '', firmware, 1., 1)
+    assert path is not None
+    seed(learner)
+    assert save_session(learner, path, 0., closing=True)
+    assert save_session(learner, path, 1., closing=True)
+    envelope = json.loads(path.read_text())
+    envelope['record']['data']['bands'] = {'3': ['invalid']}
+    envelope['sha256'] = digest(envelope['record'])
+    path.write_text(json.dumps(envelope))
+    restored, restored_path = open_session(tmp_path, platform, '', firmware, 1., 2)
+    assert restored_path == path and restored.restore_status == 'backup' and restored.trips == ['first']
 
 
 def test_interrupted_replace_recovers_ecu_and_pending(tmp_path):

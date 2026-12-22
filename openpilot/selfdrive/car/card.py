@@ -22,6 +22,7 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car.helpers import convert_to_capnp
+from openpilot.selfdrive.car.narupilot_vin_diag import RedactVinLog, startup_summary
 from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import (EngagementMdpsSelector, is_hyundai_steering_angle_car,
                                                                        publish_steering_state, read_mdps_angle)
 
@@ -33,6 +34,8 @@ REPLAY = "REPLAY" in os.environ
 EventName = log.OnroadEvent.EventName
 
 # forward
+vin_log = RedactVinLog()
+carlog.addFilter(vin_log)
 carlog.addHandler(ForwardingHandler(cloudlog))
 
 
@@ -121,6 +124,7 @@ class Car:
 
       # continue onto next fingerprinting step in pandad
       self.params.put_bool("FirmwareQueryDone", True, block=True)
+      cloudlog.info({**startup_summary(self.CP, cached_params), **vin_log.stats})
     else:
       assert RI is not None
       self.CI, self.CP, self.CP_SP = CI, CI.CP, CI.CP_SP

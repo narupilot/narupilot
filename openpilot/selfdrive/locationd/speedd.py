@@ -34,6 +34,7 @@ class Observer:
     self.unit_at = -1.
     self.wheels: deque[tuple[float, float]] = deque(maxlen=160)
     self.consumed = -1.
+    self.last_model = 0
     self.offset = 0.
     self.last_speed: float | None = None
     self.last_display_time = -1.
@@ -107,7 +108,11 @@ class Observer:
       self.consumed = cluster[0]
     target = self.trip.display(now, x, raw)
     self.temp_target = None
-    if target is not None:
+    if target == 0. and x < 3:
+      self.temp_offset = -x
+      self.temp_target = 0.
+      self.temp_wheel = None
+    elif target is not None:
       self.temp_offset = self.limit(now, x, target, self.temp_time, self.temp_wheel, self.temp_offset)
       self.temp_time, self.temp_wheel = now, x
       self.temp_target = x+self.temp_offset
@@ -151,10 +156,47 @@ class Observer:
     if requested:
       state.active = True
       state.temporary = personal is None
-      state.clusterSpeed = self.transition(now, wheel, target)/3.6
+      if wheel < 3 and target == 0.:
+        self.last_speed = None
+      else:
+        state.clusterSpeed = self.transition(now, wheel, target)/3.6
     else:
       self.last_speed = None
     return raw_speed
+
+
+  def diagnostics(self, state, requested, fallback):
+    learner = self.learner
+    model = (1 if state.temporary else 2) if state.active else 0
+    state.clusterRequested = requested
+    state.displayModel = model
+    state.modelChange = 0 if model == self.last_model else self.last_model*3+model
+    self.last_model = model
+    wheel = self.last.get(self.pair[0])
+    state.wheelKph = wheel[2] if wheel and state.observed else -1.
+    state.observedKph = state.rawCode*learner.quantum if state.observed else -1.
+    state.speedBand = int(state.wheelKph//10) if state.wheelKph >= 0 else 255
+    state.temporaryKph = self.temp_target if self.temp_target is not None else -1.
+    state.candidateKph = learner.prediction if learner.prediction is not None else -1.
+    state.approvedKph = learner.output if learner.output is not None else -1.
+    state.displayKph = state.clusterSpeed*3.6 if state.active else fallback
+    state.decisionMask = learner.reason
+    state.approvedBands = sum(1 << i for i, b in learner.bands.items() if b.active is not None)
+    state.pendingBands = sum(1 << i for i, b in learner.bands.items() if b.saved is not None)
+    state.identityScope = {'vin': 1, 'ecu': 2, 'platform': 3}.get(learner.identity_scope, 0)
+    state.restoreStatus = {'restored': 1, 'backup': 2, 'provisional': 3, 'invalid': 4}.get(learner.restore_status, 0)
+    state.saveStatus = {'saved': 1, 'failed': 2}.get(learner.save_status, 0)
+    band = learner.bands.get(learner.band)
+    if band is not None:
+      evidence = band.live if band.saved is not None else band.test
+      state.trainingSamples = min(2**32-1, band.count+len(band.rows))
+      state.validationSamples = evidence.n
+      state.transitionSamples = evidence.edges
+      state.validationMatch = 1-evidence.misses/evidence.n if evidence.n else -1.
+      state.convergenceKph = evidence.delta
+      state.validationMae = evidence.total*learner.quantum/evidence.n if evidence.n else -1.
+      state.rejectionMask = band.last_rejection
+      state.healthErrors = sum(e for e, _ in band.health)
 
 
 def main():
@@ -255,6 +297,7 @@ def main():
       state.maxError = learner.worst * learner.quantum
       state.trips = len(learner.trips)
       state.shifted = learner.shifted
+      observer.diagnostics(state, requested, sm['carState'].vEgo*3.6)
       pm.send('speedStateSP', msg)
       if cache:
         save_session(learner, cache, now)

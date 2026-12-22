@@ -22,7 +22,7 @@ class TripCorrection:
 
   def valid(self, t, wheel, raw):
     return (all(math.isfinite(v) for v in (t, wheel, raw)) and t >= 0 and
-            3 <= wheel <= 255 and 0 <= raw <= 255 and
+            0 <= wheel <= 255 and 0 <= raw <= 255 and
             not (self.q == 1. and raw >= 255) and abs(wheel-raw) < 15 and
             abs(raw/self.q - round(raw/self.q)) < 1e-5)
 
@@ -32,12 +32,13 @@ class TripCorrection:
       return
     if self.rows:
       dt = t-self.rows[-1][0]
-      if not 0 < dt <= .25:
+      # Keep low-speed samples out of the established moving-speed fit.
+      if not 0 < dt <= .25 or (wheel < 3) != (self.rows[-1][1] < 3):
         self.reset()
       elif dt < .045:
         return
     self.rows.append((t, wheel, raw))
-    if len(self.rows) >= 10 and (self.attempt_time < 0 or t-self.attempt_time >= .4):
+    if wheel >= 3 and len(self.rows) >= 10 and (self.attempt_time < 0 or t-self.attempt_time >= .4):
       self.attempt_time = t
       self.fit(t)
     # Retain the last successful fit briefly while fresh observations continue.
@@ -80,6 +81,15 @@ class TripCorrection:
     speeds = [x for _, x, _ in self.rows]
     if not min(speeds)-self.q <= wheel <= max(speeds)+self.q:
       return None
+    if wheel < 3:
+      # The cluster commonly holds zero during creep and near a stop. A
+      # sub-0.5 km/h wheel reading alone is insufficient evidence of motion.
+      if raw == 0 or wheel <= .5:
+        return 0.
+      if abs(raw-wheel) > 1.5*self.q:
+        return None
+      target = wheel+self.offset
+      return min(255., raw+.49*self.q, max(0., raw-.49*self.q, target))
     target = wheel+self.offset
     if not (0 <= target <= 255 and abs(target-raw) <= 1.5*self.q and
             (self.q != 1. or target < 254.5)):
