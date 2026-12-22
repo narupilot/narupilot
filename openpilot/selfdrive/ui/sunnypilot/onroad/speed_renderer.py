@@ -28,7 +28,7 @@ class SpeedRenderer:
     self.v_ego_cluster_seen = self.v_ego_cluster_seen or v_ego_cluster != 0.0
     v_ego = v_ego_cluster if self.v_ego_cluster_seen and not ui_state.true_v_ego_ui else car_state.vEgo
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
-    self.speed = max(0.0, v_ego * speed_conversion)
+    self.speed = max(0.0, ui_state.display_speed(v_ego) * speed_conversion)
 
   def render(self, rect: rl.Rectangle) -> None:
     if ui_state.hide_v_ego_ui:
