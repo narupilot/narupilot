@@ -14,12 +14,12 @@ def event(t, *frames):
   return SimpleNamespace(logMonoTime=int(t*1e9), valid=True, can=frames)
 
 
-def test_expanded_display_still_requires_qualified_personal_model():
+def test_signal_support_does_not_grant_personal_approval():
   for platform in ("HONDA_ACCORD", "HONDA_CIVIC_BOSCH", "HONDA_CIVIC_2022", "HONDA_CRV_5G", "HYUNDAI_SONATA",
                    "RIVIAN_R1", "VOLKSWAGEN_GOLF_MK7", "HYUNDAI_IONIQ_5", "HYUNDAI_IONIQ_6", "KIA_EV6", "GENESIS_GV60_EV_1ST_GEN"):
     assert supported(platform)
     learner = Learner(platform, 'first')
-    assert not learner.qualified and learner.display(40., 41.) is None
+    assert not learner.qualified and learner.output is None
   for platform in ("KIA_SORENTO", "TOYOTA_RAV4_TSS2", "UNKNOWN"):
     assert not supported(platform)
 
@@ -70,17 +70,6 @@ def test_sonata_unit_timeout_and_slow_cluster():
   assert obs.sample(1.34, True, True) == (None, None)
   obs.receive(event(1.35, frame(0, 1265, "00000000")))
   assert not obs.last
-
-
-def test_priors_are_unit_specific_and_cannot_grant_display():
-  for platform in ("HONDA_CIVIC_BOSCH", "RIVIAN_R1"):
-    assert not Learner(platform, "metric").models
-    learner = Learner(platform, "imperial", quantum=1.609344)
-    assert learner.models and learner.previous is None
-    curve = next(iter(learner.models.values()))
-    assert curve.forward(curve.wheel[0] - .1) is None
-    assert curve.forward(curve.wheel[-1] + .1) is None
-    assert learner.display(curve.wheel[0], curve.cluster[0]) is None
 
 
 def test_canfd_profile_and_actual_bus_must_both_match():

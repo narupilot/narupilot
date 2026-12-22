@@ -138,23 +138,10 @@ def main():
   with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
     for platform, _i, result in pool.map(fetch, jobs):
       results.setdefault(platform, []).append(result)
-  priors = {}
-  for platform, rows in results.items():
-    data = [row.pop("_xy", None) for row in rows]
-    usable = [x for x in data if x is not None]
-    if len(usable) < 3:
-      continue
-    train, heldout = usable[:-1], usable[-1]
-    offset = float(np.median([np.median(x[:, 1]-x[:, 0]) for x in train]))
-    x, y = heldout.T
-    priors[platform] = {"train_devices": len(train), "heldout_samples": len(x),
-                        "train_range_kph": [round(float(min(x[:, 0].min() for x in train)), 2),
-                                            round(float(max(x[:, 0].max() for x in train)), 2)],
-                        "heldout_range_kph": [round(float(x.min()), 2), round(float(x.max()), 2)],
-                        "offset_kph": round(offset, 3), "baseline_mae": round(float(np.mean(abs(x-y))), 3),
-                        "prior_mae": round(float(np.mean(abs(x+offset-y))), 3), "approved": False}
-  Path(a.output).write_text(json.dumps({"devices": results, "priors": priors}, indent=2) + "\n")
-  print(json.dumps(priors, indent=2))
+  for rows in results.values():
+    for row in rows:
+      row.pop("_xy", None)
+  Path(a.output).write_text(json.dumps({"devices": results}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

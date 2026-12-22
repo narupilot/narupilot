@@ -1,6 +1,5 @@
 """Optional read-only CAN observer. No control subscribers or actuator messages."""
 from collections import deque
-import hashlib
 import math
 import os
 import signal
@@ -11,7 +10,7 @@ from opendbc.narupilot.cluster import HONDA, HYUNDAI_CAN, HYUNDAI_FD, MQB, RIVIA
 from opendbc.narupilot.speed import decode as decode
 from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
-from openpilot.selfdrive.locationd.speed_data.session import cache_path as cache_path, open_session
+from openpilot.selfdrive.locationd.speed_data.session import open_session, save_session
 from openpilot.selfdrive.locationd.speed_data.temporary import TripCorrection
 
 
@@ -33,24 +32,28 @@ class Observer:
     self.pair = (self.layout.wheel, self.layout.cluster)
     self.cluster_bus = 1 if self.layout == RIVIAN else bus
     self.unit_at = -1.
-    self.wheels: deque[tuple[float, float]] = deque(maxlen=20)
+    self.wheels: deque[tuple[float, float]] = deque(maxlen=160)
     self.consumed = -1.
     self.offset = 0.
-    self.trip_transition = False
     self.last_speed: float | None = None
     self.last_display_time = -1.
-    self.last_bands: set[int] = set()
-    self.last_default: set[int] = set()
-    self.return_band: int | None = None
-    self.return_anchor = 0.
+    self.temp_target: float | None = None
+    self.temp_time = -1.
+    self.temp_wheel = None
+    self.temp_offset = 0.
     self.last: dict[int, tuple[float, int, float]] = {}
 
   def invalidate(self):
     self.unit_at = -1.
     self.wheels.clear()
     self.last.clear()
+    self.reset_estimates()
+
+  def reset_estimates(self):
     self.learner.interrupt()
     self.trip.reset()
+    self.temp_wheel = self.temp_target = self.last_speed = None
+    self.temp_offset = self.offset = 0.
 
   def receive(self, event):
     if not event.valid:
@@ -90,104 +93,67 @@ class Observer:
     if (not valid or not wheel or not cluster or not 0 <= now-wheel[0] < .08
         or not 0 <= now-cluster[0] < self.layout.max_age
         or (self.layout == HYUNDAI_CAN and not 0 <= now-self.unit_at < .15)):
-      self.trip.reset()
-      self.learner.interrupt()
+      self.reset_estimates()
       return None, None
     x, y = wheel[2], int(cluster[2])
-    # A 10 Hz cluster sample can span several 20 Hz display ticks.
-    if cluster[0] > self.consumed:
-      nearest = min(self.wheels, key=lambda item: abs(item[0]-cluster[0]), default=(wheel[0], x))
-      if abs(nearest[0]-cluster[0]) <= .03:
-        self.learner.observe(cluster[0], nearest[1], y*self.learner.quantum)
-        self.trip.observe(cluster[0], nearest[1], y*self.learner.quantum)
-        self.consumed = cluster[0]
-    # Display uses the current wheel sample, never the historical alignment buffer.
-    display = self.learner.display(x, y*self.learner.quantum) if requested else None
-    return y, display
+    raw = y*self.learner.quantum
+    fresh = cluster[0] > self.consumed
+    if fresh:
+      nearest = next((row for row in reversed(self.wheels) if row[0] <= cluster[0]), (wheel[0], x))
+      if not 0 <= cluster[0]-nearest[0] <= .03:
+        self.reset_estimates()
+        return y, None
+      self.trip.observe(cluster[0], nearest[1], raw)
+      self.consumed = cluster[0]
+    target = self.trip.display(now, x, raw)
+    self.temp_target = None
+    if target is not None:
+      self.temp_offset = self.limit(now, x, target, self.temp_time, self.temp_wheel, self.temp_offset)
+      self.temp_time, self.temp_wheel = now, x
+      self.temp_target = x+self.temp_offset
+    else:
+      self.temp_wheel = None
+    if fresh:
+      self.learner.observe(cluster[0], nearest[1], raw, self.temp_target, [row for row in self.wheels if row[0] <= cluster[0]] or None)
+    return y, self.learner.output if requested else None
 
-  def transition(self, now, wheel, target):
-    # Change only the display offset. While moving, never remove more
-    # correction against the direction of travel than the speed change.
-    previous = self.last_speed
-    dt = now-self.last_display_time
-    self.last_speed, self.last_display_time = wheel, now
-    if previous is None or not 0 <= dt < .15:
-      self.offset = 0.
-      return wheel
+  @staticmethod
+  def limit(now, wheel, target, last_time, previous, offset):
+    dt = now-last_time
+    if previous is None or not 0 <= dt < .25:
+      return target-wheel
     step = wheel-previous
     rate = max(.9*abs(step), 2.*dt)
-    change = min(rate, max(-rate, target-wheel-self.offset))
+    change = min(rate, max(-rate, target-wheel-offset))
     if step and change*step < 0:
       change = math.copysign(min(abs(change), .9*abs(step)), change)
-    self.offset += change
+    return offset+change
+
+  def transition(self, now, wheel, target):
+    self.offset = self.limit(now, wheel, target, self.last_display_time, self.last_speed, self.offset)
+    self.last_speed, self.last_display_time = wheel, now
     return wheel+self.offset
 
   def update_display(self, state, now, valid, identified, requested, fallback=None):
-    # Learn even with Wheel Sensors selected. Training seeds alone cannot authorize display.
-    raw_speed, available = self.sample(now, valid, identified)
+    # Identity scopes storage only. Every model must qualify on current data.
+    raw_speed, personal = self.sample(now, valid, True)
     state.observed = raw_speed is not None
-    state.ready = identified and self.learner.ready
-    state.partial = identified and self.learner.qualified and not state.ready
-    state.returnOffset = 0.
-    base = self.last[self.pair[0]][2] if raw_speed is not None and fallback is None else fallback
-    default = self.learner.default_curve
-    state.defaultModel = bool(identified and default and not self.learner.qualified)
-    bands = self.learner.approved.copy()
-    default_bands = set(range(int(default.wheel[0])+5, int(default.wheel[-1]), 10)) if default else set()
-    bands.update(default_bands)
-    was_trip = self.trip_transition
-    self.trip_transition = False
-    state.temporary = False
-    if raw_speed is None or base is None or not math.isfinite(base) or not 0 <= base <= 255:
-      self.last_speed = self.return_band = None
-      self.offset = 0.
-      available = None
+    state.defaultModel = state.partial = False
+    state.returnOffset = state.clusterSpeed = 0.
+    state.validated = state.ready = state.temporary = state.active = False
+    target = personal if personal is not None else self.temp_target
+    if (target is None or raw_speed is None or not supported(self.learner.platform)
+        or not 0 <= target <= 255 or (fallback is not None and not 0 <= fallback <= 255)):
+      self.last_speed = None
+      return raw_speed
+    wheel = self.last[self.pair[0]][2]
+    state.validated = state.ready = personal is not None
+    if requested:
+      state.active = True
+      state.temporary = personal is None
+      state.clusterSpeed = self.transition(now, wheel, target)/3.6
     else:
-      c = int(base//10)*10+5
-      raw = raw_speed*self.learner.quantum
-      if available is not None:
-        # Use the same axis as the unmodified UI fallback (filtered vEgo).
-        available = self.learner.display(base, raw)
-      if (requested and available is None and supported(self.learner.platform) and
-          self.learner.reasons.get(c) not in ("accuracy", "convergence", "drift") and
-          c not in bands and c not in self.learner.quarantined and c not in self.last_bands and self.return_band is None):
-        available = self.trip.display(now, base, raw)
-        state.temporary = available is not None
-        self.trip_transition = state.temporary
-      if not requested:
-        self.last_speed = self.return_band = None
-        self.offset = 0.
-      elif available is not None:
-        self.return_band = None
-        if self.last_speed is None and c in self.last_bands:
-          self.offset = available-base
-          self.last_speed, self.last_display_time = base, now
-        available = self.transition(now, base, available)
-      else:
-        # Decay only the previous visual offset on a statistical withdrawal
-        # within the SAME band. Never query a revoked model for a new target.
-        if c in self.last_bands:
-          self.return_anchor = self.offset
-        if (was_trip and self.offset and 3 <= base <= 255 and 0 <= raw < 255
-            and abs(base+self.offset-raw) <= 1.5*self.learner.quantum):
-          self.transition(now, base, base)
-          self.trip_transition = bool(self.offset)
-          state.returnOffset = self.offset/3.6
-        elif (c not in bands and (c in self.last_bands or c == self.return_band)
-            and (self.learner.reasons.get(c) in ("convergence", "accuracy") or c in self.last_default or c == self.return_band)
-            and self.offset and abs(base+self.return_anchor-raw) <= 1.5*self.learner.quantum):
-          self.transition(now, base, base)
-          state.returnOffset = self.offset/3.6
-          self.return_band = c
-        else:
-          self.offset = 0.
-          self.return_band = None
-          self.last_speed, self.last_display_time = base, now
-    self.last_default = default_bands
-    self.last_bands = bands
-    state.validated = available is not None and not state.temporary
-    state.active = requested and available is not None
-    state.clusterSpeed = available / 3.6 if requested and available is not None else 0.
+      self.last_speed = None
     return raw_speed
 
 
@@ -230,7 +196,6 @@ def main():
         return
     # No VIN, addresses or firmware bytes in the public state or filenames.
     versions = sorted((int(f.address), int(f.subAddress), bytes(f.fwVersion).hex()) for f in cp.carFw)
-    firmware = hashlib.sha256(repr(versions).encode()).hexdigest()
     vin = cp.carVin
   sm = messaging.SubMaster(['carState', 'deviceState'], poll='carState')
   sock = messaging.sub_sock('can')
@@ -255,7 +220,7 @@ def main():
   if step is None:
     return
   root = Path(Paths.comma_home() if PC else "/data") / "speedd"
-  learner, cache = open_session(root, platform, vin, firmware, step, drive)
+  learner, cache = open_session(root, platform, vin, versions, step, drive)
   observer = Observer(learner, bus)
   publish = 0.
   requested = False
@@ -278,8 +243,6 @@ def main():
       msg = messaging.new_message('speedStateSP', valid=True)
       state = msg.speedStateSP
       state.platform = platform
-      # The UI can record a preference without a VIN. Never persist or apply
-      # personalized data without the vehicle-specific cache identity.
       state.supported = supported(platform)
       raw_speed = observer.update_display(state, now, valid, cache is not None, requested, sm['carState'].vEgo*3.6)
       state.rawByte = (raw_speed or 0) if layout != MQB else 0
@@ -294,10 +257,10 @@ def main():
       state.shifted = learner.shifted
       pm.send('speedStateSP', msg)
       if cache:
-        learner.save(cache, now)
+        save_session(learner, cache, now)
   finally:
     if cache:
-      learner.save(cache, time.monotonic(), closing=True)
+      save_session(learner, cache, time.monotonic(), closing=True)
 
 
 if __name__ == '__main__':

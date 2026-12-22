@@ -153,46 +153,47 @@ class TestMiciSpeedSource(unittest.TestCase):
       state.partial = True
       state.observed = False
       widget._refresh()
-      assert widget.get_value() == "Instrument Cluster (Partial)"
+      assert widget.get_value() == "Instrument Cluster (Learning)"
       state.ready = True
       widget._refresh()
       assert widget.get_value() == "Instrument Cluster (Ready)"
       state.defaultModel = True
       widget._refresh()
-      assert widget.get_value() == "Instrument Cluster (Default)"
+      assert widget.get_value() == "Instrument Cluster (Ready)"
       assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
       state.validated = state.observed = state.active = True
       assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
+      state.validated = False
+      state.temporary = True
+      assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
       state.observed = False
-      widget._refresh()
-      assert widget.get_value() == "Instrument Cluster (Default)"
       assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
-      state.ready = state.partial = state.defaultModel = False
+      state.ready = False
       widget._refresh()
       assert widget.get_value() == "Instrument Cluster (Learning)"
       self.sm.valid["speedStateSP"] = False
       widget._refresh()
-      assert widget.get_value() == "Instrument Cluster (Unavailable)"
+      assert widget.get_value() == "Instrument Cluster (Learning)"
       self.sm["carControl"].latActive = True
       widget._select("Wheel Sensors")
       self.params.put.assert_called_once()
 
-  def test_default_availability_is_separate_from_applied_and_preference(self):
+  def test_ready_is_independent_of_applied_and_preference(self):
     state = self.sm["speedStateSP"]
     state.defaultModel = True
     state.ready = True
     self.params.get.return_value = 1
-    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Default)"
+    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Ready)"
     assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
     state.active = state.validated = True
     assert "Applied: Instrument Cluster" in vehicle.speed_source_status()
     state.observed = False
     assert "Applied: Wheel Sensors" in vehicle.speed_source_status()
     state.supported = False
-    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Unavailable)"
+    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Learning)"
     state.supported = True
     self.sm.valid["speedStateSP"] = False
-    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Unavailable)"
+    assert vehicle.speed_source_choices()[1][0] == "Instrument Cluster (Learning)"
     self.params.put.assert_not_called()
 
   def test_default_and_cluster_preference_survive_manager_restart(self):
@@ -226,8 +227,7 @@ def check_speed_catalog_and_language_restart(tmp_path):
   catalog = Path(str(TRANSLATIONS_DIR))
   expected = {
     "Speed Source": "속도 소스", "Wheel Sensors": "휠 센서", "Instrument Cluster": "계기판",
-    "Instrument Cluster (Default)": "계기판 (기본)", "Instrument Cluster (Learning)": "계기판 (학습 중)", "Instrument Cluster (Partial)": "계기판 (부분 적용)",
-    "Instrument Cluster (Ready)": "계기판 (준비됨)", "Instrument Cluster (Unavailable)": "계기판 (확인 불가)",
+    "Instrument Cluster (Learning)": "계기판 (학습 중)", "Instrument Cluster (Ready)": "계기판 (준비 완료)",
     "Selected: {}\nApplied: {}": "선택: {}\n적용: {}", "Unavailable": "확인 불가",
     "Start vehicle to identify": "차량 시동 후 확인", "Vehicle not supported": "지원하지 않는 차량",
     "Speed source status unavailable": "속도 소스 상태 확인 불가", "Disengage control to change": "제어 해제 후 변경 가능",
