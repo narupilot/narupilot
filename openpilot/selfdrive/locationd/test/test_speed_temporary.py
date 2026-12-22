@@ -1,7 +1,7 @@
 import math
+import unittest
 
 import numpy as np
-import pytest
 
 from openpilot.selfdrive.locationd.speed_data.temporary import TripCorrection
 
@@ -40,17 +40,19 @@ def test_failed_fit_expires_to_last_five_median(monkeypatch):
   assert model.display(9., 40., 45.) is None
 
 
-@pytest.mark.parametrize('t,wheel,raw', [
-  (float('nan'), 40., 43.), (1., float('inf'), 43.), (1., 40., float('nan')),
-  (1., -1., 43.), (1., 256., 254.), (1., 40., 255.), (1., 40., 43.2),
-  (1., 40., 60.), (-1., 40., 43.),
-])
-def test_invalid_observation_clears_state(t, wheel, raw):
-  model = TripCorrection(1.)
-  model.observe(.9, 40., 43.)
-  model.observe(t, wheel, raw)
-  assert not model.rows and model.offset is None
-  assert model.display(1., 40., 43.) is None
+class TestInvalidObservation(unittest.TestCase):
+  def test_invalid_observation_clears_state(self):
+    for t, wheel, raw in [
+      (float('nan'), 40., 43.), (1., float('inf'), 43.), (1., 40., float('nan')),
+      (1., -1., 43.), (1., 256., 254.), (1., 40., 255.), (1., 40., 43.2),
+      (1., 40., 60.), (-1., 40., 43.),
+    ]:
+      with self.subTest(t=t, wheel=wheel, raw=raw):
+        model = TripCorrection(1.)
+        model.observe(.9, 40., 43.)
+        model.observe(t, wheel, raw)
+        assert not model.rows and model.offset is None
+        assert model.display(1., 40., 43.) is None
 
 
 def test_gap_and_time_reversal_reset():
@@ -64,7 +66,7 @@ def test_gap_and_time_reversal_reset():
 
 def test_invalid_quantum_and_display():
   for q in (0., -1., math.inf, math.nan):
-    with pytest.raises(ValueError):
+    with np.testing.assert_raises(ValueError):
       TripCorrection(q)
   model = TripCorrection(1.)
   model.observe(1., 40., 43.)

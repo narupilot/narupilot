@@ -1,6 +1,6 @@
-From e13d15b236bf036187c4d3d94a3fa629d5357605 Mon Sep 17 00:00:00 2001
+From 9c4f28de149a8b2b09bcd470e5476ef7191fbb5f Mon Sep 17 00:00:00 2001
 From: dltkddnr04 <37734227+dltkddnr04@users.noreply.github.com>
-Date: Tue, 22 Dec 2026 11:34:54 +0900
+Date: Tue, 22 Dec 2026 11:39:23 +0900
 Subject: [PATCH] narupilot speed-source-selection@1.6.0
 
 ---
@@ -30,7 +30,7 @@ Subject: [PATCH] narupilot speed-source-selection@1.6.0
  .../locationd/test/test_speed_cruise.py       | 171 +++++++
  .../locationd/test/test_speed_layouts.py      | 135 ++++++
  .../locationd/test/test_speed_session.py      | 210 +++++++++
- .../locationd/test/test_speed_temporary.py    |  74 ++++
+ .../locationd/test/test_speed_temporary.py    |  76 ++++
  .../locationd/test/test_speed_timeseries.py   |  44 ++
  .../selfdrive/locationd/test/test_speedd.py   |  64 +++
  .../ui/mici/layouts/settings/vehicle.py       | 113 ++++-
@@ -46,7 +46,7 @@ Subject: [PATCH] narupilot speed-source-selection@1.6.0
  openpilot/selfdrive/ui/ui_state.py            |  17 +
  openpilot/system/manager/manager.py           |  15 +
  openpilot/system/ui/lib/application.py        |   2 +-
- 42 files changed, 3717 insertions(+), 10 deletions(-)
+ 42 files changed, 3719 insertions(+), 10 deletions(-)
  create mode 100644 openpilot/selfdrive/assets/fonts/.gitattributes
  create mode 100644 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Speed.LICENSE
  create mode 100644 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Speed.otf
@@ -4034,14 +4034,14 @@ index 0000000000000000000000000000000000000000..9c3f009d1a024fce39831689dd244858
 +  assert again == new_path and restored.trips == ['later'] and not restored.qualified
 diff --git a/openpilot/selfdrive/locationd/test/test_speed_temporary.py b/openpilot/selfdrive/locationd/test/test_speed_temporary.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd63bbb7e8662f1c487bbe50f7e90e1675ea8fb4
+index 0000000000000000000000000000000000000000..61a4ea761b63c8a2dd502332de0da8fef47d6b19
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/test/test_speed_temporary.py
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,76 @@
 +import math
++import unittest
 +
 +import numpy as np
-+import pytest
 +
 +from openpilot.selfdrive.locationd.speed_data.temporary import TripCorrection
 +
@@ -4080,17 +4080,19 @@ index 0000000000000000000000000000000000000000..cd63bbb7e8662f1c487bbe50f7e90e16
 +  assert model.display(9., 40., 45.) is None
 +
 +
-+@pytest.mark.parametrize('t,wheel,raw', [
-+  (float('nan'), 40., 43.), (1., float('inf'), 43.), (1., 40., float('nan')),
-+  (1., -1., 43.), (1., 256., 254.), (1., 40., 255.), (1., 40., 43.2),
-+  (1., 40., 60.), (-1., 40., 43.),
-+])
-+def test_invalid_observation_clears_state(t, wheel, raw):
-+  model = TripCorrection(1.)
-+  model.observe(.9, 40., 43.)
-+  model.observe(t, wheel, raw)
-+  assert not model.rows and model.offset is None
-+  assert model.display(1., 40., 43.) is None
++class TestInvalidObservation(unittest.TestCase):
++  def test_invalid_observation_clears_state(self):
++    for t, wheel, raw in [
++      (float('nan'), 40., 43.), (1., float('inf'), 43.), (1., 40., float('nan')),
++      (1., -1., 43.), (1., 256., 254.), (1., 40., 255.), (1., 40., 43.2),
++      (1., 40., 60.), (-1., 40., 43.),
++    ]:
++      with self.subTest(t=t, wheel=wheel, raw=raw):
++        model = TripCorrection(1.)
++        model.observe(.9, 40., 43.)
++        model.observe(t, wheel, raw)
++        assert not model.rows and model.offset is None
++        assert model.display(1., 40., 43.) is None
 +
 +
 +def test_gap_and_time_reversal_reset():
@@ -4104,7 +4106,7 @@ index 0000000000000000000000000000000000000000..cd63bbb7e8662f1c487bbe50f7e90e16
 +
 +def test_invalid_quantum_and_display():
 +  for q in (0., -1., math.inf, math.nan):
-+    with pytest.raises(ValueError):
++    with np.testing.assert_raises(ValueError):
 +      TripCorrection(q)
 +  model = TripCorrection(1.)
 +  model.observe(1., 40., 43.)

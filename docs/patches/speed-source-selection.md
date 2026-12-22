@@ -511,5 +511,5 @@ speedStateSP가 있는 15건 434,100개 중 4,280개인 한 건을 빼면 기존
 ### 실제 패치 파일
 
 - [`1.6.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.6.0.patch)
-- SHA-256 `8ad91cfaf00873c3a618c7db06fc8f8089f392aface8e37392f0e721ebdddf11`
-- 원본 커밋 `e13d15b236bf036187c4d3d94a3fa629d5357605`
+- SHA-256 `3f2fafc27395f3801e82b5b52bb4797954a026ba665ea4e935c6cc6b1b902568`
+- 원본 커밋 `9c4f28de149a8b2b09bcd470e5476ef7191fbb5f`
