@@ -74,3 +74,30 @@ def test_invalid_quantum_and_display():
   assert model.display(1.3, 40., 43.) is None
   assert model.display(1., 40., 43.2) is None
   assert model.display(1., 40., 50.) is None
+
+
+def test_low_speed_stop_and_creep():
+  model = TripCorrection(1.)
+  model.observe(0., 0., 0.)
+  assert model.display(0., 0., 0.) == 0.
+  model.observe(.1, .2, 1.)
+  assert model.display(.1, .2, 1.) == 0.
+  model.observe(.2, 2., 0.)
+  assert model.display(.2, 2., 0.) == 0.
+  model.observe(.3, 1.8, 2.)
+  shown = model.display(.3, 1.8, 2.)
+  assert shown is not None and 1.51 <= shown <= 2.49
+  model.observe(.4, .1, 0.)
+  assert model.display(.4, .1, 0.) == 0.
+  assert model.display(.7, .1, 0.) is None
+
+
+def test_low_speed_does_not_change_moving_fit():
+  model = TripCorrection(1.)
+  model.observe(0., 2.9, 3.)
+  model.observe(.1, 3., 4.)
+  assert len(model.rows) == 1
+  assert model.display(.1, 3., 4.) == 4.
+  model.observe(.2, 2.9, 3.)
+  assert len(model.rows) == 1
+  assert model.display(.2, 2.9, 3.) == 3.

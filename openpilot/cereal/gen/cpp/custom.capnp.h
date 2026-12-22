@@ -887,7 +887,7 @@ struct SpeedStateSP {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 5, 1)
+    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 13, 1)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -4994,6 +4994,54 @@ public:
 
   inline bool getTemporary() const;
 
+  inline bool getClusterRequested() const;
+
+  inline  ::uint8_t getDisplayModel() const;
+
+  inline  ::uint8_t getSpeedBand() const;
+
+  inline  ::uint16_t getDecisionMask() const;
+
+  inline  ::uint32_t getApprovedBands() const;
+
+  inline  ::uint32_t getPendingBands() const;
+
+  inline  ::uint32_t getTrainingSamples() const;
+
+  inline  ::uint16_t getValidationSamples() const;
+
+  inline  ::uint16_t getTransitionSamples() const;
+
+  inline  ::uint8_t getIdentityScope() const;
+
+  inline  ::uint8_t getRestoreStatus() const;
+
+  inline  ::uint8_t getSaveStatus() const;
+
+  inline  ::uint8_t getModelChange() const;
+
+  inline float getWheelKph() const;
+
+  inline float getObservedKph() const;
+
+  inline float getTemporaryKph() const;
+
+  inline float getCandidateKph() const;
+
+  inline float getApprovedKph() const;
+
+  inline float getDisplayKph() const;
+
+  inline float getValidationMatch() const;
+
+  inline float getConvergenceKph() const;
+
+  inline  ::uint16_t getRejectionMask() const;
+
+  inline float getValidationMae() const;
+
+  inline  ::uint16_t getHealthErrors() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -5088,6 +5136,78 @@ public:
 
   inline bool getTemporary();
   inline void setTemporary(bool value);
+
+  inline bool getClusterRequested();
+  inline void setClusterRequested(bool value);
+
+  inline  ::uint8_t getDisplayModel();
+  inline void setDisplayModel( ::uint8_t value);
+
+  inline  ::uint8_t getSpeedBand();
+  inline void setSpeedBand( ::uint8_t value);
+
+  inline  ::uint16_t getDecisionMask();
+  inline void setDecisionMask( ::uint16_t value);
+
+  inline  ::uint32_t getApprovedBands();
+  inline void setApprovedBands( ::uint32_t value);
+
+  inline  ::uint32_t getPendingBands();
+  inline void setPendingBands( ::uint32_t value);
+
+  inline  ::uint32_t getTrainingSamples();
+  inline void setTrainingSamples( ::uint32_t value);
+
+  inline  ::uint16_t getValidationSamples();
+  inline void setValidationSamples( ::uint16_t value);
+
+  inline  ::uint16_t getTransitionSamples();
+  inline void setTransitionSamples( ::uint16_t value);
+
+  inline  ::uint8_t getIdentityScope();
+  inline void setIdentityScope( ::uint8_t value);
+
+  inline  ::uint8_t getRestoreStatus();
+  inline void setRestoreStatus( ::uint8_t value);
+
+  inline  ::uint8_t getSaveStatus();
+  inline void setSaveStatus( ::uint8_t value);
+
+  inline  ::uint8_t getModelChange();
+  inline void setModelChange( ::uint8_t value);
+
+  inline float getWheelKph();
+  inline void setWheelKph(float value);
+
+  inline float getObservedKph();
+  inline void setObservedKph(float value);
+
+  inline float getTemporaryKph();
+  inline void setTemporaryKph(float value);
+
+  inline float getCandidateKph();
+  inline void setCandidateKph(float value);
+
+  inline float getApprovedKph();
+  inline void setApprovedKph(float value);
+
+  inline float getDisplayKph();
+  inline void setDisplayKph(float value);
+
+  inline float getValidationMatch();
+  inline void setValidationMatch(float value);
+
+  inline float getConvergenceKph();
+  inline void setConvergenceKph(float value);
+
+  inline  ::uint16_t getRejectionMask();
+  inline void setRejectionMask( ::uint16_t value);
+
+  inline float getValidationMae();
+  inline void setValidationMae(float value);
+
+  inline  ::uint16_t getHealthErrors();
+  inline void setHealthErrors( ::uint16_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -10018,6 +10138,342 @@ inline bool SpeedStateSP::Builder::getTemporary() {
 inline void SpeedStateSP::Builder::setTemporary(bool value) {
   _builder.setDataField<bool>(
       ::capnp::bounded<272>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getClusterRequested() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<273>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getClusterRequested() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<273>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setClusterRequested(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<273>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getDisplayModel() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<35>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getDisplayModel() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<35>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setDisplayModel( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<35>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getSpeedBand() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<40>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getSpeedBand() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<40>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setSpeedBand( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<40>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getDecisionMask() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getDecisionMask() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setDecisionMask( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t SpeedStateSP::Reader::getApprovedBands() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t SpeedStateSP::Builder::getApprovedBands() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setApprovedBands( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t SpeedStateSP::Reader::getPendingBands() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t SpeedStateSP::Builder::getPendingBands() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setPendingBands( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t SpeedStateSP::Reader::getTrainingSamples() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t SpeedStateSP::Builder::getTrainingSamples() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setTrainingSamples( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getValidationSamples() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<28>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getValidationSamples() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<28>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setValidationSamples( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<28>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getTransitionSamples() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<29>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getTransitionSamples() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<29>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setTransitionSamples( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<29>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getIdentityScope() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<41>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getIdentityScope() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<41>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setIdentityScope( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<41>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getRestoreStatus() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<60>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getRestoreStatus() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<60>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setRestoreStatus( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<60>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getSaveStatus() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<61>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getSaveStatus() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<61>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setSaveStatus( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<61>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getModelChange() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<62>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getModelChange() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<62>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setModelChange( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<62>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getWheelKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<16>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getWheelKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<16>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setWheelKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<16>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getObservedKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<17>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getObservedKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<17>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setObservedKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<17>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getTemporaryKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<18>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getTemporaryKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<18>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setTemporaryKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<18>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getCandidateKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<19>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getCandidateKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<19>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setCandidateKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<19>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getApprovedKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<20>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getApprovedKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<20>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setApprovedKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<20>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getDisplayKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getDisplayKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setDisplayKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getValidationMatch() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<22>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getValidationMatch() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<22>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setValidationMatch(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<22>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getConvergenceKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<23>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getConvergenceKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<23>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setConvergenceKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<23>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getRejectionMask() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<48>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getRejectionMask() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<48>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setRejectionMask( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<48>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getValidationMae() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<25>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getValidationMae() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<25>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setValidationMae(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<25>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getHealthErrors() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<49>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getHealthErrors() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<49>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setHealthErrors( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<49>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace
