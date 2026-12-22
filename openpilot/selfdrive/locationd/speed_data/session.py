@@ -174,20 +174,26 @@ def _matching_ecu(root: Path, prefix: str, platform: str, step: float, ecu: dict
 
 def open_session(root: Path, platform: str, vin: str, firmware: list, step: float, drive: int) -> tuple[Learner, Path | None]:
   learner = Learner(platform, drive_id(drive), quantum=step)
+  learner.restore_status = 'new'
+  learner.save_status = 'idle'
   ecu = anchors(firmware)
   vin_path = cache_path(root, platform, vin)
   prefix = digest([platform, step])[:32]
   vin_hash = vin_path.stem if vin_path else None
   identity = {'scope': 'vin' if vin_hash else 'ecu' if len(ecu) >= MIN_ANCHORS else 'platform',
               'platform': platform, 'step': step, 'vin': vin_hash, 'anchors': ecu, 'pending': False}
+  learner.identity_scope = identity['scope']
   suffix = 'mph' if step == 1.609344 else 'kph' if step == 1. else f"q-{digest(step)[:12]}"
   matches = _matching_ecu(root, prefix, platform, step, ecu)
   if vin_path:
     assert vin_hash is not None
     path = vin_path.with_name(f"ts1-{vin_path.stem}-{suffix}.json")
-    records = (_read(path), _read(path.with_suffix('.bak')), _read(path.with_suffix('.pending'), path),
-               _read(path.with_suffix('.pending-bak'), path))
-    for record in records:
+    sources = ((path, 'restored'), (path.with_suffix('.bak'), 'backup'),
+               (path.with_suffix('.pending'), 'provisional'), (path.with_suffix('.pending-bak'), 'backup'))
+    for source, status in sources:
+      if source.exists() or source.is_symlink():
+        learner.restore_status = 'invalid'
+      record = _read(source, path)
       if not record:
         continue
       stored = record['identity']
@@ -195,31 +201,52 @@ def open_session(root: Path, platform: str, vin: str, firmware: list, step: floa
           and stored['step'] == step and compatible(stored['anchors'], ecu) and _restore(learner, record)):
         identity['pending'] = stored['pending']
         identity['anchors'] = stored['anchors']
+        learner.restore_status = 'provisional' if stored['pending'] and status == 'restored' else status
         learner._speed_session = (path, identity, -1e6, ecu)
         return learner, path
     # A unique ECU match can be associated with one VIN. Platform-only
     # snapshots are never promoted.
     if len(matches) == 1 and _claim(matches[0][0], vin_hash) and _restore(learner, matches[0][1]):
       identity['pending'] = True
+      learner.restore_status = 'provisional'
     learner._speed_session = (path, identity, -1e6, ecu)
     return learner, path
   if len(ecu) >= MIN_ANCHORS:
     usable = [(p, r) for p, r in matches if not p.with_suffix('.claim').exists()]
-    if len(usable) == 1 and _restore(learner, usable[0][1]):
+    if len(usable) == 1:
       path, record = usable[0]
-      identity['anchors'] = record['identity']['anchors']
-    else:
+      if not _restore(learner, record):
+        backup = _read(path.with_suffix('.bak'))
+        stored = backup['identity'] if backup else {}
+        if (backup and stored.get('scope') == 'ecu' and stored.get('platform') == platform and stored.get('step') == step
+            and compatible(stored['anchors'], ecu) and len(stored['anchors'].keys() & ecu.keys()) >= MIN_ANCHORS
+            and _restore(learner, backup)):
+          record = backup
+          learner.restore_status = 'backup'
+        else:
+          usable = []
+      if usable:
+        identity['anchors'] = record['identity']['anchors']
+        if learner.restore_status != 'backup':
+          learner.restore_status = 'restored' if _read(path) else 'backup'
+    if len(usable) != 1:
       # Ambiguous matches receive a separate record and cannot be reused
       # confidently on a subsequent drive.
       path = root / f"ecu-{prefix}-{secrets.token_hex(16)}.json"
+      if matches:
+        learner.restore_status = 'invalid'
   else:
     # This is a quarantine for observations with insufficient identity.
     # It is never eligible for VIN promotion.
     path = root / f"platform-{prefix}.json"
-    record = _load(path)
-    if (record and record['identity']['scope'] == 'platform' and record['identity']['platform'] == platform
-        and record['identity']['step'] == step and compatible(record['identity']['anchors'], ecu)):
-      _restore(learner, record)
+    for source, status in ((path, 'restored'), (path.with_suffix('.bak'), 'backup')):
+      if source.exists() or source.is_symlink():
+        learner.restore_status = 'invalid'
+      record = _read(source, path)
+      if (record and record['identity']['scope'] == 'platform' and record['identity']['platform'] == platform
+          and record['identity']['step'] == step and compatible(record['identity']['anchors'], ecu) and _restore(learner, record)):
+        learner.restore_status = status
+        break
   learner._speed_session = (path, identity, -1e6, ecu)
   return learner, path
 
@@ -227,6 +254,8 @@ def open_session(root: Path, platform: str, vin: str, firmware: list, step: floa
 def save_session(learner: Learner, path: Path | None, now: float, closing=False) -> bool:
   session = getattr(learner, '_speed_session', None)
   if path is None or session is None or path != session[0]:
+    if path is not None:
+      learner.save_status = 'failed'
     return False
   _, identity, written, observed = session
   if not closing and now-written < 300:
@@ -248,6 +277,7 @@ def save_session(learner: Learner, path: Path | None, now: float, closing=False)
     record = {'schema': SCHEMA, 'name': path.name, 'identity': identity, 'data': data}
     payload = json.dumps({'record': record, 'sha256': digest(record)}, sort_keys=True, allow_nan=False)
     if len(payload.encode()) > MAX_BYTES:
+      learner.save_status = 'failed'
       return False
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile('w', dir=target.parent, delete=False) as f:
@@ -255,13 +285,18 @@ def save_session(learner: Learner, path: Path | None, now: float, closing=False)
       f.write(payload)
       f.flush()
       os.fsync(f.fileno())
-    if _read(target):
+    # A backup may be the only usable record after recovery. Keep it until
+    # the recovered state has been written successfully.
+    recovering = learner.restore_status == 'backup' and written == -1e6
+    if _read(target) and not recovering:
       os.replace(target, target.with_suffix('.bak') if target.suffix == '.json' else target.with_suffix('.pending-bak'))
     os.replace(tmp, target)
     _sync_dir(target.parent)
     learner._speed_session = (path, identity, now, observed)
+    learner.save_status = 'saved'
     return True
   except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+    learner.save_status = 'failed'
     return False
   finally:
     if tmp:

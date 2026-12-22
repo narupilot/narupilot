@@ -1,5 +1,6 @@
 """Causal display learning. No controller feedback or platform-specific calibration."""
 from collections import deque
+from dataclasses import dataclass
 import math
 
 import numpy as np
@@ -17,6 +18,56 @@ def code(speed, q):
   return math.floor(speed/q+.5)
 
 
+# Independent refusal bits. A short, accurate but steady run is not evidence
+# of response at digit changes. Keep collecting rather than reset every 256.
+SAMPLES, EDGES, EXACT, MAE, MAXIMUM, RESPONSE, DRIFT, BASELINE, LATENCY = (1 << i for i in range(9))
+HISTORY, RANGE, SIGNAL, RECHECK, WITHDRAWN, TRAINING, NO_PAIR = (1 << i for i in range(9, 16))
+
+
+@dataclass
+class Evidence:
+  n: int = 0
+  misses: int = 0
+  total: int = 0
+  worst: int = 0
+  edges: int = 0
+  late: int = 0
+  baseline: int = 0
+  incumbent: int = 0
+  delta: float = 0.
+  lag: float = 0.
+  edge_time: float = 0.
+
+  def __len__(self):
+    return self.n
+
+  def add(self, err, edge, temp, inc, delta, dt):
+    self.n += 1
+    self.total += err
+    self.misses += int(err > 0)
+    self.worst = max(self.worst, err)
+    self.edges += int(edge)
+    self.late += int(edge and err > 0)
+    self.baseline += temp
+    self.incumbent += inc
+    self.delta = max(delta, self.delta)
+    # One-frame response cost, weighted by the observed sampling interval.
+    if edge:
+      self.lag += dt * (err > 0)
+      self.edge_time += dt
+
+  def rejected(self, q, recheck=False):
+    return ((SAMPLES if self.n < (64 if recheck else VALIDATION) else 0)
+            | (EDGES if self.edges < (4 if recheck else 12) else 0)
+            | (EXACT if self.misses > .05*self.n else 0)
+            | (MAE if self.total*q > .05*self.n else 0)
+            | (MAXIMUM if self.worst*q > 1 else 0)
+            | (RESPONSE if self.late > .4*self.edges else 0)
+            | (DRIFT if self.delta > .25*q else 0)
+            | (BASELINE if self.total > self.baseline else 0)
+            | (LATENCY if self.lag > .4*self.edge_time else 0))
+
+
 class Band:
   def __init__(self):
     self.gram = np.zeros((SIZE, SIZE))
@@ -28,9 +79,14 @@ class Band:
     self.linear: np.ndarray | None = None
     self.active: np.ndarray | None = None
     self.bounds = self.probe_bounds = (0., 0.)
-    self.test: list[tuple[int, bool, int, float]] = []
-    self.health: deque[int] = deque(maxlen=80)
-    self.last_score: tuple[int, float, float] | None = None
+    self.test = Evidence()
+    self.live = Evidence()
+    self.proof = Evidence()
+    self.saved: np.ndarray | None = None
+    self.wins = self.losses = self.resumed = 0
+    self.last_rejection = 0
+    self.reason = TRAINING
+    self.health: deque[tuple[int, int]] = deque(maxlen=80)
 
   def solve(self):
     # Shrink the lag taps and prior-code coefficient toward zero.
@@ -72,37 +128,76 @@ class Band:
     if self.probe is None and self.count >= 2*BATCH and self.high-self.low >= 2*q:
       self.probe_bounds = self.low, self.high
       self.probe = fit
-      self.test.clear()
+      self.test = Evidence()
 
-  def score(self, x, error, changed, temporary_error, q):
-    # Probe weights stay frozen throughout this forward-only test block.
+  def score(self, x, error, changed, temporary_error, q, dt, incumbent):
     if self.probe is None:
       return
-    delta = abs(float(x@(self.probe-self.solve()))) if not self.test or len(self.test) % 16 == 0 else self.test[-1][3]
-    self.test.append((error, changed, temporary_error, delta))
-    if len(self.test) < VALIDATION:
+    # Keep the tested weights and their training envelope fixed.
+    delta = abs(float(x@(self.probe-self.solve()))) if len(self.test) % 16 == 0 else 0.
+    e = self.test
+    e.add(error, changed, temporary_error, incumbent, delta, dt)
+    self.reason = e.rejected(q)
+    if e.n < VALIDATION or (e.edges < 12 and e.n < 4096 and not self.reason & (MAXIMUM | DRIFT)):
       return
-    n = len(self.test)
-    misses = sum(e > 0 for e, _, _, _ in self.test)
-    total = sum(e for e, _, _, _ in self.test)
-    edges = [e for e, edge, _, _ in self.test if edge]
-    self.last_score = n, 1-misses/n, total*q/n
-    if (len(edges) >= 12 and misses <= .05*n and total*q <= .05*n and max(e[0] for e in self.test)*q <= 1.
-        and edges.count(0) >= .6*len(edges) and max(e[3] for e in self.test) <= .25*q
-        and total <= sum(e[2] for e in self.test)):
+    self.last_rejection = self.reason
+    extends = self.probe_bounds[0] <= self.bounds[0] and self.probe_bounds[1] >= self.bounds[1] and self.probe_bounds != self.bounds
+    if not self.reason and (self.active is None or e.total < e.incumbent or (extends and e.total == e.incumbent)):
       self.active = self.probe
-      self.health.clear()
       self.bounds = self.probe_bounds
+      self.saved = None
+      self.proof = e
+      self.health.clear()
+      self.wins += 1
     self.probe = None
-    self.test.clear()
+    self.test = Evidence()
+
+  def check_saved(self, x, wheel, raw, q, edge, temp, dt):
+    if self.saved is None or not self.bounds[0] <= wheel <= self.bounds[1]:
+      return
+    e = self.live
+    err = abs(code(wheel+float(x@self.saved), q)-code(raw, q))
+    delta = abs(float(x@(self.saved-self.solve()))) if e.n % 16 == 0 else 0.
+    e.add(err, edge, temp, 0, delta, dt)
+    self.reason = RECHECK | e.rejected(q, True)
+    if self.reason == RECHECK:
+      self.active = self.saved
+      self.saved = None
+      self.reason = 0
+      self.resumed += 1
+      self.test = Evidence()
+    elif e.worst*q > 1 or e.delta > .25*q or (e.n >= 64 and e.edges >= 4) or e.n >= 4096:
+      self.saved = None
+      self.reason |= WITHDRAWN
+      self.last_rejection = self.reason
 
   def snapshot(self):
-    return [self.count, self.low, self.high, self.gram.tolist(), self.rhs.tolist()]
+    model = self.active if self.active is not None else self.saved
+    proof = None if model is None else [model.tolist(), list(self.bounds), vars(self.proof)]
+    return [self.count, self.low, self.high, self.gram.tolist(), self.rhs.tolist(),
+            {'version': 2, 'approved': proof, 'wins': self.wins, 'losses': self.losses, 'resumed': self.resumed}]
 
   @classmethod
-  def load(cls, row):
+  def load(cls, row, quantum=1.):
     b = cls()
-    n, lo, hi, gram, rhs = row
+    n, lo, hi, gram, rhs, *extra = row
+    if extra:
+      meta, = extra
+      if meta['version'] != 2 or any(type(meta[k]) is not int or meta[k] < 0 for k in ('wins', 'losses', 'resumed')):
+        raise ValueError('invalid speed evidence version')
+      b.wins, b.losses, b.resumed = meta['wins'], meta['losses'], meta['resumed']
+      if meta['approved'] is not None:
+        weights, bounds, stats = meta['approved']
+        b.saved = np.asarray(weights, dtype=float)
+        left, right = bounds
+        b.bounds = left, right
+        e = Evidence(**stats)
+        if (b.saved.shape != (SIZE,) or not np.isfinite(b.saved).all() or np.max(abs(b.saved)) > 100
+            or not lo <= left < right <= hi or right-left < 2*quantum or n < 2*BATCH
+            or not all(math.isfinite(v) and v >= 0 for v in vars(e).values())
+            or e.n > 4096 or e.edges > e.n or e.late > e.misses or e.misses > e.total or e.rejected(quantum)):
+          raise ValueError('invalid speed evidence')
+        b.proof = e
     b.gram = np.asarray(gram, dtype=float)
     b.rhs = np.asarray(rhs, dtype=float)
     if (type(n) is not int or not 0 < n <= 10**10 or not 0 <= lo <= hi <= 255 or
@@ -131,6 +226,11 @@ class Learner:
     self.count = self.matches = self.worst = 0
     self.total = 0.
     self.shifted = False
+    self.identity_scope = 'unknown'
+    self.restore_status = 'new'
+    self.save_status = 'idle'
+    self.reason = SIGNAL
+    self.band = -1
 
   @property
   def qualified(self):
@@ -145,6 +245,8 @@ class Learner:
     return sum(b.active is not None for b in self.bands.values())/max(1, len(self.bands))
 
   def interrupt(self):
+    self.reason = SIGNAL
+    self.band = -1
     self.window.clear()
     self.output = self.prediction = self.linear = None
 
@@ -157,6 +259,9 @@ class Learner:
       return
     if self.window and not 0 < t-self.window[-1][0] <= .25:
       self.interrupt()
+    self.band = int(wheel//10)
+    self.reason = HISTORY
+    dt = t-self.window[-1][0] if self.window else 0.
     prev = self.window[-1][2] if self.window else None
     self.window.append((t, wheel, raw))
     if prev is None or t-self.window[0][0] < .8:
@@ -168,7 +273,7 @@ class Learner:
     series = np.interp(t-TIMES, stamps, values)
     if np.ptp(series) > 13 or abs(prev-wheel) > 15:
       return
-    key = int(wheel//10)
+    key = self.band
     if key not in self.bands:
       self.bands[key] = Band()
     b = self.bands[key]
@@ -179,14 +284,25 @@ class Learner:
     # No current target in x. Score the prediction before updating any weights.
     if b.low <= wheel <= b.high and b.linear is not None:
       self.linear = wheel+float(x[:-1]@b.linear)
+    paired = temporary is not None and math.isfinite(temporary)
+    baseline = abs(code(temporary, q)-code(raw, q)) if paired else 0
+    if paired:
+      b.check_saved(x, wheel, raw, q, raw != prev, baseline, dt)
+    incumbent = baseline
     if b.active is not None and b.bounds[0] <= wheel <= b.bounds[1]:
       estimate = wheel+float(x@b.active)
       err = abs(code(estimate, q)-code(raw, q))
-      b.health.append(err)
-      if err*q > 1.5 or (len(b.health) >= 20 and sum(b.health) > .1*len(b.health)):
+      incumbent = err
+      if paired:
+        b.health.append((err, baseline))
+      losses = sum(a for a, _ in b.health)
+      lagging = len(b.health) == 80 and losses >= 5 and losses > sum(v for _, v in b.health)+3
+      if err*q > 1.5 or lagging or (len(b.health) >= 20 and losses > .1*len(b.health)):
         b.active = None
         b.probe = None
-        b.test.clear()
+        b.test = Evidence()
+        b.last_rejection = b.reason = WITHDRAWN
+        b.losses += 1
         self.shifted = True
       elif 0 <= estimate <= 255 and abs(estimate-wheel) <= 12:
         self.output = estimate
@@ -197,8 +313,17 @@ class Learner:
       self.matches += int(error == 0)
       self.total += error*q
       self.worst = max(self.worst, error)
-      if temporary is not None:
-        b.score(x, error, raw != prev, abs(code(temporary, q)-code(raw, q)), q)
+      if paired:
+        b.score(x, error, raw != prev, baseline, q, dt, incumbent)
+    self.reason = b.reason
+    if b.saved is not None:
+      self.reason |= RECHECK
+    if not paired:
+      self.reason |= NO_PAIR
+    if b.active is not None and not b.bounds[0] <= wheel <= b.bounds[1]:
+      self.reason |= RANGE
+    elif b.probe is not None and self.prediction is None:
+      self.reason |= RANGE
     if abs(raw-wheel) <= 12:
       b.train(x, raw-wheel, wheel, q)
       if self.drive not in self.trips:
@@ -220,7 +345,7 @@ class Learner:
     trips = data['trips']
     if not isinstance(trips, list) or len(trips) > 64 or not all(isinstance(t, str) and len(t) <= 128 for t in trips):
       raise ValueError("invalid trips")
-    bands = {int(k): Band.load(row) for k, row in data['bands'].items()}
+    bands = {int(k): Band.load(row, self.quantum) for k, row in data['bands'].items()}
     if not all(0 <= k <= 25 and 10*k <= b.low <= b.high < 10*k+10 for k, b in bands.items()):
       raise ValueError("invalid speed band")
     for b in bands.values():
