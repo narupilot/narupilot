@@ -53,7 +53,7 @@ def _render(language: str, output: Path | None):
   multilang.change_language(language)
   assert multilang.language == language
   messages = ("Speed Source", "Wheel Sensors", "Instrument Cluster", "Instrument Cluster (Learning)",
-              "Instrument Cluster (Default)", "Instrument Cluster (Partial)", "Instrument Cluster (Ready)", "Instrument Cluster (Unavailable)",
+              "Instrument Cluster (Ready)",
               "Selected: {}\nApplied: {}", "Choose wheel sensors or the instrument cluster. Disengage control to change.")
   if language == "ko":
     for msg in messages:
@@ -117,7 +117,7 @@ def _render(language: str, output: Path | None):
   try:
     if language == "ko":
       missing = glyph("?")
-      for char in "또센태판휠부분적용기본":
+      for char in "또센태판휠학습중준비완료":
         pixels = glyph(char)
         assert np.any(pixels) and not np.array_equal(pixels, missing), char
     page = vehicle.CruiseLayoutMici()
@@ -149,7 +149,8 @@ def _render(language: str, output: Path | None):
           check_label(source._label)
           check_label(source._sub_label)
           assert source.text == multilang.tr("Speed Source")
-          expected = "Wheel Sensors" if phase in ("offroad", "wheel") else f"Instrument Cluster ({phase.title()})"
+          expected = ("Wheel Sensors" if phase in ("offroad", "wheel") else
+                      "Instrument Cluster (Ready)" if phase in ("ready", "default") else "Instrument Cluster (Learning)")
           assert source.get_value() == multilang.tr(expected)
         else:
           check_label(notice._sub_label)

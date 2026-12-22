@@ -1,509 +1,230 @@
-"""Bounded, observation-only calibration. A learned curve cannot grant display eligibility."""
-import hashlib
-import itertools
-import json
-import math
-import os
-import tempfile
+"""Causal display learning. No controller feedback or platform-specific calibration."""
 from collections import deque
-from pathlib import Path
+import math
 
 import numpy as np
 
-from openpilot.selfdrive.locationd.speed_data import Curve, MAX_KPH, priors
+from openpilot.selfdrive.locationd.speed_data import supported
 
-from openpilot.selfdrive.locationd.speed_data.defaults import identify, load_defaults
-
-VERSION = 5
-CENTERS = tuple(range(5, MAX_KPH+1, 10))
-LAGS = np.arange(0, 601, 10)
-WINDOW = 300  # about 30 seconds at 10 Hz
-
-
-def compose(spans: list[tuple[float, float, Curve]], base: Curve | None = None) -> Curve:
-  """Identity outside approved spans. Bound correction by distance to each edge.
-
-  At each knot, clip the frozen target between two increasing envelopes.
-  Joining the resulting strictly increasing knots preserves monotonicity.
-  Include half-band points so even an isolated end band has an interior.
-  """
-  values = dict(zip(base.wheel, base.cluster, strict=True)) if base else {0.: 0., float(MAX_KPH): float(MAX_KPH)}
-  for lo, hi, frozen in spans:
-    for x in np.arange(lo, hi+.01, .5):
-      y = frozen.forward(x)
-      if y is None:
-        raise ValueError("unsupported display span")
-      # Distance in the fallback curve's range keeps both envelopes increasing.
-      b = base.forward(x) if base else x
-      left = base.forward(lo) if base else lo
-      right = base.forward(hi) if base else hi
-      if b is None or left is None or right is None:
-        raise ValueError("incomplete fallback")
-      width = min(b-left, right-b if hi < MAX_KPH else MAX_KPH)
-      values[float(x)] = float(b + np.clip(y-b, -.9*width, .9*width))
-  knots = tuple(sorted(values))
-  return Curve(knots, tuple(values[k] for k in knots))
+TIMES = np.arange(41)*.02
+# Bias, local slope, 41 wheel deviations and the previous displayed code.
+SIZE = 44
+BATCH = 128
+VALIDATION = 256
 
 
-def estimate_lag(t, w, y, quantum):
-  idx = t > t[0] + .65
-  dynamic = idx & (np.abs(np.gradient(w, t)) > 1.3)
-  if dynamic.sum() >= 40 and np.ptp(w[dynamic]) > 10:
-    errors = []
-    for delay in LAGS:
-      x = np.interp(t[dynamic] - delay/1000, t, w)
-      groups = (x // 10).astype(int)
-      residual = y[dynamic] - x
-      bias = np.bincount(groups, weights=residual) / np.maximum(np.bincount(groups), 1)
-      errors.append(np.minimum(1., (residual - bias[groups])**2).mean())
-    best = int(LAGS[np.argmin(errors)])
-    if best < 600 and min(errors) < .22*quantum**2:
-      return best
-  return None
+def code(speed, q):
+  return math.floor(speed/q+.5)
+
+
+class Band:
+  def __init__(self):
+    self.gram = np.zeros((SIZE, SIZE))
+    self.rhs = np.zeros(SIZE)
+    self.count = 0
+    self.low, self.high = 255., 0.
+    self.rows: list[tuple[np.ndarray, float, float]] = []
+    self.probe: np.ndarray | None = None
+    self.linear: np.ndarray | None = None
+    self.active: np.ndarray | None = None
+    self.bounds = self.probe_bounds = (0., 0.)
+    self.test: list[tuple[int, bool, int, float]] = []
+    self.health: deque[int] = deque(maxlen=80)
+    self.last_score: tuple[int, float, float] | None = None
+
+  def solve(self):
+    # Shrink the lag taps and prior-code coefficient toward zero.
+    gram = self.gram + np.diag([.01, 1.] + [4.]*41 + [12.])
+    self.linear = np.linalg.solve(gram[:-1, :-1], self.rhs[:-1])
+    fit = np.linalg.solve(gram, self.rhs)
+    # Limit dependence on the previous code at transitions. The wheel-only
+    # regression supplies most of the estimate even during steady cruising.
+    fit[:-1] = .8*self.linear + .2*fit[:-1]
+    fit[-1] *= .2
+    return fit
+
+  def train(self, features, y, wheel, q):
+    self.rows.append((features, y, wheel))
+    if len(self.rows) < BATCH:
+      return
+    self.flush(q)
+
+  def flush(self, q):
+    if not self.rows:
+      return
+    x, targets, speeds = map(np.asarray, zip(*self.rows, strict=True))
+    self.rows.clear()
+    # Exponentially age sufficient statistics, never store a raw drive.
+    age = .96**(len(x)/BATCH)
+    self.gram *= age
+    self.rhs *= age
+    self.low = min(self.low, float(min(speeds)))
+    self.high = max(self.high, float(max(speeds)))
+    origin = self.gram.copy(), self.rhs.copy()
+    z = targets
+    for _ in range(4):
+      self.gram = origin[0] + x.T@x
+      self.rhs = origin[1] + x.T@z
+      fit = self.solve()
+      # Soft interval loss. Inside the rounding cell retain sub-code motion.
+      z = targets + .96*np.clip(x@fit-targets, -.45*q, .45*q)
+    self.count += len(x)
+    if self.probe is None and self.count >= 2*BATCH and self.high-self.low >= 2*q:
+      self.probe_bounds = self.low, self.high
+      self.probe = fit
+      self.test.clear()
+
+  def score(self, x, error, changed, temporary_error, q):
+    # Probe weights stay frozen throughout this forward-only test block.
+    if self.probe is None:
+      return
+    delta = abs(float(x@(self.probe-self.solve()))) if not self.test or len(self.test) % 16 == 0 else self.test[-1][3]
+    self.test.append((error, changed, temporary_error, delta))
+    if len(self.test) < VALIDATION:
+      return
+    n = len(self.test)
+    misses = sum(e > 0 for e, _, _, _ in self.test)
+    total = sum(e for e, _, _, _ in self.test)
+    edges = [e for e, edge, _, _ in self.test if edge]
+    self.last_score = n, 1-misses/n, total*q/n
+    if (len(edges) >= 12 and misses <= .05*n and total*q <= .05*n and max(e[0] for e in self.test)*q <= 1.
+        and edges.count(0) >= .6*len(edges) and max(e[3] for e in self.test) <= .25*q
+        and total <= sum(e[2] for e in self.test)):
+      self.active = self.probe
+      self.health.clear()
+      self.bounds = self.probe_bounds
+    self.probe = None
+    self.test.clear()
+
+  def snapshot(self):
+    return [self.count, self.low, self.high, self.gram.tolist(), self.rhs.tolist()]
+
+  @classmethod
+  def load(cls, row):
+    b = cls()
+    n, lo, hi, gram, rhs = row
+    b.gram = np.asarray(gram, dtype=float)
+    b.rhs = np.asarray(rhs, dtype=float)
+    if (type(n) is not int or not 0 < n <= 10**10 or not 0 <= lo <= hi <= 255 or
+        b.gram.shape != (SIZE, SIZE) or b.rhs.shape != (SIZE,) or
+        not np.isfinite(b.gram).all() or not np.isfinite(b.rhs).all() or
+        np.max(abs(b.gram)) > 1e8 or np.max(abs(b.rhs)) > 1e8 or not np.allclose(b.gram, b.gram.T)
+        or np.linalg.eigvalsh(b.gram).min() < -1e-5):
+      raise ValueError("invalid speed fit")
+    b.count, b.low, b.high = n, lo, hi
+    if n >= 2*BATCH:
+      b.probe_bounds = lo, hi
+      b.probe = b.solve()
+    return b
 
 
 class Learner:
-  def __init__(self, platform: str, drive: str, prior: Curve | None = None, quantum: float = 1., firmware: str = ""):
-    self.platform = platform
-    self.drive = drive
-    self.prior = prior
-    self.models = priors(platform, quantum)
-    self.firmware = firmware
-    self.defaults = load_defaults(platform, quantum)
-    self.default_curve: Curve | None = None
-    self.default_base: Curve | None = None
-    self.default_hint: str | None = None
-    self.vote: str | None = None
-    self.seed = "local"
-    self.quantum = quantum
-    self.validated_bins: dict[int, int] = {}
-    self.initialized = prior is not None
-    self.window: deque[tuple[float, float, float]] = deque(maxlen=WINDOW)
-    self.bins: dict[int, list[float]] = {}
+  def __init__(self, platform: str, drive: str, quantum: float = 1.):
+    self._speed_session: tuple | None = None
+    self.platform, self.drive, self.quantum = platform, drive, quantum
+    self.bands: dict[int, Band] = {}
     self.trips: list[str] = []
-    self.lags: list[int] = []
-    self.candidate: Curve | None = None
-    self.previous: Curve | None = None
-    self.independent: Curve | None = None
-    self.matches = self.count = self.worst = self.total = 0
-    self.validation_lag = 0.
-    self.qualified = False
-    self.monitors: dict[int, deque[int]] = {}
-    self.drifts: dict[int, int] = {}
-    self.quarantined: set[int] = set()
-    self.approved: set[int] = set()
-    self.stats: dict[int, list[float]] = {}
-    self.reasons: dict[int, str] = {}
-    self.last_evidence: dict[int, list[float]] = {}
-    self.last_approved: set[int] = set()
-    self.fragments: list[Curve] = []
-    self.frozen: list[Curve] = []
-    self.composite: Curve | None = None
-    self.ready = False
-    self.decisions: set[int] = set()
+    self.window: deque[tuple[float, float, float]] = deque(maxlen=48)
+    self.prediction: float | None = None
+    self.linear: float | None = None
+    self.output: float | None = None
+    self.count = self.matches = self.worst = 0
+    self.total = 0.
     self.shifted = False
-    self.delta = 100.
-    self.written = -1e6
+
+  @property
+  def qualified(self):
+    return any(b.active is not None for b in self.bands.values())
 
   @property
   def coverage(self):
-    return sum(1 for _, weight in self.bins.values() if weight >= 20) / len(CENTERS)
+    return sum(b.count >= 2*BATCH for b in self.bands.values())/26
 
   @property
   def progress(self):
-    return min(1., len(self.trips)/3, len(self.lags)/4, self.count/300, 1./(1.+self.delta))
+    return sum(b.active is not None for b in self.bands.values())/max(1, len(self.bands))
 
   def interrupt(self):
     self.window.clear()
-    self.vote = None
-    self.default_curve = self.default_base = None
-    self.suspend()
+    self.output = self.prediction = self.linear = None
 
-  def suspend(self):
-    self.approved.clear()
-    self.composite = None
-    self.ready = self.qualified = False
-
-  def observe(self, t: float, speed: float, raw: float):
-    if not (math.isfinite(t) and 3 <= speed <= MAX_KPH and 0 <= raw <= MAX_KPH
-            and (self.quantum != 1. or raw < 255) and abs(speed-raw) < 15):
+  def observe(self, t, wheel, raw, temporary=None, history=None):
+    self.output = self.prediction = self.linear = None
+    q = self.quantum
+    if not (math.isfinite(t) and 3 <= wheel <= 255 and 0 <= raw <= 255 and abs(raw-wheel) < 15
+            and (q != 1. or raw < 255) and supported(self.platform)):
       self.interrupt()
       return
-    if self.window:
-      dt = t - self.window[-1][0]
-      if dt < 0 or dt > .25:
-        self.interrupt()
-      elif dt < .085:
-        return
-    self.window.append((t, speed, raw))
-    if len(self.window) == WINDOW:
-      self.fit()
-      self.window.clear()
-
-  def fit(self):
-    self.suspend()
-    self.decisions.clear()
-    self.default_curve = self.default_base = None
-    t, w, y = np.asarray(self.window).T
-    idx = t > t[0] + .65
-    delay = estimate_lag(t, w, y, self.quantum)
-    if delay is not None:
-      self.lags = (self.lags + [delay])[-12:]
-    if not self.lags or np.std(self.lags) > 60:
-      self.vote = None
+    if self.window and not 0 < t-self.window[-1][0] <= .25:
+      self.interrupt()
+    prev = self.window[-1][2] if self.window else None
+    self.window.append((t, wheel, raw))
+    if prev is None or t-self.window[0][0] < .8:
       return
-    x = np.interp(t - np.median(self.lags)/1000, t, w)
-    if self.defaults:
-      self.match_default(x[idx], y[idx])
-    if not self.initialized and not self.bins:
-      self.choose_prior(x[idx], y[idx])
-    # Compare the frozen previous trip before consuming any new training observations.
-    if self.independent:
-      held_x = np.interp(t[idx] - self.validation_lag/1000, t, w)
-      for v, z in zip(held_x, y[idx], strict=True):
-        pred = next((f.forward(v) for f in self.frozen if f.wheel[0] <= v <= f.wheel[-1]), None)
-        if pred is not None:
-          band = int(v//10)*10 + 5
-          self.validated_bins[band] = self.validated_bins.get(band, 0) + 1
-          error = abs(math.floor(pred/self.quantum+.5) - round(z/self.quantum))
-          self.count += 1
-          self.total += error * self.quantum
-          self.matches += int(error == 0)
-          self.worst = max(error, self.worst)
-          row = self.stats.setdefault(band, [0, 0, 0., 0])
-          row[0] += 1
-          row[1] += int(error == 0)
-          row[2] += error * self.quantum
-          row[3] = max(row[3], error)
-          drift = max(0, self.drifts.get(band, 0) + (1 if error >= 2 else -1))
-          self.drifts[band] = drift
-          monitor = self.monitors.setdefault(band, deque(maxlen=100))
-          monitor.append(error)
-          if drift >= 15 or (len(monitor) == 100 and sum(monitor) > 40):
-            self.shifted = True
-            self.quarantined.add(band)
-            # Keep the existing knot as an anchor until the drive ends.
-            # Removing it here would split and invalidate adjacent fits.
-    # Equal weight for rising and falling speeds. Each window has a per-bin cap.
-    direction = np.gradient(x, t)
-    changed = False
-    weights = np.zeros_like(x)
-    for c in CENTERS:
-      if c in self.quarantined:
-        continue
-      mask = idx & (abs(x-c) < 5) & (abs(y-x) <= 8)
-      if c == MAX_KPH and c not in self.bins and not np.any(mask & (x == MAX_KPH)):
-        continue  # Never extend the endpoint beyond observed wheel speeds.
-      if mask.sum() < 5 or np.ptp(x[mask]) < 1:
-        continue
-      initial = self.prior.forward(c) if self.prior else None
-      current, weight = self.bins.get(c, [initial if initial is not None else float(c), 5. if initial is not None else 0.])
-      estimates = []
-      selected = []
-      for sign in (-1, 1):
-        m = mask & (direction*sign > .3)
-        if m.sum() < 3:
-          continue
-        selected.append(m)
-        residual = (y-x)[m]
-        # A rounded integer bounds the unquantized target within half a unit.
-        lo, hi = np.percentile(residual, [95, 5]) + np.array([-.5, .5])*self.quantum
-        estimates.append((lo+hi)*.5)
-      if not estimates:
-        continue
-      mass = min(30, *(int(m.sum()) for m in selected))
-      for m in selected:
-        weights[m] = mass / m.sum()
-      target = float(c+np.mean(estimates))
-      gain = min(1., 10/(10+weight))
-      changed = True
-      self.bins[c] = [current + gain*(target-current), min(100., weight+min(10, int(mask.sum())))]
-    runs: list[list[int]] = [[]]
-    for c in CENTERS:
-      if c in self.bins:
-        runs[-1].append(c)
-      elif runs[-1]:
-        runs.append([])
-    old = self.fragments
-    self.fragments = []
-    self.delta = 0. if self.frozen else 100.
-    self.reasons = dict.fromkeys(self.bins, "training domain")
-    for keys in runs:
-      if len(keys) < 3:
-        continue
-      self.candidate = next((f for f in old if f.wheel[0] <= keys[-1] and f.wheel[-1] >= keys[0]), None)
-      try:
-        trial = self.refine(keys, x, y, weights)
-      except (ValueError, np.linalg.LinAlgError):
-        continue
-      self.fragments.append(trial)
-    self.candidate = max(self.fragments, key=lambda f: len(f.wheel), default=None)
-    if self.candidate and changed and self.drive not in self.trips:
-      self.trips = (self.trips+[self.drive])[-16:]
-    self.assess(old)
-
-  def match_default(self, x, y):
-    # Two non-overlapping live windows; disk state cannot substitute a vote.
-    key = identify(self.defaults, x, y, self.quantum)
-    self.default_curve = self.default_base = None
-    if key and key == self.vote and len(self.lags) >= 2:
-      curve = self.defaults[key]
-      self.default_base = compose([(curve.wheel[0], curve.wheel[-1], curve)])
-      self.default_curve = curve
-      self.default_hint = key
-    self.vote = key
-
-  def assess(self, old: list[Curve]):
-    # Sample independence and the clock apply to the entire drive. Accuracy,
-    # convergence and support belong to the frozen ten-km/h band.
-    common = (self.drive in self.trips and len(self.trips) >= 3 and len(self.lags) >= 4 and self.count >= 300
-              and np.std(self.lags) <= 60 and abs(self.validation_lag - np.median(self.lags)) <= 60)
-    spans = []
-    for frozen in self.frozen:
-      for c in CENTERS:
-        if not frozen.wheel[0] <= c <= frozen.wheel[-1]:
-          continue
-        lo, hi = max(c-5, frozen.wheel[0]), min(c+5, frozen.wheel[-1])
-        points = (lo, c, hi)
-
-        def local_difference(curves, reference, left=lo, right=hi, samples=points):
-          for curve in curves:
-            if curve.wheel[0] <= left and curve.wheel[-1] >= right:
-              return max(abs(curve.forward(v)-reference.forward(v)) for v in samples)
-          return 100.
-
-        trial = next((f for f in self.fragments if f.wheel[0] <= lo and f.wheel[-1] >= hi), None)
-        delta = local_difference(old, trial) if trial else 100.
-        self.delta = max(self.delta, delta)
-        n, matches, total, worst = self.stats.get(c, [0, 0, 0., 0])
-        if c in self.quarantined:
-          reason = "drift"
-        elif self.bins.get(c, [0, 0])[1] < 20:
-          reason = "training weight"
-        elif n < 20:
-          reason = "validation samples"
-        elif not common:
-          reason = "drive/clock/sample gate"
-        elif matches/n < .95 or total/n > .05 or worst > 1:
-          reason = "accuracy"
-        elif 1./(1.+delta) < .95 or local_difference(self.fragments, frozen) > .25:
-          reason = "convergence"
-        else:
-          reason = "approved"
-          self.approved.add(c)
-          if spans and spans[-1][1] == lo and spans[-1][2] is frozen:
-            spans[-1] = (spans[-1][0], hi, frozen)
-          else:
-            spans.append((lo, hi, frozen))
-        self.reasons[c] = reason
-    if not spans:
+    pairs = history if history is not None else self.window
+    stamps, values, *_ = zip(*pairs, strict=True)
+    if stamps[0] > t-.8 or t-stamps[-1] > .03:
       return
-    try:
-      self.composite = compose(spans, self.default_base)
-    except ValueError:
-      self.suspend()
+    series = np.interp(t-TIMES, stamps, values)
+    if np.ptp(series) > 13 or abs(prev-wheel) > 15:
       return
-    self.previous = self.independent
-    self.decisions = self.approved.copy()
-    self.qualified = True
-    self.ready = self.approved == set(self.bins) and not self.quarantined
-    self.shifted = bool(self.quarantined)
+    key = int(wheel//10)
+    if key not in self.bands:
+      self.bands[key] = Band()
+    b = self.bands[key]
+    x = np.empty(SIZE)
+    x[:2] = 1., (wheel-key*10-5)/5
+    x[2:-1] = series-wheel
+    x[-1] = prev-wheel
+    # No current target in x. Score the prediction before updating any weights.
+    if b.low <= wheel <= b.high and b.linear is not None:
+      self.linear = wheel+float(x[:-1]@b.linear)
+    if b.active is not None and b.bounds[0] <= wheel <= b.bounds[1]:
+      estimate = wheel+float(x@b.active)
+      err = abs(code(estimate, q)-code(raw, q))
+      b.health.append(err)
+      if err*q > 1.5 or (len(b.health) >= 20 and sum(b.health) > .1*len(b.health)):
+        b.active = None
+        b.probe = None
+        b.test.clear()
+        self.shifted = True
+      elif 0 <= estimate <= 255 and abs(estimate-wheel) <= 12:
+        self.output = estimate
+    if b.probe is not None and b.probe_bounds[0] <= wheel <= b.probe_bounds[1]:
+      self.prediction = wheel+float(x@b.probe)
+      error = abs(code(self.prediction, q)-code(raw, q))
+      self.count += 1
+      self.matches += int(error == 0)
+      self.total += error*q
+      self.worst = max(self.worst, error)
+      if temporary is not None:
+        b.score(x, error, raw != prev, abs(code(temporary, q)-code(raw, q)), q)
+    if abs(raw-wheel) <= 12:
+      b.train(x, raw-wheel, wheel, q)
+      if self.drive not in self.trips:
+        self.trips = (self.trips+[self.drive])[-64:]
 
-  def refine(self, keys, x, y, weights):
-    # Keep the coarse curve until delay estimates are repeatable and the
-    # observed offset spans a whole code. Never change eligibility bands.
-    coarse = Curve(tuple(keys), tuple(self.bins[k][0] for k in keys))
-    if len(self.lags) < 3 or np.ptp(np.subtract(coarse.cluster, coarse.wheel)) < self.quantum:
-      return coarse
-    knots = np.arange(keys[0], keys[-1]+1, 5)
-    offsets = np.interp(knots, keys, [self.bins[k][0]-k for k in keys])
-    if self.candidate:
-      for i, k in enumerate(knots):
-        old = self.candidate.forward(k)
-        if old is not None:
-          offsets[i] = old-k
-    use = (weights > 0) & (x >= knots[0]) & (x <= knots[-1])
-    if use.any():
-      basis = np.maximum(0., 1.-abs(x[use, None]-knots)/5)
-      residual = y[use]-x[use]
-      # Limit the curvature penalty to adjacent points with local support.
-      smooth = np.diff(np.eye(len(knots)), n=2, axis=0)
-      smooth = smooth[np.convolve(basis.sum(axis=0) > 0, np.ones(3), 'valid') == 3]
-      anchor = offsets.copy()
-      ridge = np.full(len(knots), .05)
-      if self.candidate:
-        history = np.interp(knots, keys, [self.bins[k][1] for k in keys])
-        known = (knots >= self.candidate.wheel[0]) & (knots <= self.candidate.wheel[-1])
-        ridge[known] += (history[known]/10)**2*.1
-      # Soft rounding interval with a 0.05-code margin. Reduce the slope
-      # inside the interval, cap outlier influence and anchor older fits.
-      penalty = np.diag(ridge) + .1*smooth.T@smooth
-      for _ in range(8):
-        e = residual-basis@offsets
-        boundary = .45*self.quantum
-        w = np.where(abs(e) > boundary, 1., .025)
-        target = residual-np.where(abs(e) > boundary, np.sign(e)*boundary*.975, 0.)
-        w *= weights[use]*np.minimum(1., self.quantum/np.maximum(.01, abs(e)))
-        mat = basis.T*w
-        offsets = np.linalg.solve(mat@basis + penalty, mat@target + ridge*anchor)
-    return Curve(tuple(map(int, knots)), tuple(map(float, knots+offsets)))
+  def snapshot(self):
+    # Fold partial batches into a copy for short trips and crash recovery.
+    # Saving must not affect the in-flight candidate or its holdout window.
+    from copy import copy
+    def packed(b):
+      saved = copy(b)
+      saved.rows = b.rows.copy()
+      saved.gram, saved.rhs = b.gram.copy(), b.rhs.copy()
+      saved.flush(self.quantum)
+      return saved.snapshot()
+    return {'trips': self.trips, 'bands': {str(k): packed(b) for k, b in self.bands.items() if b.count or b.rows}}
 
-  def display(self, wheel: float, raw: float) -> float | None:
-    from openpilot.selfdrive.locationd.speed_data import supported
-    if not supported(self.platform) or not 0 <= wheel <= MAX_KPH:
-      return None
-    if not self.qualified or not self.composite or int(wheel//10)*10+5 not in self.approved:
-      if not self.default_curve or not self.default_base or not 0 <= raw <= MAX_KPH:
-        return None
-      target = self.default_curve.forward(wheel)
-      if (target is None or (self.quantum == 1. and (raw >= 255 or target >= 254.5))
-          or abs(target-raw) > 1.5*self.quantum):
-        return None
-      return self.default_base.forward(wheel)
-    # The raw signal validates the unblended model. Checking the taper against
-    # the cluster would cut the ramp short precisely at the transition.
-    y = next((f.forward(wheel) for f in self.frozen if f.wheel[0] <= wheel <= f.wheel[-1]), None)
-    if (y is None or not 0 <= raw <= MAX_KPH or (self.quantum == 1. and (raw >= 255 or y >= 254.5))
-        or abs(y-raw) > 1.5*self.quantum):
-      return None
-    return self.composite.forward(wheel)
-
-  def choose_prior(self, x, y):
-    # A prior is a starting point, never a vote for display approval.
-    scores = []
-    for name, curve in self.models.items():
-      use = (x >= curve.wheel[0]) & (x <= curve.wheel[-1])
-      if use.sum() < 60 or np.ptp(x[use]) < 8:
-        continue
-      residual = abs(np.interp(x[use], curve.wheel, curve.cluster) - y[use])
-      scores.append((float(np.mean(np.minimum(3., np.maximum(0., residual - .5*self.quantum)))), name))
-    scores.sort()
-    if scores and scores[0][0] < .3 and (len(scores) == 1 or scores[1][0] - scores[0][0] > .15):
-      self.seed = scores[0][1]
-      self.prior = self.models[self.seed]
-    self.initialized = True
-
-  def save(self, path: Path, now: float, *, closing=False):
-    if (not closing and now-self.written < 300) or not (self.bins or self.shifted or self.default_hint):
-      return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    def pack(curve):
-      return [curve.wheel, curve.cluster] if curve else None
-    payload = json.dumps([VERSION, path.stem, self.platform, self.quantum, self.bins, self.trips, self.lags, pack(self.previous),
-                          pack(self.candidate), self.shifted, [pack(f) for f in self.fragments],
-                          self.stats, sorted(self.decisions), sorted(self.quarantined), self.firmware, self.default_hint], allow_nan=False)
-    tmp = None
-    try:
-      with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        json.dump([payload, hashlib.sha256(payload.encode()).hexdigest()], f)
-        f.flush()
-        os.fsync(f.fileno())
-      if path.exists() and self._load(path) is not None:
-        path.replace(path.with_suffix('.bak'))
-      tmp.replace(path)
-      folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-      try:
-        os.fsync(folder)
-      finally:
-        os.close(folder)
-      self.written = now
-    finally:
-      if tmp:
-        tmp.unlink(missing_ok=True)
-
-  def _load(self, path):
-    try:
-      if path.stat().st_size > 32768:
-        return None
-      data, digest = json.loads(path.read_text())
-      if hashlib.sha256(data.encode()).hexdigest() != digest:
-        return None
-      version, identity, platform, quantum, bins, trips, lags, previous, candidate, shifted, *extra = json.loads(data)
-      if identity != path.stem or version not in (3, 4, VERSION) or quantum != self.quantum or platform != self.platform or not isinstance(shifted, bool):
-        return None
-      if not isinstance(trips, list) or len(trips) > 16 or not all(isinstance(s, str) for s in trips):
-        return None
-      if len(set(trips)) != len(trips):
-        return None
-      if not isinstance(lags, list) or len(lags) > 12 or not all(type(v) is int and v in LAGS for v in lags):
-        return None
-      points = {int(k): [float(v), float(n)] for k, (v,n) in bins.items()}
-      if not all(k in CENTERS and abs(v-k) <= 8 and 0 < n <= 100 for k,(v,n) in points.items()):
-        return None
-      def unpack(row):
-        if row is None:
-          return None
-        curve = Curve(*map(tuple, row))
-        lo, hi = curve.wheel[0], curve.wheel[-1]
-        coarse = tuple(k for k in CENTERS if lo <= k <= hi)
-        if (lo not in CENTERS or hi not in CENTERS or hi-lo < 20
-            or curve.wheel not in (coarse, tuple(range(int(lo), int(hi)+1, 5)))):
-          raise ValueError("invalid cached domain")
-        return curve
-      main = unpack(candidate)
-      if version == 3:
-        if extra:
-          return None
-        return points, trips, lags, unpack(previous), main, shifted, [main] if main else [], {}, set(), None
-      hint = None
-      if version == VERSION:
-        *extra, firmware, hint = extra
-        if firmware != self.firmware:
-          return None
-        if hint is not None and (not isinstance(hint, str) or hint not in self.defaults):
-          hint = None
-      rows, stats, approved, quarantined = extra
-      fragments = [unpack(row) for row in rows]
-      if any(f is None for f in fragments):
-        return None
-      if not fragments and main:
-        fragments = [main]
-      if (any(a.wheel[-1] >= b.wheel[0] for a, b in itertools.pairwise(fragments))
-          or main != max(fragments, key=lambda f: len(f.wheel), default=None)):
-        return None
-      evidence = {int(k): list(row) for k, row in stats.items()}
-      if (not set(approved) <= evidence.keys() or
-          any(k not in CENTERS or not (0 <= m <= n and 0 <= err <= n*MAX_KPH and 0 <= worst <= 1024)
-              for k, (n, m, err, worst) in evidence.items())):
-        return None
-      for k in quarantined:
-        if k not in CENTERS or k in approved:
-          return None
-        points.pop(k, None)
-      return points, trips, lags, unpack(previous), main, shifted, fragments, evidence, set(approved), hint
-    except (OSError, ValueError, AttributeError, TypeError, OverflowError, RecursionError):
-      return None
-
-  def restore(self, path: Path):
-    # A second restore on the same instance must not retain live evidence.
+  def restore_data(self, data):
+    trips = data['trips']
+    if not isinstance(trips, list) or len(trips) > 64 or not all(isinstance(t, str) and len(t) <= 128 for t in trips):
+      raise ValueError("invalid trips")
+    bands = {int(k): Band.load(row) for k, row in data['bands'].items()}
+    if not all(0 <= k <= 25 and 10*k <= b.low <= b.high < 10*k+10 for k, b in bands.items()):
+      raise ValueError("invalid speed band")
+    for b in bands.values():
+      if b.high-b.low < 2*self.quantum:
+        b.probe = None
+    self.trips, self.bands = list(dict.fromkeys(trips)), bands
     self.interrupt()
-    self.default_hint = None
-    self.last_approved.clear()
-    self.last_evidence.clear()
-    self.delta = 100.
-    self.shifted = False
-    self.bins.clear()
-    self.fragments.clear()
-    self.lags.clear()
-    self.trips.clear()
-    self.previous = self.candidate = None
-    self.independent = None
-    self.frozen = []
-    self.stats.clear()
-    self.decisions.clear()
-    self.validated_bins.clear()
-    self.monitors.clear()
-    self.drifts.clear()
-    self.quarantined.clear()
-    self.matches = self.count = self.total = self.worst = 0
-    saved = self._load(path) or self._load(path.with_suffix('.bak'))
-    if saved:
-      (self.bins, self.trips, self.lags, self.previous, self.candidate, self.shifted,
-       self.fragments, self.last_evidence, self.last_approved, self.default_hint) = saved
-      if self.drive not in self.trips and len(set(self.trips)) >= 2 and len(self.lags) >= 3 and np.std(self.lags) <= 60:
-        self.frozen = self.fragments.copy()
-        self.independent = self.candidate
-        self.validation_lag = float(np.median(self.lags))
-      # A restart never elevates a candidate or bypasses fresh observation checks.
-      self.qualified = False

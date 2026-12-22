@@ -43,11 +43,9 @@ try:
   profiles = json.loads(Path(__file__).with_name('profiles.json').read_text())
   if profiles['schema'] != 1:
     raise ValueError("unknown profile schema")
-  OBSERVE = {p: k for k, spec in profiles["signals"].items() for p in spec["platforms"]}
-  VERIFIED = {p for p, k in OBSERVE.items() if profiles["signals"][k]["identity_verified"] is True}
+  OBSERVE = {p: k for k, spec in profiles["signals"].items() for p in spec["platforms"] if spec["identity_verified"] is True}
 except (OSError, ValueError, KeyError, TypeError, AttributeError):
   OBSERVE = {}
-  VERIFIED = set()
 
 
 def observation_platform(cp) -> str:
@@ -64,15 +62,4 @@ def observation_platform(cp) -> str:
 
 
 def supported(platform: str) -> bool:
-  return platform in VERIFIED
-
-
-def priors(platform: str, quantum: float = 1.) -> dict[str, Curve]:
-  try:
-    models = json.loads(Path(__file__).with_name("priors.json").read_text())
-    if models["schema"] == 1:
-      return {row["name"]: Curve(tuple(row["wheel"]), tuple(row["cluster"])) for row in models["platforms"].get(platform, [])
-              if row.get("quantum", 1.) == quantum}
-  except (OSError, ValueError, TypeError, KeyError, AttributeError):
-    pass
-  return {}
+  return platform in OBSERVE

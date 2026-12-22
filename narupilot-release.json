@@ -3,10 +3,10 @@
   "agnos_system_image_raw_sha256": "035b1f5a8fe1c41a0c4eecaaa06b8f0c131618620c65babe250af04aabf4f011",
   "agnos_system_image_url": "https://huggingface.co/sunnypilot/agnos/resolve/main/system-035b1f5a8fe1c41a0c4eecaaa06b8f0c131618620c65babe250af04aabf4f011.img.xz",
   "arm64_agnos_build": "passed",
-  "artifact_sha256": "e6d34d95f565c64482f440e0160b3ce3928ef39f93418a3334a603c56ffb40f4",
+  "artifact_sha256": "ef8d9b11bd5a5efe2093dcb4b2506fe282e51ef5e3cf63a5d63a85cac9d4856d",
   "build_runner_arch": "ARM64",
   "build_runner_os": "Linux",
-  "candidate_sha": "7cfdc9d5c3c35d6733cae25fbb352a043e14f81a",
+  "candidate_sha": "8706483ad3a0d4552e01e36c409aaf1ea7f12120",
   "channel": "dev",
   "deployment_branch": "dev",
   "device_validation_status": "not_performed",
@@ -70,8 +70,8 @@
     },
     "tinygrad_gitlink_sha": "8ece463716190a5ccc93d6a0f3894b97f726eae2"
   },
-  "patchset_sha": "795fb2d2753db60eadb0d426be6d004554c824af81ac89adcd66d2ada4334c6f",
-  "published_merge_sha": "bcd8e463fa942879d45698a05c736ecf5a2fa28e",
+  "patchset_sha": "951554010242a540f6d25b189f6b738311ae07770bf9fa9a04e9f125df27d172",
+  "published_merge_sha": "2fff1245e58fc68e56e31fb002fd6a52b7f49c5b",
   "required_payload_contract": {
     "model_artifact_sha256": {
       "openpilot/selfdrive/modeld/models/dm_warp_1344x760_tinygrad.pkl": "2dd6981ffe3939e090ad105024c285a65ec8b61b1e911d158d7f6a49e1595def",
@@ -107,5 +107,5 @@
   "source_sha": "fa0c401a4cea7abcf46ba3cafc656e5d1be38d88",
   "staging_sha": "da4d7a00b4ccdd315f73351b7dcd0506ffaf4ffd",
   "staging_version": "sunnypilot v2026.003.000 (staging)",
-  "workflow_run_id": "50835837462"
+  "workflow_run_id": "50957929692"
 }
