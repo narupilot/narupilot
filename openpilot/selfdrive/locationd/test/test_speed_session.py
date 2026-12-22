@@ -194,3 +194,17 @@ def test_trip_transition_preserves_direction_and_rejects_conflicting_codes(tmp_p
   obs.last = {160: (10., 0, 45.), 426: (10., 0, 255)}
   obs.update_display(state, 10., True, False, True, 45.)
   assert not state.active and not state.returnOffset
+
+
+def test_unidentified_drives_resume_after_first_snapshot_claimed(tmp_path):
+  first, path = open_session(tmp_path, 'A', '', FW, 1., 1)
+  seed(first)
+  assert save_session(first, path, 0., closing=True)
+  promoted, _ = open_session(tmp_path, 'A', VIN_A, FW, 1., 2)
+  assert promoted.trips == ['first']
+  fresh, new_path = open_session(tmp_path, 'A', '', FW, 1., 3)
+  assert path != new_path and not fresh.trips
+  seed(fresh, 'later')
+  assert save_session(fresh, new_path, 0., closing=True)
+  restored, again = open_session(tmp_path, 'A', '', FW[::-1], 1., 4)
+  assert again == new_path and restored.trips == ['later'] and not restored.qualified

@@ -99,8 +99,8 @@ class Observer:
     raw = y*self.learner.quantum
     fresh = cluster[0] > self.consumed
     if fresh:
-      nearest = min(self.wheels, key=lambda item: abs(item[0]-cluster[0]), default=(wheel[0], x))
-      if abs(nearest[0]-cluster[0]) > .03:
+      nearest = next((row for row in reversed(self.wheels) if row[0] <= cluster[0]), (wheel[0], x))
+      if not 0 <= cluster[0]-nearest[0] <= .03:
         self.reset_estimates()
         return y, None
       self.trip.observe(cluster[0], nearest[1], raw)
@@ -114,7 +114,7 @@ class Observer:
     else:
       self.temp_wheel = None
     if fresh:
-      self.learner.observe(cluster[0], nearest[1], raw, self.temp_target, self.wheels or None)
+      self.learner.observe(cluster[0], nearest[1], raw, self.temp_target, [row for row in self.wheels if row[0] <= cluster[0]] or None)
     return y, self.learner.output if requested else None
 
   @staticmethod

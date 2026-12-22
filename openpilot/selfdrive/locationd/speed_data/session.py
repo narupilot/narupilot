@@ -184,7 +184,7 @@ def open_session(root: Path, platform: str, vin: str, firmware: list, step: floa
   matches = _matching_ecu(root, prefix, platform, step, ecu)
   if vin_path:
     assert vin_hash is not None
-    path = vin_path.with_name(f"{vin_path.stem}-{suffix}.json")
+    path = vin_path.with_name(f"ts1-{vin_path.stem}-{suffix}.json")
     records = (_read(path), _read(path.with_suffix('.bak')), _read(path.with_suffix('.pending'), path),
                _read(path.with_suffix('.pending-bak'), path))
     for record in records:
@@ -205,7 +205,7 @@ def open_session(root: Path, platform: str, vin: str, firmware: list, step: floa
     return learner, path
   if len(ecu) >= MIN_ANCHORS:
     usable = [(p, r) for p, r in matches if not p.with_suffix('.claim').exists()]
-    if len(matches) == 1 and len(usable) == 1 and _restore(learner, usable[0][1]):
+    if len(usable) == 1 and _restore(learner, usable[0][1]):
       path, record = usable[0]
       identity['anchors'] = record['identity']['anchors']
     else:

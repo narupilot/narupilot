@@ -27,7 +27,7 @@ class Band:
     self.probe: np.ndarray | None = None
     self.linear: np.ndarray | None = None
     self.active: np.ndarray | None = None
-    self.bounds = (0., 0.)
+    self.bounds = self.probe_bounds = (0., 0.)
     self.test: list[tuple[int, bool, int, float]] = []
     self.health: deque[int] = deque(maxlen=80)
     self.last_score: tuple[int, float, float] | None = None
@@ -70,6 +70,7 @@ class Band:
       z = targets + .96*np.clip(x@fit-targets, -.45*q, .45*q)
     self.count += len(x)
     if self.probe is None and self.count >= 2*BATCH and self.high-self.low >= 2*q:
+      self.probe_bounds = self.low, self.high
       self.probe = fit
       self.test.clear()
 
@@ -91,7 +92,7 @@ class Band:
         and total <= sum(e[2] for e in self.test)):
       self.active = self.probe
       self.health.clear()
-      self.bounds = self.low, self.high
+      self.bounds = self.probe_bounds
     self.probe = None
     self.test.clear()
 
@@ -112,6 +113,7 @@ class Band:
       raise ValueError("invalid speed fit")
     b.count, b.low, b.high = n, lo, hi
     if n >= 2*BATCH:
+      b.probe_bounds = lo, hi
       b.probe = b.solve()
     return b
 
@@ -188,7 +190,7 @@ class Learner:
         self.shifted = True
       elif 0 <= estimate <= 255 and abs(estimate-wheel) <= 12:
         self.output = estimate
-    if b.probe is not None and b.low <= wheel <= b.high:
+    if b.probe is not None and b.probe_bounds[0] <= wheel <= b.probe_bounds[1]:
       self.prediction = wheel+float(x@b.probe)
       error = abs(code(self.prediction, q)-code(raw, q))
       self.count += 1
