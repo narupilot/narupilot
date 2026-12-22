@@ -1,6 +1,6 @@
-From 9f775f09d656c5aa78b190e967d48bb9f00acaf3 Mon Sep 17 00:00:00 2001
+From da8d070954c7958f4b6742c98b7bd62b17beabd8 Mon Sep 17 00:00:00 2001
 From: dltkddnr04 <37734227+dltkddnr04@users.noreply.github.com>
-Date: Tue, 22 Dec 2026 13:13:12 +0900
+Date: Tue, 22 Dec 2026 13:18:45 +0900
 Subject: [PATCH] narupilot speed-source-selection@1.7.0
 
 ---
@@ -27,13 +27,13 @@ Subject: [PATCH] narupilot speed-source-selection@1.7.0
  .../speed_data/validation/__init__.py         |   0
  .../speed_data/validation/replay_observer.py  | 149 +++++++
  .../speed_data/validation/verify_inputs.py    | 148 +++++++
- openpilot/selfdrive/locationd/speedd.py       | 310 +++++++++++++
+ openpilot/selfdrive/locationd/speedd.py       | 312 +++++++++++++
  .../locationd/test/test_speed_census.py       |  79 ++++
  .../locationd/test/test_speed_cruise.py       | 171 +++++++
  .../locationd/test/test_speed_layouts.py      | 135 ++++++
  .../locationd/test/test_speed_session.py      | 245 ++++++++++
  .../locationd/test/test_speed_temporary.py    | 103 +++++
- .../locationd/test/test_speed_timeseries.py   | 133 ++++++
+ .../locationd/test/test_speed_timeseries.py   | 139 ++++++
  .../locationd/test/test_speed_vin.py          |  46 ++
  .../selfdrive/locationd/test/test_speedd.py   |  64 +++
  .../ui/mici/layouts/settings/vehicle.py       | 113 ++++-
@@ -49,7 +49,7 @@ Subject: [PATCH] narupilot speed-source-selection@1.7.0
  openpilot/selfdrive/ui/ui_state.py            |  17 +
  openpilot/system/manager/manager.py           |  15 +
  openpilot/system/ui/lib/application.py        |   2 +-
- 45 files changed, 4213 insertions(+), 10 deletions(-)
+ 45 files changed, 4221 insertions(+), 10 deletions(-)
  create mode 100644 openpilot/selfdrive/assets/fonts/.gitattributes
  create mode 100644 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Speed.LICENSE
  create mode 100644 openpilot/selfdrive/assets/fonts/NotoSansCJKkr-Speed.otf
@@ -3432,10 +3432,10 @@ index 0000000000000000000000000000000000000000..8a332660760cc17487140dde8d53625a
 +  main()
 diff --git a/openpilot/selfdrive/locationd/speedd.py b/openpilot/selfdrive/locationd/speedd.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..5925e1f12477d2bf38739f62f28937269fa5dbc2
+index 0000000000000000000000000000000000000000..1a8e7b94cb7c66a97d44f774d5a63d478b7f3dde
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/speedd.py
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,312 @@
 +"""Optional read-only CAN observer. No control subscribers or actuator messages."""
 +from collections import deque
 +import math
@@ -3566,7 +3566,9 @@ index 0000000000000000000000000000000000000000..5925e1f12477d2bf38739f62f2893726
 +    if previous is None or not 0 <= dt < .25:
 +      return target-wheel
 +    step = wheel-previous
-+    rate = max(.9*abs(step), 2.*dt)
++    # Allow up to 0.3 km/h correction per nominal tick at steady creep;
++    # keep the existing moving-speed limit and direction constraint.
++    rate = max(.9*abs(step), (6. if wheel < 10 else 2.)*dt)
 +    change = min(rate, max(-rate, target-wheel-offset))
 +    if step and change*step < 0:
 +      change = math.copysign(min(abs(change), .9*abs(step)), change)
@@ -4511,10 +4513,10 @@ index 0000000000000000000000000000000000000000..b9ffa0fc070885dfb38fe1166921604e
 +  assert model.display(.2, 2.9, 3.) == 3.
 diff --git a/openpilot/selfdrive/locationd/test/test_speed_timeseries.py b/openpilot/selfdrive/locationd/test/test_speed_timeseries.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..9026c18f65c9c7f83cbc6af6bef724ee3d5367e6
+index 0000000000000000000000000000000000000000..fd451a74749bc9d83efa7d5f6972742757e36038
 --- /dev/null
 +++ b/openpilot/selfdrive/locationd/test/test_speed_timeseries.py
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,139 @@
 +from copy import deepcopy
 +import math
 +
@@ -4648,6 +4650,12 @@ index 0000000000000000000000000000000000000000..9026c18f65c9c7f83cbc6af6bef724ee
 +    assert read.observedKph == 37. and read.wheelKph == 35.
 +    assert read.displayModel == 2 and read.approvedBands == 8 and read.clusterRequested
 +    assert read.trainingSamples > 2000 and read.speedBand == 3
++
++
++def test_display_offset_step_and_direction_through_creep_boundary():
++  for wheel, expected in ((2.9, .30), (3.1, .30), (9.9, .30), (10., .10), (40., .10)):
++    assert math.isclose(Observer.limit(.05, wheel, wheel+1, 0., wheel, 0.), expected)
++    assert -.05 < Observer.limit(.05, wheel, wheel-1, 0., wheel-.05, 0.) <= 0
 diff --git a/openpilot/selfdrive/locationd/test/test_speed_vin.py b/openpilot/selfdrive/locationd/test/test_speed_vin.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..55d0aceb2a823ee5ad9fefaa154e5184210c6103

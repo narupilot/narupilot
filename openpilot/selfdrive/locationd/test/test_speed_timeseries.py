@@ -131,3 +131,9 @@ def test_speed_diagnostics_wire_round_trip():
     assert read.observedKph == 37. and read.wheelKph == 35.
     assert read.displayModel == 2 and read.approvedBands == 8 and read.clusterRequested
     assert read.trainingSamples > 2000 and read.speedBand == 3
+
+
+def test_display_offset_step_and_direction_through_creep_boundary():
+  for wheel, expected in ((2.9, .30), (3.1, .30), (9.9, .30), (10., .10), (40., .10)):
+    assert math.isclose(Observer.limit(.05, wheel, wheel+1, 0., wheel, 0.), expected)
+    assert -.05 < Observer.limit(.05, wheel, wheel-1, 0., wheel-.05, 0.) <= 0

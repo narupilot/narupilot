@@ -128,7 +128,9 @@ class Observer:
     if previous is None or not 0 <= dt < .25:
       return target-wheel
     step = wheel-previous
-    rate = max(.9*abs(step), 2.*dt)
+    # Allow up to 0.3 km/h correction per nominal tick at steady creep;
+    # keep the existing moving-speed limit and direction constraint.
+    rate = max(.9*abs(step), (6. if wheel < 10 else 2.)*dt)
     change = min(rate, max(-rate, target-wheel-offset))
     if step and change*step < 0:
       change = math.copysign(min(abs(change), .9*abs(step)), change)
