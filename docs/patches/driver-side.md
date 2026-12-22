@@ -199,3 +199,28 @@ Dev 제품 트리에서 의존성 변경 전후 운전석 기능 파일 차이�
 - [`1.0.6.patch`](../../narupilot/patches/versions/driver-side/1.0.6.patch)
 - SHA-256 `ba1d1d58143e521efd1909fa95c6a8c3eee7cb2be8d3abb4eec213a47b2bbe66`
 - 원본 커밋 `f40a4b2ab32e3508b140e88f4ae9208ceeaa09fb`
+
+<a id="version-1-0-7"></a>
+## 버전 1.0.7
+
+### 변경 사항
+
+speed-source-selection@1.7.0으로 의존성을 갱신합니다. 운전석 기능 변경은 없습니다.
+
+### 안전 영향
+
+기존 운전자 감시와 제어 제한을 유지합니다.
+
+### 검증 결과
+
+제품 트리 비교에서 감시 코드 차이가 없습니다. 실기기 검증은 not_performed입니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.7.0`
+
+### 실제 패치 파일
+
+- [`1.0.7.patch`](../../narupilot/patches/versions/driver-side/1.0.7.patch)
+- SHA-256 `d217cb738d17c6dda47687c47c0b1787f5bfc38284925c3266d748a3a7495302`
+- 원본 커밋 `e37e8d8806c1916018d2a185d3aa44fd9851a6ae`
