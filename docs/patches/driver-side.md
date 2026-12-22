@@ -174,3 +174,28 @@ VIN별 원본, IsRhdDetected 출력 캐시, 최초 판정과 수동 우선권을
 - [`1.0.5.patch`](../../narupilot/patches/versions/driver-side/1.0.5.patch)
 - SHA-256 `1ef8eacd0507d222a93dcd6040603f05b635e5abb16080f6351edf6e0403bc40`
 - 원본 커밋 `1c298f5adddd0822755c8c62527fd54010838ecd`
+
+<a id="version-1-0-6"></a>
+## 버전 1.0.6
+
+### 변경 사항
+
+speed-source-selection@1.6.0을 선행 패치로 고정합니다. 좌석 판정 및 UI 동작 변경은 없습니다.
+
+### 안전 영향
+
+감시 정책과 차량 제어를 유지합니다.
+
+### 검증 결과
+
+Dev 제품 트리에서 의존성 변경 전후 운전석 기능 파일 차이가 없습니다. 실기기 검증은 not_performed입니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.6.0`
+
+### 실제 패치 파일
+
+- [`1.0.6.patch`](../../narupilot/patches/versions/driver-side/1.0.6.patch)
+- SHA-256 `ba1d1d58143e521efd1909fa95c6a8c3eee7cb2be8d3abb4eec213a47b2bbe66`
+- 원본 커밋 `f40a4b2ab32e3508b140e88f4ae9208ceeaa09fb`
