@@ -1237,5 +1237,9 @@ msgid "Not selected"
 msgstr ""
 
 #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
-msgid "VIN unavailable"
+msgid "Vehicle unavailable"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Driver Side\n(this drive)"
 msgstr ""
