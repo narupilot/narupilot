@@ -7,7 +7,7 @@
 - staging 수용, 기준선 재빌드와 쓰기 권한을 가진 workflow는 GitHub의 `main-source`에서만 실행합니다. `narupilot-automation` environment의 `NARUPILOT_AUTOMATION_TOKEN`은 신뢰된 main-source job에서 필요한 ref/tag 쓰기에만 사용합니다.
 - 예약·수동 staging intake는 같은 workflow 경로를 사용합니다. [채널 선택 정책](upstream-policy.md)에 따라 현재 Dev만 게시합니다. 동결 중에는 별도 Stable 재빌드·승인 작업을 실행하지 않습니다. 수동 실행은 현재 staging SHA 일치만 확인합니다. 임의 source SHA, 패치 집합, 채널·대상 ref 또는 검증 생략 값을 입력할 수 없습니다.
 - 실패, 취소, 필수 검증 누락, 입력 경쟁 변경은 게시 실패로 처리합니다. 기존 정상 source ref와 artifact를 유지하고, 보호 규칙 완화나 force push를 사용하지 않습니다.
-- 채널별 자동 검증이 통과하면 해당 `dev` 또는 `main` 배포 ref와 공개 릴리스를 갱신합니다. provenance는 실기기 검증을 수행하지 않았음을 `device_validation_status: not_performed`로 표시하며, CI 성공을 실기기 시험으로 표현하지 않습니다.
+- 최초 게시와 복구 시 [채널별 차량 검증 기준](upstream-policy.md#채널별-차량-검증-기준)을 확인합니다. Dev 릴리스에는 실험 범위와 미수행 시험을 기록하고, Stable 릴리스에는 대상 차량·변경 버전과 시험 결과의 대응을 확인합니다. provenance는 실기기 검증을 수행하지 않았음을 `device_validation_status: not_performed`로 표시하며, CI 성공을 실기기 시험으로 표현하지 않습니다.
 
 2026-12-09 관측 ID `a90fe6b03d2e654ac6e68837d319191aa6fae22065b71b51d072129e340a8c49`은 staging `1fabc6d385224166e7b0541a147b02f034be1d66`이 이미 승인된 source `7892ef827a7be3f86205ee77cd4599aae2d72d63`보다 뒤인 source `8c35e9a5408346363142cc752cf4e8d3b06020b7`을 가리킨 사실을 기록합니다. 해당 관측은 ledger에 남아 있고 해결 기록은 없습니다. 독립 검토로 [stale publish run #48129928276](https://github.com/sunnypilot/sunnypilot/actions/runs/48129928276/job/147711238417)이 staging을 force-update한 원인은 확인했으나, 조향 변경 [PR #2169](https://github.com/sunnypilot/sunnypilot/pull/2169) 관련 열린 [결함 보고 #2137](https://github.com/sunnypilot/sunnypilot/issues/2137)의 안전 영향은 아직 해소되지 않았습니다.
 

@@ -199,7 +199,7 @@ git commit -m "feat: integrate <PATCH_ID> patch tree"
 
 운영 파일 및 검토된 상속 workflow는 제품 트리 비교에서 정책에 따라 처리됩니다. 검증기가 운영 파일 경로에 대한 패치 변경이나 등록되지 않은 workflow를 거부하면 이를 제품 패치로 우회하지 말고 유지 관리자에게 문의합니다.
 
-PR의 dev-source Linux CI가 `narupilot-dev-ci.yml`에 선언된 lint, Linux build, 통합·안전 회귀 및 fixture 검증을 정확한 PR head SHA에서 실행합니다. 로컬 환경에서 실행할 수 없는 Linux 전용 명령을 성공했다고 표시하지 않습니다. 주행·안전 동작 변경은 검토된 차량/안전 회귀와 필요한 벤치·차량 검증을 별도로 마련합니다. 배포 provenance는 `device_validation_status: not_performed`를 기록합니다. 자동 검증 통과 시 검증된 `dev` 또는 `main` ref가 갱신되지만, 이는 comma four 실기기 설치·업데이트·롤백 시험 완료를 뜻하지 않습니다.
+PR의 dev-source Linux CI가 `narupilot-dev-ci.yml`에 선언된 lint, Linux build, 통합·안전 회귀 및 fixture 검증을 정확한 PR head SHA에서 실행합니다. 로컬 환경에서 실행할 수 없는 Linux 전용 명령을 성공했다고 표시하지 않습니다. 주행·안전 동작 변경 PR에는 차량·안전 회귀 결과와 아직 수행하지 않은 시험을 구분해 적습니다. Dev와 Stable의 요구사항은 [채널별 차량 검증 기준](upstream-policy.md#채널별-차량-검증-기준)을 따릅니다. 배포 provenance는 `device_validation_status: not_performed`를 기록합니다. 채널별 조건을 충족해 설치 ref가 갱신되더라도, 이는 comma four 실기기 설치·업데이트·롤백 시험 완료를 뜻하지 않습니다.
 
 ## PR 제출과 자동 검증 확인
 
@@ -256,7 +256,7 @@ NARUPILOT_STABLE_REF=origin/main-source NARUPILOT_DEV_REF=HEAD .venv/bin/python 
 2. `main-source`에서 stable 승인용 작업 브랜치를 만들고, 새 버전이면 dev-source의 해당 `.patch`와 catalog 버전 항목을 복사합니다. 기존 버전 artifact나 metadata를 고쳐 쓰지 않습니다.
 3. catalog의 해당 버전에 관리자의 `approval` metadata를 기록하고 `stable.series`에서 의도한 정확한 버전만 선택합니다. PR에는 검토자, 근거, dev CI 출처, patch SHA-256, 의존성 및 안전/차량 영향 자료를 설명합니다.
 4. `main-source` 대상 PR의 stable approval 검증이 위 dev CI 출처와 정확한 series/catalog/artifact 바이트를 확인하고, 모든 dependency가 dev에서 검증되었으며 stable에서 승인·선택 가능한지, 해시·불변성·선택 순서·전체 stable replay가 맞는지 확인하는 것을 기다립니다. 실패 시 승인 우회나 검증 생략 없이 오류를 해결합니다.
-5. PR 병합 후에도 승인은 승인 카탈로그 상태일 뿐입니다. stable 후보의 별도 Linux·안전 회귀·ARM64/AGNOS 검증 및 게시가 성공하기 전까지 stable source ref나 배포 artifact가 갱신됐다고 보고하지 않습니다. 실기기 검증을 요구하는 source/patchset별 수동 승인 게이트는 없습니다. 실기기 검증 여부는 항상 미수행으로 명시하고 자동 CI 성공과 혼동하지 않습니다.
+5. PR 병합 후에도 승인은 승인 카탈로그 상태일 뿐입니다. stable 후보의 별도 Linux·안전 회귀·ARM64/AGNOS 검증 및 게시가 성공하기 전까지 stable source ref나 배포 artifact가 갱신됐다고 보고하지 않습니다. 실기기 검증을 요구하는 source/patchset별 수동 승인 게이트는 없습니다. 주행·안전 변경의 Stable 편입 요청에 [채널별 차량 검증 기준](upstream-policy.md#채널별-차량-검증-기준)에 따른 시험 대상과 통과 근거를 첨부합니다. 빌드 자체의 실기기 검증 상태와 구분합니다.
 
 새 버전 artifact와 catalog metadata를 dev-source에서 가져오는 기본 명령은 다음과 같습니다. `PATCH_ID`, `VERSION`을 검증 완료된 값으로 지정하고, 의존 패치가 있으면 선행 승인 PR을 먼저 완료합니다. 아래 복사 명령은 patch 파일을 dev-source ref에서 그대로 가져와 해시를 대조하며, 기존 경로가 있으면 덮어쓰지 않고 실패합니다.
 
