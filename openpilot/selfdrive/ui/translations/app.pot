@@ -1219,3 +1219,27 @@ msgstr ""
 #: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
 msgid "scroll for details"
 msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Driver Side"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Left"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Right"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Not selected"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Vehicle unavailable"
+msgstr ""
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "Driver Side\n(this drive)"
+msgstr ""
