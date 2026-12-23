@@ -149,6 +149,23 @@ class UIState(UIStateSP):
   def is_offroad(self) -> bool:
     return not self.started
 
+  def display_speed(self, original: float) -> float:
+    service = "speedStateSP"
+    if self.started and self.CP is not None and self.sm.alive[service] and self.sm.valid[service] and self.received_since_started(service):
+      state = self.sm[service]
+      age = time.monotonic() - self.sm.logMonoTime[service] * 1e-9
+      if 0 <= age < .15 and state.supported and state.platform == self.CP.carFingerprint:
+        if self.sm.valid["carState"] and self.sm.alive["carState"]:
+          original = self.sm["carState"].vEgo
+          offset = getattr(state, "returnOffset", 0.)
+          if (state.observed and not state.active and not state.validated and abs(offset) < 4
+              and 0 <= original + offset <= 75):
+            return original + offset
+        if ((state.validated or getattr(state, "temporary", False)) and state.active and state.observed
+            and 0 <= state.clusterSpeed <= 75 and abs(state.clusterSpeed - original) < 4):
+          return state.clusterSpeed
+    return original
+
   def received_since_started(self, service: str) -> bool:
     return self.sm.recv_frame[service] > self._started_frame
 

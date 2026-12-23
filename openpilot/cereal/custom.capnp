@@ -506,7 +506,53 @@ struct GpsLocationSP @0xcb9fd56c7057593a {
   fused @8 :Bool;  # false while passing the raw fix through
 }
 
-struct CustomReserved11 @0xc2243c65e0340384 {
+struct SpeedStateSP @0xc2243c65e0340384 {
+  platform @0 :Text;
+  supported @1 :Bool;
+  active @2 :Bool;
+  clusterSpeed @3 :Float32; # instantaneous m/s, display only
+  observed @4 :Bool;
+  rawByte @5 :UInt8; # 8-bit layouts only, zero for MQB
+  coverage @6 :Float32;
+  progress @7 :Float32;
+  samples @8 :UInt32;
+  trips @9 :UInt16;
+  shifted @10 :Bool;
+  validated @11 :Bool; # personalized fit quality, not signal identity
+  matchRate @12 :Float32;
+  meanError @13 :Float32; # km/h
+  maxError @14 :Float32; # km/h
+  rawCode @15 :UInt16; # untruncated observed display code, including 10-bit MQB
+  partial @16 :Bool;
+  ready @17 :Bool;
+  returnOffset @18 :Float32; # m/s, decaying visual residual only on statistical withdrawal
+  temporary @20 :Bool; # current drive only, never personal validation
+  defaultModel @19 :Bool; # retained for legacy log readers
+  clusterRequested @21 :Bool;
+  displayModel @22 :UInt8; # 0 wheel, 1 temporary, 2 personal
+  speedBand @23 :UInt8; # 10 km/h bins, 255 unknown
+  decisionMask @24 :UInt16;
+  approvedBands @25 :UInt32;
+  pendingBands @26 :UInt32;
+  trainingSamples @27 :UInt32;
+  validationSamples @28 :UInt16;
+  transitionSamples @29 :UInt16;
+  identityScope @30 :UInt8;
+  restoreStatus @31 :UInt8;
+  saveStatus @32 :UInt8;
+  modelChange @33 :UInt8;
+  # Diagnostic speeds in km/h, negative if absent.
+  wheelKph @34 :Float32;
+  observedKph @35 :Float32;
+  temporaryKph @36 :Float32;
+  candidateKph @37 :Float32;
+  approvedKph @38 :Float32;
+  displayKph @39 :Float32;
+  validationMatch @40 :Float32;
+  convergenceKph @41 :Float32;
+  rejectionMask @42 :UInt16;
+  validationMae @43 :Float32;
+  healthErrors @44 :UInt16;
 }
 
 struct CustomReserved12 @0x9ccdc8676701b412 {
