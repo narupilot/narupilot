@@ -4,7 +4,6 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and contributors.
 Licensed under the MIT License; see LICENSE.md.
 """
 import json
-import hashlib
 import time
 
 from opendbc.sunnypilot.car.interfaces import has_bsm
@@ -27,12 +26,15 @@ STEERING_ANGLE_SOURCES = ("SAS", "MDPS")
 SPEED_SOURCE_PARAM = "SpeedSource"
 
 
-def driver_side_change_allowed(key):
+def driver_side_change_allowed(key, reader=None):
   # Require live evidence from this driving session before changing monitoring.
   if not key or not ui_state.is_onroad() or ui_state.CP is None:
     return False
-  vin = ui_state.CP.carVin
-  if not vin or hashlib.sha256(vin.encode("utf-8")).hexdigest() != key:
+  if reader is None:
+    from openpilot.selfdrive.monitoring.driver_side import SideReader
+    reader = SideReader()
+  current_key, _ = reader.read(ui_state.params, repair=True)
+  if current_key != key or reader.identity.platform != ui_state.CP.carFingerprint or reader.identity.vin != ui_state.CP.carVin:
     return False
   sm = ui_state.sm
   services = ("carState", "carControl", "selfdriveState", "selfdriveStateSP")
@@ -47,6 +49,11 @@ def driver_side_change_allowed(key):
 
 
 class DriverSideToggle(BigMultiToggle):
+  def _get_label_font_size(self):
+    # Use the native long-title size for the two-line session label in both languages.
+    return 42 if "\n" in self.text else super()._get_label_font_size()
+
+
   def __init__(self):
     from openpilot.selfdrive.monitoring.driver_side import SideReader
     self._reader = SideReader()
@@ -62,16 +69,18 @@ class DriverSideToggle(BigMultiToggle):
 
   def _allowed(self):
     key, _ = self._read()
-    return driver_side_change_allowed(key)
+    return driver_side_change_allowed(key, self._reader)
 
   def _refresh(self):
     self._side_key, self._side = self._read()
     if self._side_key != self._failed_key:
       self._failed_key = None
     self._options = [tr("Left"), tr("Right")]
-    self.set_text(tr("Driver Side"))
+    identity = getattr(self._reader, "identity", None)
+    session_only = self._side_key is not None and identity is not None and not identity.persistent
+    self.set_text(tr("Driver Side\n(this drive)") if session_only else tr("Driver Side"))
     if self._side_key is None:
-      value = tr("VIN unavailable")
+      value = tr("Vehicle unavailable")
     elif self._failed_key or self._reader.damaged:
       value = tr("Error")
     elif self._side is None:
@@ -97,7 +106,7 @@ class DriverSideToggle(BigMultiToggle):
   def _save_side(self, key, right):
     from openpilot.selfdrive.monitoring.driver_side import set_side
     current_key, _ = self._read()
-    allowed = key is not None and current_key == key and driver_side_change_allowed(key)
+    allowed = key is not None and current_key == key and driver_side_change_allowed(key, self._reader)
     saved = allowed and set_side(ui_state.params, key, right)
     self._retry_right = right
     self._failed_key = key if allowed and not saved else None

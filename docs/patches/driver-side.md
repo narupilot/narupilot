@@ -15,7 +15,7 @@ summary: 차량별로 최초 감지한 운전석을 기억하며 정차 중 왼�
 
 Mici Vehicle의 Driver Side(운전자 위치)는 왼쪽과 오른쪽만 순환합니다. 미선택은 두 표시등을 모두 끄며 첫 터치는 왼쪽, 다음 터치는 오른쪽을 저장합니다. 차량 정보가 확인되지 않으면 선택할 수 없습니다. 연결된 차량의 현재 세션에서 정차와 제어 해제를 확인하고 저장 직전에 다시 검사합니다.
 
-VIN별 영속 기록만 원본입니다. 1.0.1부터 IsRhdDetected는 현재 차량의 적용 방향을 알리는 출력 캐시입니다. 현재 CarParams, CarParamsCache, CarParamsPersistent가 일치하고 ControlsReady이며 유효한 VIN이 있을 때만 해시 키로 저장합니다. 전원이 꺼진 차량의 과거 캐시만으로는 선택할 수 없습니다. 본체의 차량 식별 결과를 사용하며 추가 VIN 조회는 수행하지 않습니다.
+장기 저장 원본은 VIN별 영속 기록이며 1.1.0부터 VIN 미확보 시 현재 주행 선택을 별도로 허용합니다. 1.0.1부터 IsRhdDetected는 현재 차량의 적용 방향을 알리는 출력 캐시입니다. 현재 CarParams, CarParamsCache, CarParamsPersistent가 일치하고 ControlsReady이며 유효한 VIN이 있을 때만 해시 키로 저장합니다. 전원이 꺼진 차량의 과거 캐시만으로는 선택할 수 없습니다. 본체의 차량 식별 결과를 사용하며 추가 VIN 조회는 수행하지 않습니다.
 
 ## 변경 범위
 
@@ -224,3 +224,28 @@ speed-source-selection@1.7.0으로 의존성을 갱신합니다. 운전석 기�
 - [`1.0.7.patch`](../../narupilot/patches/versions/driver-side/1.0.7.patch)
 - SHA-256 `d217cb738d17c6dda47687c47c0b1787f5bfc38284925c3266d748a3a7495302`
 - 원본 커밋 `e37e8d8806c1916018d2a185d3aa44fd9851a6ae`
+
+<a id="version-1-1-0"></a>
+## 버전 1.1.0
+
+### 변경 사항
+
+시동이 켜지고 현재 차량이 확인된 경우 VIN이 비어 있거나 미확인 표식이면 Vehicle의 운전자 위치(이번 주행만)에서 왼쪽과 오른쪽을 선택할 수 있습니다. 미선택 상태는 자동 판정을 사용합니다. VIN이 있으면 기존 파일을 그대로 읽습니다. 공통 narupilot_identity의 VIN 키와 ECU 구성 증거를 사용합니다.
+
+### 안전 영향
+
+세 차량 파라미터의 일치와 ControlsReady, 실제 연결, 정차, 제어 해제를 확인합니다. 세션 선택은 현재 경로와 차량 정보에 묶으며 로거가 없으면 ControlsReady 생성 기록으로 구분합니다. 세션 파라미터는 주행 전환 시 삭제합니다. ECU 일치만으로 이전 선택을 복원하지 않습니다. VIN이 나중에 확인되면 해당 VIN의 기존 기록을 우선하며, 수동 설정을 영구 저장하려면 정차·제어 해제 후 다시 선택합니다. 모델과 경고 기준은 변경하지 않습니다.
+
+### 검증 결과
+
+VIN 미확보, 양방향 수동 선택, 세션 내 프로세스 재시작, 시동 전환, 동일 사양의 다른 차량, 늦은 VIN과 활성 제어 중 좌석 유지, 손상된 기록을 회귀 시험합니다. 실기기 검증은 not_performed입니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.8.0`
+
+### 실제 패치 파일
+
+- [`1.1.0.patch`](../../narupilot/patches/versions/driver-side/1.1.0.patch)
+- SHA-256 `cf536d8d219779b3dcaeaa4adeb1a091fb439368fd2360fd32a7d94571a37ccd`
+- 원본 커밋 `540491dabc8f93ce5b01c9b9658a68ceaa2c6025`

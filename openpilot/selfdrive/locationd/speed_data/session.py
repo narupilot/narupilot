@@ -1,5 +1,4 @@
 """Local speed learning storage. Restored data always requires live validation."""
-import hashlib
 import json
 import math
 import os
@@ -8,6 +7,7 @@ import secrets
 import tempfile
 from pathlib import Path
 
+from openpilot.common.narupilot_identity import anchors, compatible, digest, vin_key
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
 
 SCHEMA = 1
@@ -17,16 +17,9 @@ MAX_RECORDS = 256
 HEX = re.compile(r"[0-9a-f]{64}")
 
 
-def digest(value) -> str:
-  return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
-
-
 def cache_path(root: Path, platform: str, vin: str) -> Path | None:
-  if (not isinstance(vin, str) or not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", vin)
-      or len(set(vin)) < 3 or vin.endswith('XXXXXX')):
-    return None
-  # Retain the existing VIN filename derivation.
-  return root / (hashlib.sha256((platform + "\0" + vin).encode()).hexdigest() + ".json")
+  key = vin_key(vin, platform)
+  return root / (key + ".json") if key else None
 
 
 def drive_id(started_mono_time: int) -> str:
@@ -35,36 +28,6 @@ def drive_id(started_mono_time: int) -> str:
   except OSError:
     boot = ''
   return f"{boot}:{started_mono_time}" if boot else str(started_mono_time)
-
-
-def anchors(firmware) -> dict[str, str]:
-  # Hash addresses and versions separately. Duplicate addresses with different
-  # versions are ambiguous and cannot be used as identity evidence.
-  found, ambiguous = {}, set()
-  if not isinstance(firmware, (list, tuple)):
-    return {}
-  for row in firmware:
-    try:
-      address, sub, version = row
-      if type(address) is not int or type(sub) is not int or not 0 <= address <= 0xFFFFFFFF or not 0 <= sub <= 255:
-        continue
-      if not isinstance(version, str) or not version or len(version) > 4096 or len(version) % 2:
-        continue
-      if not re.fullmatch(r'[0-9a-fA-F]+', version):
-        continue
-      key = digest(['ecu', address, sub])
-      value = digest(['version', address, sub, version.lower()])
-      if key in found and found[key] != value:
-        ambiguous.add(key)
-      found[key] = value
-    except (TypeError, ValueError):
-      continue
-  # Conflicting versions are evidence of ambiguity, not missing data.
-  return {} if ambiguous else dict(sorted(found.items()))
-
-
-def compatible(a: dict, b: dict) -> bool:
-  return all(a[k] == b[k] for k in a.keys() & b.keys())
 
 
 def _read(path: Path, primary: Path | None = None):

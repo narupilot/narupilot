@@ -1,4 +1,4 @@
-"""Optional read-only CAN observer. No control subscribers or actuator messages."""
+"""Optional read-only CAN observer. No actuator messages. Display estimates never replace physical speed."""
 from collections import deque
 import math
 import os
