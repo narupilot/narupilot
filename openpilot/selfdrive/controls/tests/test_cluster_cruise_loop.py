@@ -53,12 +53,13 @@ class Loop:
                                standstill=False, gasPressed=False, brakePressed=False),
       selfdriveState=SimpleNamespace(enabled=True),
       controlsState=SimpleNamespace(forceDecel=False),
+      carControl=SimpleNamespace(longActive=True, cruiseControl=SimpleNamespace(override=False)),
       speedStateSP=SimpleNamespace(platform="HYUNDAI_IONIQ_5", observed=True, supported=True,
-                                  active=True, clusterRequested=True, wheelKph=speed,
+                                  active=True, clusterRequested=True, temporary=True, validated=False, wheelKph=speed,
                                   observedKph=speed, displayKph=speed),
     )
 
-  def step(self, target, limit=None, gas=False, enabled=True, fault=None, force_decel=False, lead_accel=None):
+  def step(self, target, limit=None, gas=False, enabled=True, fault=None, force_decel=False, lead_accel=None, personal=False):
     self.tick += 1
     now = 10_000_000_000 + round(self.tick * DT * 1e9)
     self.sm.logMonoTime.update(modelV2=now, speedStateSP=now)
@@ -72,6 +73,8 @@ class Loop:
     car.canValid = fault != "can"
     self.sm["selfdriveState"].enabled = enabled
     self.sm["controlsState"].forceDecel = force_decel
+    self.sm["carControl"].longActive = enabled and fault != "longInactive"
+    self.sm["carControl"].cruiseControl.override = gas or fault == "override"
     self.sm.alive["speedStateSP"] = fault != "alive"
     self.sm.valid["speedStateSP"] = fault != "invalid"
     if fault == "stale":
@@ -80,6 +83,8 @@ class Loop:
     state.supported = fault != "unsupported"
     state.active = fault != "inactive"
     state.clusterRequested = fault != "inactive"
+    state.temporary = not personal and fault != "noModel"
+    state.validated = personal or fault == "twoModels"
     state.platform = "OTHER" if fault == "platform" else "HYUNDAI_IONIQ_5"
     state.wheelKph = self.v * 3.6
     # Raw cluster speed has a repeatable positive bias and an independent lag.
@@ -189,7 +194,8 @@ class TestClusterCruise(unittest.TestCase):
         check_steps_limits_stops_and_overrides(mph)
 
   def test_loss(self):
-    for fault in ("alive", "invalid", "stale", "observed", "unsupported", "inactive", "platform", "can"):
+    for fault in ("alive", "invalid", "stale", "observed", "unsupported", "inactive", "platform", "can",
+                  "longInactive", "override", "noModel", "twoModels"):
       with self.subTest(fault=fault):
         check_loss_never_raises_target(fault)
 
@@ -261,6 +267,42 @@ class TestClusterCruise(unittest.TestCase):
     sm["selfdriveState"].enabled = True
     state.clusterRequested = False
     assert loop.cluster.update(sm, 85 / 3.6) == 85 / 3.6
+
+  def test_only_speedd_supplies_the_correction(self):
+    for personal in (False, True):
+      for display in (87.65, 88.25):
+        loop = Loop(85, .4, .1)
+        loop.step(85, personal=personal)
+        sm = loop.sm
+        state = sm["speedStateSP"]
+        state.observedKph = 88.
+        state.displayKph = display
+        for _ in range(300):
+          sm.logMonoTime["modelV2"] += 50_000_000
+          sm.logMonoTime["speedStateSP"] = sm.logMonoTime["modelV2"]
+          ceiling = loop.cluster.update(sm, 85 / 3.6) * 3.6
+        self.assertAlmostEqual(ceiling, 85. - (display - 85.))
+
+  def test_model_transition_requires_full_window(self):
+    loop = Loop(85, .4, .1)
+    for _ in range(79):
+      self.assertAlmostEqual(loop.step(85)[0], 85.)
+    for _ in range(79):
+      self.assertAlmostEqual(loop.step(85, personal=True)[0], 85.)
+    self.assertLess(loop.step(85, personal=True)[0], 85.)
+
+  def test_duplicate_and_reversed_timestamps_cannot_certify(self):
+    loop = Loop(85, .4, .1)
+    for _ in range(79):
+      self.assertAlmostEqual(loop.step(85)[0], 85.)
+    sm = loop.sm
+    for _ in range(100):
+      self.assertAlmostEqual(loop.cluster.update(sm, 85 / 3.6) * 3.6, 85.)
+    sm.logMonoTime["speedStateSP"] -= 50_000_000
+    self.assertAlmostEqual(loop.cluster.update(sm, 85 / 3.6) * 3.6, 85.)
+    for _ in range(79):
+      self.assertAlmostEqual(loop.step(85)[0], 85.)
+    self.assertLess(loop.step(85)[0], 85.)
 
   def test_unqualified_vehicle_and_unobserved_speeds(self):
     for speed in (0., 10., 25., 140.):

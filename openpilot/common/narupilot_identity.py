@@ -3,6 +3,8 @@ import hashlib
 import json
 import re
 
+MIN_ANCHORS = 2
+
 
 def vin_key(vin: str, platform: str | None = None) -> str | None:
   """Preserve both legacy key namespaces without exposing a VIN in filenames."""
@@ -45,3 +47,8 @@ def anchors(firmware) -> dict[str, str]:
 
 def compatible(a: dict, b: dict) -> bool:
   return all(a[k] == b[k] for k in a.keys() & b.keys())
+
+
+def matching_config(a: dict, b: dict) -> bool:
+  """Evidence for a provisional match only. Consumers must revalidate locally."""
+  return len(a.keys() & b.keys()) >= MIN_ANCHORS and compatible(a, b)

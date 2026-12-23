@@ -7,12 +7,11 @@ import secrets
 import tempfile
 from pathlib import Path
 
-from openpilot.common.narupilot_identity import anchors, compatible, digest, vin_key
+from openpilot.common.narupilot_identity import MIN_ANCHORS, anchors, compatible, digest, matching_config, vin_key
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
 
 SCHEMA = 1
 MAX_BYTES = 4 * 1024 * 1024
-MIN_ANCHORS = 2
 MAX_RECORDS = 256
 HEX = re.compile(r"[0-9a-f]{64}")
 
@@ -130,7 +129,7 @@ def _matching_ecu(root: Path, prefix: str, platform: str, step: float, ecu: dict
     ident = record['identity']
     stored = ident['anchors']
     if (ident['scope'] == 'ecu' and ident['platform'] == platform and ident['step'] == step
-        and compatible(stored, ecu) and len(stored.keys() & ecu.keys()) >= MIN_ANCHORS):
+        and matching_config(stored, ecu)):
       matches.append((path, record))
   return matches
 
@@ -182,7 +181,7 @@ def open_session(root: Path, platform: str, vin: str, firmware: list, step: floa
         backup = _read(path.with_suffix('.bak'))
         stored = backup['identity'] if backup else {}
         if (backup and stored.get('scope') == 'ecu' and stored.get('platform') == platform and stored.get('step') == step
-            and compatible(stored['anchors'], ecu) and len(stored['anchors'].keys() & ecu.keys()) >= MIN_ANCHORS
+            and matching_config(stored['anchors'], ecu)
             and _restore(learner, backup)):
           record = backup
           learner.restore_status = 'backup'
