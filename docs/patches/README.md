@@ -1,5 +1,7 @@
 # 패치별 상세 명세
 
+버전별 시험·활성화 기록은 해당 버전의 상태입니다. 현재 릴리스 조건은 [채널별 차량 검증 기준](../upstream-policy.md#채널별-차량-검증-기준)을 따릅니다.
+
 아래 문서는 패치의 목적과 변경 이력을 설명합니다. 패치 ID와 각 버전은 `narupilot/patches/catalog.json`에, 채널별 적용 버전과 순서는 `dev.series`·`stable.series`에 고정합니다. README 목록은 이 기준 정보를 자동 검증해 제공합니다.
 
 카탈로그의 `approval.status`는 안정 승인 상태입니다. 그 값이나 `stable.series` 선택만으로 공개 릴리스 게시를 뜻하지 않습니다. 실제 게시 여부와 산출물은 [GitHub Releases](https://github.com/narupilot/narupilot/releases)에서 확인합니다.
