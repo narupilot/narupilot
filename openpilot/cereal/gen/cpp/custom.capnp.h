@@ -4507,6 +4507,8 @@ public:
 
   inline bool getNarupilotMdpsDeltaValid() const;
 
+  inline float getCruiseClusterSpeed() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -4564,6 +4566,9 @@ public:
 
   inline bool getNarupilotMdpsDeltaValid();
   inline void setNarupilotMdpsDeltaValid(bool value);
+
+  inline float getCruiseClusterSpeed();
+  inline void setCruiseClusterSpeed(float value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -9514,6 +9519,20 @@ inline bool CarStateSP::Builder::getNarupilotMdpsDeltaValid() {
 inline void CarStateSP::Builder::setNarupilotMdpsDeltaValid(bool value) {
   _builder.setDataField<bool>(
       ::capnp::bounded<67>() * ::capnp::ELEMENTS, value);
+}
+
+inline float CarStateSP::Reader::getCruiseClusterSpeed() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, 3212836864u);
+}
+
+inline float CarStateSP::Builder::getCruiseClusterSpeed() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, 3212836864u);
+}
+inline void CarStateSP::Builder::setCruiseClusterSpeed(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, value, 3212836864u);
 }
 
 inline bool LiveMapDataSP::Reader::getSpeedLimitValid() const {
