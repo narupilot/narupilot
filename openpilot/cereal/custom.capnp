@@ -553,6 +553,19 @@ struct SpeedStateSP @0xc2243c65e0340384 {
   rejectionMask @42 :UInt16;
   validationMae @43 :Float32;
   healthErrors @44 :UInt16;
+  # Static inverse certificate for exactly one cruise request, speeds in km/h.
+  staticVersion @45 :UInt8;
+  staticValid @46 :Bool;
+  staticKind @47 :UInt8; # 1 current trip, 2 qualified personalized band
+  staticRevision @48 :UInt32;
+  staticTime @49 :UInt64; # newest paired CAN observation, monotonic ns
+  staticSetKph @50 :Float32;
+  staticBiasKph @51 :Float32;
+  staticMinKph @52 :Float32;
+  staticMaxKph @53 :Float32;
+  staticSamples @54 :UInt16;
+  staticConfirmed @55 :Bool; # current steady observations independently corroborate inverse
+  staticChanged @56 :Bool;
 }
 
 struct CustomReserved12 @0x9ccdc8676701b412 {

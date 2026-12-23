@@ -11,6 +11,7 @@ from opendbc.narupilot.speed import decode as decode
 from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE, supported
 from openpilot.selfdrive.locationd.speed_data.learner import Learner
 from openpilot.selfdrive.locationd.speed_data.session import open_session, save_session
+from openpilot.selfdrive.locationd.speed_data.static import StaticMap
 from openpilot.selfdrive.locationd.speed_data.temporary import TripCorrection
 
 
@@ -26,6 +27,7 @@ LAYOUTS = {"honda-digital": HONDA, "honda-accord": HONDA, "honda-bosch": HONDA, 
 class Observer:
   def __init__(self, learner: Learner, bus: int):
     self.learner = learner
+    self.static = StaticMap()
     self.trip = TripCorrection(learner.quantum)
     self.bus = bus
     self.layout = LAYOUTS[OBSERVE[learner.platform]]
@@ -52,6 +54,7 @@ class Observer:
 
   def reset_estimates(self):
     self.learner.interrupt()
+    self.static.reset()
     self.trip.reset()
     self.temp_wheel = self.temp_target = self.last_speed = None
     self.temp_offset = self.offset = 0.
@@ -166,6 +169,9 @@ class Observer:
       self.last_speed = None
     return raw_speed
 
+
+  def cruise(self, state, cs, now):
+    self.static.publish(state, cs, now, self.consumed, self.learner, self.trip)
 
   def diagnostics(self, state, requested, fallback):
     learner = self.learner
@@ -300,6 +306,7 @@ def main():
       state.trips = len(learner.trips)
       state.shifted = learner.shifted
       observer.diagnostics(state, requested, sm['carState'].vEgo*3.6)
+      observer.cruise(state, sm['carState'], now)
       pm.send('speedStateSP', msg)
       if cache:
         save_session(learner, cache, now)
