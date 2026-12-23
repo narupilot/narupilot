@@ -1784,6 +1784,23 @@
           }
         }
       ]
+    },
+    {
+      "id": "hyundai-cruise-engagement",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "file": "versions/hyundai-cruise-engagement/1.0.0.patch",
+          "sha256": "00253907083123e88d47174675d7105dd31d4a74742cd7b5f9504625c70bbbf6",
+          "source_commit": "273527adb3fcf5cbe9f600129d384f2490605588",
+          "depends_on": [
+            "speed-source-selection@1.10.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        }
+      ]
     }
   ],
   "migration": {
