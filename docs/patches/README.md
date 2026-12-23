@@ -8,6 +8,8 @@
 
 ## 제품 패치
 
+- [hyundai-cruise-engagement — 현대·기아·제네시스 크루즈 시작 속도](hyundai-cruise-engagement.md)
+
 - [driver-side — 차량별 운전석 위치](driver-side.md)
 
 - [maneuver-linked-turn-signals — 메뉴버 연동 방향지시등 요청 상태 머신](maneuver-linked-turn-signals.md)
