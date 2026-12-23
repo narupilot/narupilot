@@ -120,6 +120,8 @@ class StaticMap:
     state.staticKind, state.staticSamples = kind, samples
     state.staticTime = int(stamp*1e9)
     state.staticSetKph, state.staticBiasKph = setting, bias
-    state.staticMinKph, state.staticMaxKph = low, high
+    # Advertise only the intersection with supported settings. A validated
+    # 20-30 wheel band can map to a valid 30 km/h display request.
+    state.staticMinKph, state.staticMaxKph = max(30., low), min(130., high)
     state.staticConfirmed = bool(steady and local and now-local[0] < .15 and abs(wheel-local[1]) <= .6
                                  and abs(local[2]-bias) <= .5 and abs(raw-wheel-bias) <= 1)

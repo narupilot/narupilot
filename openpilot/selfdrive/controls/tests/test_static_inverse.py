@@ -136,3 +136,17 @@ def test_recent_nearby_point_cannot_reduce_against_live_signal():
   ceiling = loop.step(90)[0]
   assert loop.sm['speedStateSP'].staticValid
   assert ceiling == 90.
+
+
+def test_personal_domain_intersects_supported_settings():
+  for key, setting, outside in ((2, 30., 29.), (12, 130., 131.)):
+    loop = Loop(setting-3, .4, .3)
+    loop.cluster_v = setting
+    loop.learner.bands = {key: approved(key, 3., 0., .1)}
+    loop.step(setting)
+    state = loop.sm['speedStateSP']
+    assert state.staticValid and state.staticKind == PERSONAL
+    assert 30 <= state.staticMinKph <= setting <= state.staticMaxKph <= 130
+    assert loop.cluster.offset > 0
+    loop.step(outside)
+    assert not state.staticValid
