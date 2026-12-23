@@ -119,23 +119,65 @@ def test_reduction_needs_live_confirmation():
 
 def test_no_acceleration_fit():
   loop = Loop(80., .4, .3)
+  cs, state = loop.sm['carState'], loop.sm['speedStateSP']
+  cs.vCruise = cs.vCruiseCluster = 85.
+  cs.aEgo = .28
   for i in range(200):
     t = 1+i*.05
     wheel = 80.+.05*i
-    loop.trip.observe(t, wheel, round(wheel+2.5))
-    loop.mapping.observe(loop.trip, t, wheel, False)
-  assert not loop.mapping.points
+    cs.vEgo = wheel/3.6
+    state.wheelKph, state.observedKph = wheel, round(wheel+2.5)
+    loop.trip.observe(t, wheel, state.observedKph)
+    loop.mapping.publish(state, cs, t, t, loop.learner, loop.trip)
+    assert not state.staticValid and not state.staticConfirmed
 
 
 def test_recent_nearby_point_cannot_reduce_against_live_signal():
   loop = Loop(84, .4, .2)
+  loop.bias = 5.
+  loop.cluster_v = 89.
+  for _ in range(100):
+    loop.step(89, enabled=False)
+  assert loop.trip.fitted == 5.
+  loop.cluster_v = 84.
   loop.bias = 0.
-  loop.cluster.update(loop.sm, 0.)
-  loop.mapping.points[84] = (10., 84., 5.)
-  loop.mapping.last = 10.
   ceiling = loop.step(90)[0]
-  assert loop.sm['speedStateSP'].staticValid
+  assert not loop.sm['speedStateSP'].staticValid
   assert ceiling == 90.
+
+
+def test_reuse_fit_on_set_and_across_band_without_display_leakage():
+  loop = Loop(80., .4, .2)
+  loop.cluster_v = 83.
+  loop.learner.bands = {8: approved(8, 3., 0., .1)}
+  for _ in range(110):
+    loop.step(255., enabled=False)
+  # A target of 80 needs a wheel solution below the approved 80-90 band.
+  # Use the fitted trip translation, not an extrapolated personal estimate.
+  assert loop.step(80., personal=True)[0] < 80.
+  state = loop.sm['speedStateSP']
+  assert state.staticKind == TRIP and state.staticBiasKph == loop.trip.fitted
+  assert state.staticBiasKph == 3.
+  loop.step(85., personal=True)
+  assert state.staticKind == PERSONAL and state.staticChanged
+  loop.step(110.)
+  assert not state.staticValid
+
+
+def test_no_short_fallback_or_expired_fit():
+  loop = Loop(80., .4, .2)
+  loop.cluster_v = 83.
+  for _ in range(100):
+    loop.step(255., enabled=False)
+  state = loop.sm['speedStateSP']
+  assert loop.trip.fitted == 3.
+  loop.trip.fit_time -= 2.
+  loop.trip.attempt_time = loop.trip.rows[-1][0]
+  assert loop.step(80.)[0] == 80.
+  assert not state.staticValid
+  loop.trip.fitted = None
+  assert loop.step(80.)[0] == 80.
+  assert loop.trip.offset is not None and not state.staticValid
 
 
 def test_personal_domain_intersects_supported_settings():
@@ -150,3 +192,20 @@ def test_personal_domain_intersects_supported_settings():
     assert loop.cluster.offset > 0
     loop.step(outside)
     assert not state.staticValid
+
+
+def test_fit_reuse_cannot_release_ceiling_after_gas_or_gap():
+  loop = Loop(82., .4, .2)
+  cs, state = loop.sm['carState'], loop.sm['speedStateSP']
+  cs.vCruise = cs.vCruiseCluster = state.observedKph = 85.
+  cs.vEgo = 82./3.6
+  for i in range(270):
+    t = 1+i*.05 + (.2 if i >= 185 else 0.)
+    loop.trip.observe(t, 82., 85.)
+    cs.gasPressed = i < 100
+    loop.mapping.publish(state, cs, t, t, loop.learner, loop.trip)
+    if i >= 100:
+      assert state.staticValid
+      assert state.staticConfirmed == (179 <= i < 185 or i >= 264)
+    else:
+      assert not state.staticConfirmed
