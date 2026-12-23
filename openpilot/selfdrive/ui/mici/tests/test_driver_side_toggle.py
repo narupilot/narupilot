@@ -1,5 +1,4 @@
 import time
-import hashlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -16,8 +15,14 @@ class TestDriverSide(unittest.TestCase):
       "selfdriveStateSP": SimpleNamespace(mads=SimpleNamespace(enabled=False)),
     }
     self.sm = Messages(messages)
-    self.key = hashlib.sha256(b"TESTVIN").hexdigest()
-    self.state = SimpleNamespace(CP=SimpleNamespace(carVin="TESTVIN"), sm=self.sm, params=Mock(), is_onroad=lambda: True,
+    import tempfile
+    from openpilot.common.params import Params
+    from openpilot.selfdrive.monitoring.test_driver_side import connect
+    directory = tempfile.TemporaryDirectory()
+    self.addCleanup(directory.cleanup)
+    params = Params(directory.name)
+    self.key = connect(params)
+    self.state = SimpleNamespace(CP=SimpleNamespace(carFingerprint="test", carVin="ABCDEFGH123456789"), sm=self.sm, params=params, is_onroad=lambda: True,
                                  received_since_started=lambda _: True)
     self.patches = [
       patch.object(vehicle, "ui_state", self.state),
@@ -56,6 +61,13 @@ class TestDriverSide(unittest.TestCase):
     self.sm.checks = False
     self.assertFalse(vehicle.driver_side_change_allowed(self.key))
 
+  def test_live_ui_car_params_must_match(self):
+    self.state.CP.carFingerprint = "different"
+    self.assertFalse(vehicle.driver_side_change_allowed(self.key))
+    self.state.CP.carFingerprint = "test"
+    self.state.CP.carVin = "ABCDEFGH123456780"
+    self.assertFalse(vehicle.driver_side_change_allowed(self.key))
+
   def test_unknown_cycles_and_rechecks_identity(self):
     with (patch.object(vehicle.DriverSideToggle, "_read", return_value=(self.key, None)) as read,
           patch("openpilot.selfdrive.monitoring.driver_side.set_side", return_value=True) as save):
@@ -79,7 +91,7 @@ class TestDriverSide(unittest.TestCase):
           patch("openpilot.selfdrive.monitoring.driver_side.set_side", return_value=True) as save):
       widget = vehicle.DriverSideToggle()
       self.assertFalse(widget.enabled)
-      self.assertEqual(widget.get_value(), "VIN unavailable")
+      self.assertEqual(widget.get_value(), "Vehicle unavailable")
       read.return_value = (self.key, False)
       widget._refresh()
       self.assertTrue(widget.enabled)
@@ -88,6 +100,30 @@ class TestDriverSide(unittest.TestCase):
       widget._select_side("Right")
       save.assert_not_called()
       self.assertEqual(widget.get_value(), "Left")
+
+  def test_vinless_session_label_and_save_guard(self):
+    from opendbc.car.vin import VIN_UNKNOWN
+    from openpilot.selfdrive.monitoring.test_driver_side import connect
+    from openpilot.selfdrive.monitoring.driver_side import read_side
+    params = self.state.params
+    params.put("CurrentRoute", "00000001--123456789a", block=True)
+    key = connect(params, VIN_UNKNOWN)
+    self.state.CP.carVin = VIN_UNKNOWN
+    widget = vehicle.DriverSideToggle()
+    assert key and widget.enabled and widget.text == "Driver Side\n(this drive)"
+    widget._handle_mouse_release(None)
+    assert read_side(params) == (key, False)
+    self.sm["carState"].standstill = False
+    widget._select_side("Right")
+    assert read_side(params) == (key, False)
+    self.sm["carState"].standstill = True
+    params.put("CurrentRoute", "00000002--123456789a", block=True)
+    widget._select_side("Right")
+    assert read_side(params)[1] is None
+    connect(params)
+    self.state.CP.carVin = "ABCDEFGH123456789"
+    widget._refresh()
+    assert widget.text == "Driver Side"
 
   def test_repair_and_sync_failure_retry(self):
     from pathlib import Path
@@ -117,7 +153,7 @@ class TestDriverSide(unittest.TestCase):
       assert read_side(params) == (key, True) and widget.get_value() == "Right"
       params.remove("CarParamsCache")
       widget._refresh()
-      assert not widget.enabled and widget.get_value() == "VIN unavailable"
+      assert not widget.enabled and widget.get_value() == "Vehicle unavailable"
 
 
 class Messages(dict):

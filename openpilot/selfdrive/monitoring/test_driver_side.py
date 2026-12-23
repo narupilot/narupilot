@@ -102,7 +102,7 @@ class TestDriverSide(unittest.TestCase):
     assert connect(params, VIN_B) == b and read_side(params) == (b, False)
     assert not any(VIN_A in p.name or VIN_B in p.name for p in self.root.rglob('*'))
 
-  @parameterized.expand(["", "0"*17, "X"*17, "I"*17, "TEST", "abcdefghi12345678"])
+  @parameterized.expand(["X"*17, "I"*17, "TEST", "abcdefghi12345678"])
   def test_bad_identity(self, invalid):
     params = Params(str(self.root))
     a = connect(params)
@@ -290,3 +290,101 @@ class TestDriverSide(unittest.TestCase):
       # After rename the new record is visible, but persistence was not acknowledged.
       assert read_side(params) == (key, index != 2)
     assert set_side(params, key, False)
+
+  def test_vinless_choice_is_scoped_to_current_route_and_platform(self):
+    from openpilot.common.params import ParamKeyFlag
+    from openpilot.selfdrive.monitoring.driver_side import SESSION_PARAM
+    from opendbc.car.vin import VIN_UNKNOWN
+    params = Params(str(self.root))
+    fallback = connect(params, VIN_UNKNOWN)
+    assert fallback and read_side(params) == (fallback, None)
+    assert set_side(params, fallback, False)
+    params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
+    assert connect(params, VIN_UNKNOWN) != fallback
+    assert read_side(params)[1] is None
+    params.put("CurrentRoute", "00000001--123456789a", block=True)
+    key = read_side(params)[0]
+    assert key and read_side(params) == (key, None)
+    assert not set_side(params, key, True, initial=True)
+    assert set_side(params, key, True)
+    assert not (self.root.parent / (self.root.name + "_driver_side")).exists()
+    seat, dm = DriverSide(params), DriverMonitoring()
+    seat.refresh(dm)
+    observe(dm, 0.)
+    seat.applied(dm)
+    assert dm.fixed_side is True and dm.wheel_on_right
+    assert params.get("IsRhdDetected") is True
+    restarted = DriverSide(Params(str(self.root)))
+    restarted.refresh(DriverMonitoring())
+    assert read_side(params) == (key, True)
+    params.put("CurrentRoute", "00000002--123456789a", block=True)
+    other = read_side(params)[0]
+    assert other and other != key and read_side(params) == (other, None)
+    assert not set_side(params, key, False)
+    assert set_side(params, other, False)
+    params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
+    assert params.get(SESSION_PARAM) is None
+    params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
+    assert params.get("CurrentRoute") is None
+    params.put("CurrentRoute", "00000003--123456789a", block=True)
+    assert connect(params, VIN_UNKNOWN) != other
+    assert read_side(params)[1] is None
+
+  def test_late_vin_never_promotes_or_reuses_weak_choice(self):
+    from openpilot.selfdrive.monitoring.driver_side import SESSION_PARAM
+    from opendbc.car.vin import VIN_UNKNOWN
+    params = Params(str(self.root))
+    params.put("CurrentRoute", "00000001--123456789a", block=True)
+    weak = connect(params, VIN_UNKNOWN)
+    assert weak and set_side(params, weak, True)
+    seat, dm = DriverSide(params), DriverMonitoring()
+    seat.refresh(dm)
+    assert dm.fixed_side is True
+    strong = connect(params, VIN_A)
+    assert strong != weak
+    seat.refresh(dm)
+    assert dm.fixed_side is None and params.get(SESSION_PARAM) is None
+    assert read_side(params) == (strong, None)
+    assert not set_side(params, weak, False)
+    connect(params, VIN_UNKNOWN)
+    seat.refresh(dm)
+    assert dm.fixed_side is None and read_side(params) == (weak, None)
+
+  def test_late_vin_preserves_engaged_monitoring_until_disengaged(self):
+    from opendbc.car.vin import VIN_UNKNOWN
+    params = Params(str(self.root))
+    params.put("CurrentRoute", "00000001--123456789a", block=True)
+    weak = connect(params, VIN_UNKNOWN)
+    assert weak is not None and set_side(params, weak, True)
+    strong = connect(params, VIN_A)
+    assert strong is not None and set_side(params, strong, False)
+    connect(params, VIN_UNKNOWN)
+    seat, dm = DriverSide(params), DriverMonitoring()
+    seat.refresh(dm)
+    observe(dm, 1.)
+    assert dm.wheel_on_right
+    connect(params, VIN_A)
+    seat.refresh(dm)
+    observe(dm, 0., engaged=True)
+    seat.applied(dm)
+    assert dm.fixed_side is False and dm.wheel_on_right
+    assert params.get("IsRhdDetected") is True
+    observe(dm, 0., engaged=False)
+    seat.applied(dm)
+    assert not dm.wheel_on_right and params.get("IsRhdDetected") is False
+
+  def test_invalid_route_and_malformed_vin_fail_closed(self):
+    from opendbc.car.vin import VIN_UNKNOWN
+    params = Params(str(self.root))
+    for route in ("old", "00000001--123456789A", "../123456789a"):
+      params.put("CurrentRoute", route, block=True)
+      assert connect(params, VIN_UNKNOWN) is None
+    params.put("CurrentRoute", "00000001--123456789a", block=True)
+    assert connect(params, "BADVIN") is None
+    assert connect(params, "X"*17) is None
+    assert connect(params, "") is not None
+    key = read_side(params)[0]
+    assert key is not None
+    assert set_side(params, key, False)
+    params.put_bool("ControlsReady", False, block=True)
+    assert read_side(params) == (None, None)

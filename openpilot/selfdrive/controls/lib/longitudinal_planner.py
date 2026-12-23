@@ -7,6 +7,7 @@ from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise, QUALIFIED_PLATFORMS
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -40,6 +41,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     LongitudinalPlannerSP.__init__(self, self.CP, CP_SP, self.mpc)
     self.fcw = False
     self.dt = dt
+    self.cluster_cruise = ClusterCruise(CP) if CP.carFingerprint in QUALIFIED_PLATFORMS else None
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
 
@@ -59,6 +61,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
+    # Bound only the driver's cruise request, before force-decel, SLA, curves and leads.
+    if self.cluster_cruise is not None:
+      v_cruise = self.cluster_cruise.update(sm, v_cruise)
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
