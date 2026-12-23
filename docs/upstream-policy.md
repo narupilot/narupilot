@@ -110,6 +110,7 @@ Staging intake와 accepted-baseline rebuild는 비취소 `queue: max` lifecycle 
 - **accepted-baseline rebuild**는 새 upstream을 수용하지 않습니다. 마지막 승인 기준선의 source SHA가 미해결 관측의 `accepted_source_sha`와 일치하면 해당 기준선의 재빌드 및 후속 게시를 차단합니다. 관측 당시 source와 다른 승인 기준선은 이 관측만으로 차단되지 않으며, 현재 공식 staging과 원장에 대한 기존 검사를 통과해야 합니다. 공식 staging이 현재 승인 기준선보다 앞섰다면 검증된 intake가 먼저 필요합니다. 현재 공식 staging에서 역행 또는 분기가 확인되면 해당 관측에 대한 명시적인 안전 검토 없이 재빌드할 수 없습니다.
 - 이 적용 범위는 예약·수동 실행에 공통입니다. 수동 실행은 검증 조건이나 입력 제한을 바꾸지 않습니다.
 
+<a id="채널별-차량-검증-기준"></a>
 ## 채널별 차량 검증 기준
 
 **주행·안전 동작 변경에 필요한 차량별 벤치 시험과 실차 시험의 통과는 Stable(`main`) 릴리스에만 필수입니다.**
