@@ -21,6 +21,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.car.hyundai_engagement import HyundaiEngagement, mapped_cruise
 from openpilot.common.version import get_build_metadata
 from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
 from openpilot.selfdrive.car.helpers import convert_to_capnp
@@ -192,8 +193,10 @@ class Car:
     self.params.put("CarParamsSPPersistent", cp_sp_bytes)
 
     self.v_cruise_helper = VCruiseHelper(self.CP, self.CP_SP)
+    channel = get_build_metadata().narupilot_channel
+    self.engagement = HyundaiEngagement() if mapped_cruise(self.CP, channel) else None
     selector = ClusterCruise(self.CP)
-    self.cluster_cruise = selector if selector.software and get_build_metadata().narupilot_channel == "dev" else None
+    self.cluster_cruise = selector if selector.software and channel == "dev" else None
 
     self.is_metric = self.params.get_bool("IsMetric")
     self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
@@ -229,11 +232,12 @@ class Car:
       selected = self.cluster_cruise.select(self.sm, CS, now)
       CS_SP.cruiseClusterSpeed = selected if selected is not None else -1.
       self.v_cruise_helper.cluster_speed = selected
+    engage_button = self.engagement.update(CS, self.sm) if self.engagement is not None else None
     self.v_cruise_helper.update_speed_limit_assist(self.is_metric, self.sm['longitudinalPlanSP'])
     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
       # Use CarState w/ buttons from the step selfdrived enables on
-      self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
+      self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed, engage_button)
 
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)

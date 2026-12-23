@@ -1,0 +1,392 @@
+From 273527adb3fcf5cbe9f600129d384f2490605588 Mon Sep 17 00:00:00 2001
+From: dltkddnr04 <37734227+dltkddnr04@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:34:16 +0900
+Subject: [PATCH] Map Hyundai software cruise engagement to selected and
+ default speed
+
+---
+ openpilot/selfdrive/car/card.py               |   8 +-
+ openpilot/selfdrive/car/cruise.py             |  21 ++-
+ openpilot/selfdrive/car/hyundai_engagement.py |  56 ++++++
+ .../car/tests/test_hyundai_engagement.py      | 178 ++++++++++++++++++
+ openpilot/selfdrive/selfdrived/selfdrived.py  |   4 +-
+ 5 files changed, 261 insertions(+), 6 deletions(-)
+ create mode 100644 openpilot/selfdrive/car/hyundai_engagement.py
+ create mode 100644 openpilot/selfdrive/car/tests/test_hyundai_engagement.py
+
+diff --git a/openpilot/selfdrive/car/card.py b/openpilot/selfdrive/car/card.py
+index c56329cb0ac50b34875c1f9bea2c68ec18ac0c8d..5e828a7310790b08fa7282aae79ba421b68efeee 100755
+--- a/openpilot/selfdrive/car/card.py
++++ b/openpilot/selfdrive/car/card.py
+@@ -21,6 +21,7 @@ from opendbc.car.car_helpers import get_car, interfaces
+ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
+ from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
+ from openpilot.selfdrive.car.cruise import VCruiseHelper
++from openpilot.selfdrive.car.hyundai_engagement import HyundaiEngagement, mapped_cruise
+ from openpilot.common.version import get_build_metadata
+ from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
+ from openpilot.selfdrive.car.helpers import convert_to_capnp
+@@ -192,8 +193,10 @@ class Car:
+     self.params.put("CarParamsSPPersistent", cp_sp_bytes)
+ 
+     self.v_cruise_helper = VCruiseHelper(self.CP, self.CP_SP)
++    channel = get_build_metadata().narupilot_channel
++    self.engagement = HyundaiEngagement() if mapped_cruise(self.CP, channel) else None
+     selector = ClusterCruise(self.CP)
+-    self.cluster_cruise = selector if selector.software and get_build_metadata().narupilot_channel == "dev" else None
++    self.cluster_cruise = selector if selector.software and channel == "dev" else None
+ 
+     self.is_metric = self.params.get_bool("IsMetric")
+     self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+@@ -229,11 +232,12 @@ class Car:
+       selected = self.cluster_cruise.select(self.sm, CS, now)
+       CS_SP.cruiseClusterSpeed = selected if selected is not None else -1.
+       self.v_cruise_helper.cluster_speed = selected
++    engage_button = self.engagement.update(CS, self.sm) if self.engagement is not None else None
+     self.v_cruise_helper.update_speed_limit_assist(self.is_metric, self.sm['longitudinalPlanSP'])
+     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
+     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
+       # Use CarState w/ buttons from the step selfdrived enables on
+-      self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
++      self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed, engage_button)
+ 
+     # TODO: mirror the carState.cruiseState struct?
+     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
+diff --git a/openpilot/selfdrive/car/cruise.py b/openpilot/selfdrive/car/cruise.py
+index 112ae52b228049a38e00a6afa47dfcd99861ca96..dd5b6f1c2b808f67291ebf463dfa51ee5c4aea64 100644
+--- a/openpilot/selfdrive/car/cruise.py
++++ b/openpilot/selfdrive/car/cruise.py
+@@ -1,6 +1,7 @@
+ import math
+ import numpy as np
+ 
++from opendbc.car import DT_CTRL
+ from opendbc.car.structs import car
+ from openpilot.common.constants import CV
+ from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
+@@ -32,6 +33,7 @@ class VCruiseHelper(VCruiseHelperSP):
+   def __init__(self, CP, CP_SP):
+     VCruiseHelperSP.__init__(self, CP, CP_SP)
+     self.CP = CP
++    self.engage_guard = {}
+     self.cluster_speed: float | None = None
+     self.v_cruise_kph = V_CRUISE_UNSET
+     self.v_cruise_cluster_kph = V_CRUISE_UNSET
+@@ -45,6 +47,13 @@ class VCruiseHelper(VCruiseHelperSP):
+ 
+   def update_v_cruise(self, CS, enabled, is_metric):
+     self.v_cruise_kph_last = self.v_cruise_kph
++    # A repeated release or bouncing contact must not adjust the speed just set.
++    # Leave unrelated buttons, cancel and the raw events visible to other consumers.
++    for button in list(self.engage_guard):
++      if not enabled or self.engage_guard[button] <= 0:
++        del self.engage_guard[button]
++      else:
++        self.engage_guard[button] -= 1
+ 
+     self.get_minimum_set_speed(is_metric)
+ 
+@@ -136,19 +145,25 @@ class VCruiseHelper(VCruiseHelperSP):
+       if b.type.raw in self.button_timers:
+         # Start/end timer and store current state on change of button pressed
+         self.button_timers[b.type.raw] = 1 if b.pressed else 0
+-        self.button_change_states[b.type.raw] = {"standstill": CS.cruiseState.standstill, "enabled": enabled}
++        self.button_change_states[b.type.raw] = {"standstill": CS.cruiseState.standstill, "enabled": enabled and b.type.raw not in self.engage_guard}
+ 
+   def _set_speed_kph(self, CS):
+     if self.cluster_speed is not None and 30 <= self.cluster_speed * CV.MS_TO_KPH <= 130:
+       return self.cluster_speed * CV.MS_TO_KPH
+     return CS.vEgo * CV.MS_TO_KPH
+ 
+-  def initialize_v_cruise(self, CS, initial_speed: int) -> None:
++  def initialize_v_cruise(self, CS, initial_speed: int, engage_button=None) -> None:
+     # initializing is handled by the PCM
+     if self.CP.pcmCruise:
+       return
+ 
+-    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
++    if engage_button in (ButtonType.accelCruise, ButtonType.decelCruise):
++      self.engage_guard = {engage_button: round(.1 / DT_CTRL)}
++      self.button_change_states[engage_button]["enabled"] = False
++      minimum = max(V_CRUISE_INITIAL, self.v_cruise_min)
++      floor = initial_speed if engage_button == ButtonType.accelCruise else minimum
++      self.v_cruise_kph = int(round(np.clip(max(self._set_speed_kph(CS), floor), minimum, V_CRUISE_MAX)))
++    elif any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
+       self.v_cruise_kph = self.v_cruise_kph_last
+     else:
+       self.v_cruise_kph = int(round(np.clip(max(self._set_speed_kph(CS), initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))
+diff --git a/openpilot/selfdrive/car/hyundai_engagement.py b/openpilot/selfdrive/car/hyundai_engagement.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..27336ab4672bd6ed0ca13dfaaf26c54b062c80dc
+--- /dev/null
++++ b/openpilot/selfdrive/car/hyundai_engagement.py
+@@ -0,0 +1,56 @@
++"""Preserve Hyundai non-PCM button intent across the card → selfdrived → controlsd round trip."""
++from opendbc.car import DT_CTRL
++from opendbc.car.structs import car
++
++Button = car.CarState.ButtonEvent.Type
++SET_BUTTONS = (Button.accelCruise, Button.decelCruise)
++
++
++def mapped_cruise(cp, channel):
++  return channel == "dev" and cp.brand == "hyundai" and cp.openpilotLongitudinalControl and not cp.pcmCruise
++
++
++def resume_requested(events, mapped):
++  # Hyundai + is an initial SET request, never a request to restore history.
++  return any(b.type == Button.resumeCruise or (b.type == Button.accelCruise and not mapped) for b in events)
++
++
++class HyundaiEngagement:
++  def __init__(self):
++    self.pressed: int | None = None
++    self.released: int | None = None
++    self.release_frame = -100
++
++  def update(self, cs, sm):
++    # CC.enabled tracks selfdrive engagement even during gas override. MADS
++    # lateral-only operation does not set it. Never synthesize buttonEnable.
++    events = cs.buttonEvents
++    age = (sm.frame - self.release_frame) * DT_CTRL
++    if sm['carControl'].enabled:
++      button = self.released
++      self.pressed = self.released = None
++      return button if age <= .5 else None
++
++    permit = (cs.canValid and cs.cruiseState.available and not cs.brakePressed
++              # onroadEvents also publishes on changes, so its rate can exceed 1 Hz.
++              and sm.all_checks(['carControl']) and sm.alive['onroadEvents'] and sm.valid['onroadEvents']
++              and not any(e.noEntry or e.userDisable or e.immediateDisable or e.softDisable for e in sm['onroadEvents']))
++    if not permit or age > .5 or any(b.type in (Button.cancel, Button.mainCruise) for b in events):
++      self.released = None
++
++    if not permit or len(events) > 1:
++      self.pressed = None
++    elif events:
++      event = events[0]
++      if event.pressed and event.type in SET_BUTTONS:
++        if self.pressed != event.type.raw:
++          self.pressed = event.type.raw if self.pressed is None and age > .1 else None
++      elif not event.pressed and event.type.raw == self.pressed and cs.buttonEnable:
++        self.released = self.pressed
++        self.release_frame = sm.frame
++        self.pressed = None
++        return None
++      else:
++        self.pressed = None
++    cs.buttonEnable = False
++    return None
+diff --git a/openpilot/selfdrive/car/tests/test_hyundai_engagement.py b/openpilot/selfdrive/car/tests/test_hyundai_engagement.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d11c1e3091a40e362f660c43e583660da497dcd
+--- /dev/null
++++ b/openpilot/selfdrive/car/tests/test_hyundai_engagement.py
+@@ -0,0 +1,178 @@
++"""Hyundai software cruise engagement, through the real falling edge and event gates."""
++import unittest
++from unittest.mock import Mock
++
++from opendbc.car.interfaces import CarStateBase
++from opendbc.car.structs import car
++from openpilot.cereal import custom, log
++from openpilot.selfdrive.car.car_events import CarEvents
++from openpilot.selfdrive.car.cruise import VCruiseHelper, V_CRUISE_UNSET
++from openpilot.selfdrive.car.hyundai_engagement import Button, HyundaiEngagement, mapped_cruise, resume_requested
++from openpilot.selfdrive.selfdrived.state import StateMachine
++
++PLUS, MINUS, CANCEL = Button.accelCruise, Button.decelCruise, Button.cancel
++Event = log.OnroadEvent.EventName
++
++
++class Stream(dict):
++  frame = 0
++  healthy = True
++  valid = {"onroadEvents": True}
++  alive = {"onroadEvents": True}
++
++  def all_checks(self, topics):
++    return self.healthy and topics == ["carControl"]
++
++
++class TestEngagement(unittest.TestCase):
++  def setUp(self):
++    self.cp = car.CarParams(brand="hyundai", carFingerprint="HYUNDAI_IONIQ_5", openpilotLongitudinalControl=True, pcmCruise=False)
++    self.sm = Stream(carControl=car.CarControl(), onroadEvents=[])
++    self.gate = HyundaiEngagement()
++    self.cs = car.CarState(vEgo=65/3.6, canValid=True, gearShifter="drive", cruiseState={"available": True})
++    self.helper = VCruiseHelper(self.cp, custom.CarParamsSP(pcmCruiseSpeed=False))
++    self.helper.enable_button_timers = dict.fromkeys(self.helper.enable_button_timers, 0)
++    self.helper.get_minimum_set_speed(True)
++
++  def tick(self, *edges):
++    self.sm.frame += 1
++    self.cs.buttonEvents = [car.CarState.ButtonEvent(type=b, pressed=p) for b, p in edges]
++    self.cs.buttonEnable = CarStateBase.update_button_enable(Mock(spec=CarStateBase, CP=self.cp), self.cs.buttonEvents)
++    return self.gate.update(self.cs, self.sm)
++
++  def events(self):
++    events = CarEvents(self.cp).update(self.cs, self.cs, self.sm["carControl"])
++    if self.cs.vCruise > 250 and resume_requested(self.cs.buttonEvents, True):
++      events.add(Event.resumeBlocked)
++    return events
++
++  def test_mapping(self):
++    for previous in (100, V_CRUISE_UNSET):
++      for speed, plus, minus in ((65, 90, 65), (110, 110, 110), (90, 90, 90), (0, 90, 40), (147, 145, 145)):
++        for button, expected in ((PLUS, plus), (MINUS, minus)):
++          with self.subTest(previous=previous, speed=speed, button=button):
++            self.setUp()
++            self.cs.vCruise = self.helper.v_cruise_kph = self.helper.v_cruise_kph_last = previous
++            self.cs.vEgo = speed / 3.6
++            self.tick((button, True))
++            self.assertFalse(self.cs.buttonEnable)
++            self.assertFalse(resume_requested(self.cs.buttonEvents, True))
++            for _ in range(120):
++              self.tick()
++            self.tick((button, False))
++            self.assertTrue(self.cs.buttonEnable)
++            self.tick()
++            self.sm["carControl"].enabled = True
++            intent = self.tick()
++            self.assertEqual(intent, button)
++            self.helper.initialize_v_cruise(self.cs, 90, intent)
++            self.assertEqual(self.helper.v_cruise_kph, expected)
++            self.assertEqual(self.helper.v_cruise_cluster_kph, expected)
++            self.assertIsNone(self.tick())
++
++  def test_events_and_cancel(self):
++    for lateral in (False, True):
++      for button in (PLUS, MINUS):
++        self.setUp()
++        sm = StateMachine()
++        self.sm["carControl"].latActive = lateral
++        self.cs.vCruise = V_CRUISE_UNSET
++        self.tick((button, True))
++        self.assertFalse(sm.update(self.events())[0])
++        self.tick((button, False))
++        self.assertTrue(sm.update(self.events())[0])
++        self.sm["carControl"].enabled = True
++        self.tick((CANCEL, True))
++        self.assertTrue(self.events().has(Event.buttonCancel))
++        self.assertFalse(sm.update(self.events())[0])
++        self.sm["carControl"].enabled = False
++        self.tick((CANCEL, False))
++        self.assertFalse(sm.update(self.events())[0])
++        self.assertFalse(self.cs.buttonEnable)
++
++  def test_interrupted_press(self):
++    for fault in ("main", "brake", "cancel", "other", "invalid", "fault", "comm", "transition"):
++      self.setUp()
++      self.tick((PLUS, True))
++      self.cs.cruiseState.available = fault != "main"
++      self.cs.brakePressed = fault == "brake"
++      self.cs.canValid = fault != "invalid"
++      self.sm.healthy = fault != "comm"
++      self.sm["carControl"].enabled = fault == "transition"
++      self.sm["onroadEvents"] = [log.OnroadEvent(noEntry=True)] if fault == "fault" else []
++      edges = {"cancel": [(CANCEL, True)], "other": [(MINUS, True)]}
++      self.tick(*edges.get(fault, []))
++      self.sm.healthy = self.cs.cruiseState.available = self.cs.canValid = True
++      self.cs.brakePressed = self.sm["carControl"].enabled = False
++      self.sm["onroadEvents"] = []
++      self.tick((PLUS, False))
++      self.assertFalse(self.cs.buttonEnable, fault)
++      self.assertIsNone(self.gate.released)
++
++  def test_no_duplicate_or_mixed_edges(self):
++    self.tick((PLUS, False))
++    self.assertFalse(self.cs.buttonEnable)
++    self.tick((PLUS, True))
++    self.tick((PLUS, False), (MINUS, True))
++    self.assertFalse(self.cs.buttonEnable)
++    self.tick((MINUS, False))
++    self.assertFalse(self.cs.buttonEnable)
++    for _ in range(2):
++      self.tick((MINUS, True))
++    self.tick((MINUS, False))
++    self.assertTrue(self.cs.buttonEnable)
++    for edge in ((MINUS, False), (MINUS, True), (MINUS, False)):
++      self.tick(edge)
++      self.assertFalse(self.cs.buttonEnable)
++    for _ in range(55):
++      self.tick()
++    self.assertIsNone(self.gate.released)
++
++  def test_software_scope_and_pedal(self):
++    self.assertTrue(mapped_cruise(self.cp, "dev"))
++    self.assertFalse(mapped_cruise(self.cp, "stable"))
++    for attr, value in (("brand", "toyota"), ("pcmCruise", True), ("openpilotLongitudinalControl", False)):
++      cp = self.cp.as_reader().as_builder()
++      setattr(cp, attr, value)
++      self.assertFalse(mapped_cruise(cp, "dev"))
++    self.sm["carControl"].enabled = True
++    self.sm["carControl"].longActive = False
++    self.cs.gasPressed = True
++    self.tick((PLUS, True))
++    self.assertTrue(resume_requested(self.cs.buttonEvents, False))
++    self.tick((PLUS, False))
++    self.assertTrue(self.cs.buttonEnable)
++    self.assertIsNone(self.gate.released)
++    self.tick((Button.resumeCruise, True))
++    self.assertTrue(resume_requested(self.cs.buttonEvents, True))
++
++  def test_existing_selected_speed(self):
++    for speed, expected in ((None, 65), (68, 68), (68.6, 69)):
++      self.helper.cluster_speed = speed / 3.6 if speed else None
++      self.helper.initialize_v_cruise(self.cs, 90, MINUS)
++      self.assertEqual(self.helper.v_cruise_kph, expected)
++      self.helper.initialize_v_cruise(self.cs, 90, PLUS)
++      self.assertEqual(self.helper.v_cruise_kph, 90)
++
++  def test_release_bounce_then_new_adjustment(self):
++    for button, speed, step in ((PLUS, 90, 1), (MINUS, 65, -1)):
++      self.setUp()
++      self.helper.custom_acc_enabled = False
++      for pressed in (True, False):
++        self.tick((button, pressed))
++        self.helper.update_v_cruise(self.cs, False, True)
++      self.sm["carControl"].enabled = True
++      intent = self.tick()
++      self.helper.update_v_cruise(self.cs, True, True)
++      self.helper.initialize_v_cruise(self.cs, 90, intent)
++      for pressed in (False, False, True, False):
++        self.tick((button, pressed))
++        self.helper.update_v_cruise(self.cs, True, True)
++        self.assertEqual(self.helper.v_cruise_kph, speed)
++      for _ in range(15):
++        self.tick()
++        self.helper.update_v_cruise(self.cs, True, True)
++      for pressed in (True, False):
++        self.tick((button, pressed))
++        self.helper.update_v_cruise(self.cs, True, True)
++      self.assertEqual(self.helper.v_cruise_kph, speed + step)
+diff --git a/openpilot/selfdrive/selfdrived/selfdrived.py b/openpilot/selfdrive/selfdrived/selfdrived.py
+index 1bfabf7136b3c2cd079d113f0e91d43ea9d7b071..63a6a76f815b9bf203457da4c77fa81c83b22c25 100755
+--- a/openpilot/selfdrive/selfdrived/selfdrived.py
++++ b/openpilot/selfdrive/selfdrived/selfdrived.py
+@@ -18,6 +18,7 @@ from openpilot.common.swaglog import cloudlog
+ from openpilot.common.gps import get_gps_location_service
+ 
+ from openpilot.selfdrive.car.car_events import CarEvents
++from openpilot.selfdrive.car.hyundai_engagement import mapped_cruise, resume_requested
+ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
+ from openpilot.selfdrive.selfdrived.events import Events, ET
+ from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
+@@ -76,6 +77,7 @@ class SelfdriveD:
+     else:
+       self.CP_SP = CP_SP
+ 
++    self.hyundai_engagement = mapped_cruise(self.CP, build_metadata.narupilot_channel)
+     self.car_events = CarEvents(self.CP)
+ 
+     self.pose_calibrator = PoseCalibrator()
+@@ -259,7 +261,7 @@ class SelfdriveD:
+       return
+ 
+     # Block resume if cruise never previously enabled
+-    resume_pressed = any(be.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for be in CS.buttonEvents)
++    resume_pressed = resume_requested(CS.buttonEvents, self.hyundai_engagement)
+     if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed:
+       self.events.add(EventName.resumeBlocked)
+ 

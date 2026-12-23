@@ -44,6 +44,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `hyundai-lead-display` | [현대·기아 선행차 표시](docs/patches/hyundai-lead-display.md) | 기록된 CAN FD와 선행차 관측으로 예측·적응형 필터를 비교합니다. 차량 송신은 비활성입니다. | — | [1.0.5](docs/patches/hyundai-lead-display.md#version-1-0-5) |
 | `maneuver-linked-turn-signals` | [메뉴버 연동 방향지시등 요청 상태 머신](docs/patches/maneuver-linked-turn-signals.md) | 원터치 요청과 운전자 조향 취소를 독립 모듈에서 검증합니다. 실제 차량 제어는 연결하지 않습니다. | — | [1.0.5](docs/patches/maneuver-linked-turn-signals.md#version-1-0-5) |
 | `driver-side` | [차량별 운전석 위치](docs/patches/driver-side.md) | 차량별로 최초 감지한 운전석을 기억하며 정차 중 왼쪽 또는 오른쪽을 직접 지정할 수 있습니다. | — | [1.2.5](docs/patches/driver-side.md#version-1-2-5) |
+| `hyundai-cruise-engagement` | [현대·기아·제네시스 크루즈 시작 속도](docs/patches/hyundai-cruise-engagement.md) | 소프트웨어 종방향 제어에서 ＋는 기본 속도 이상으로, −는 현재 속도로 시작합니다. 중앙 버튼은 해제만 합니다. | — | [1.0.0](docs/patches/hyundai-cruise-engagement.md#version-1-0-0) |
 
 ### 내부 인프라·운영 정책 패치
 
