@@ -376,3 +376,28 @@ Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_perfo
 - [`1.2.4.patch`](../../narupilot/patches/versions/driver-side/1.2.4.patch)
 - SHA-256 `cd74348f4d00557b409b473cbd4195a3adf30f31f3e648d0db0fe260095f62ed`
 - 원본 커밋 `5930787e84c293c11442b38f6d44584c5d88e02a`
+
+<a id="version-1-2-5"></a>
+## 버전 1.2.5
+
+### 변경 사항
+
+공통 식별 모듈을 제공하는 speed-source-selection 의존 버전을 1.10.0으로 갱신합니다. 좌석 선택과 영속화 코드는 그대로입니다.
+
+### 안전 영향
+
+Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_performed`입니다. 차량 시험은 일반 도로와 분리된 통제 환경에서 진행합니다.
+
+### 검증 결과
+
+패치 재생 결과 운전자 모니터링 및 차량 식별 파일이 1.2.4와 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.10.0`
+
+### 실제 패치 파일
+
+- [`1.2.5.patch`](../../narupilot/patches/versions/driver-side/1.2.5.patch)
+- SHA-256 `f46ea947558afc034d037615ba614dcbd0e94bf4ba3ceea1baef4cceda2eccf1`
+- 원본 커밋 `a9ddd504b3956ff8843247d79dbfbb8d0d421f54`

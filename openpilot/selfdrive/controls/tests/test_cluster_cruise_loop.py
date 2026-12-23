@@ -7,8 +7,6 @@ import numpy as np
 import unittest
 
 from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
-from openpilot.selfdrive.locationd.speed_data.static import StaticMap
-from openpilot.selfdrive.locationd.speed_data.temporary import TripCorrection
 
 
 def load_cruise_law():
@@ -42,9 +40,7 @@ class Loop:
   def __init__(self, speed, vehicle_lag, cluster_lag, mph=False, stock=False):
     cp = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5", openpilotLongitudinalControl=not stock, pcmCruise=stock)
     self.cluster = ClusterCruise(cp)
-    self.mapping = StaticMap()
-    self.trip = TripCorrection(1.609344 if mph else 1.)
-    self.learner = SimpleNamespace(bands={}, quantum=self.trip.q)
+    self.selector = ClusterCruise(cp)
     self.bias = 3.
     self.v = speed / 3.6
     self.filtered_v = self.v
@@ -88,7 +84,7 @@ class Loop:
     state.observed = fault != "observed"
     state.supported = fault != "unsupported"
     state.active = fault != "inactive"
-    state.clusterRequested = fault != "inactive"
+    state.clusterRequested = fault != "wheel"
     state.temporary = not personal and fault != "noModel"
     state.validated = personal or fault == "twoModels"
     state.platform = "OTHER" if fault == "platform" else "HYUNDAI_IONIQ_5"
@@ -99,15 +95,15 @@ class Loop:
     state.observedKph = round(self.cluster_v / unit) * unit
     state.displayKph = state.observedKph
 
-    self.trip.observe(now*1e-9, state.wheelKph, state.observedKph)
-    self.mapping.publish(state, car, now*1e-9, now*1e-9, self.learner, self.trip)
-    corrected_ms = self.cluster.update(self.sm, target / 3.6)
-    assert np.isfinite(corrected_ms) and 0 <= corrected_ms <= target / 3.6 + 1e-6
-    corrected = corrected_ms * 3.6
-    # Limits and force deceleration remain downstream of the cluster correction.
-    cruise = min(corrected, limit if limit is not None else target) / 3.6
+    state.clusterSpeed = state.displayKph / 3.6
+    cruise = min(target, limit if limit is not None else target) / 3.6
     if force_decel:
       cruise = 0.
+    selected = self.selector.select(self.sm, car, now)
+    self.sm["carStateSP"] = SimpleNamespace(cruiseClusterSpeed=selected if selected is not None else -1.)
+    self.sm.valid["carStateSP"] = self.sm.alive["carStateSP"] = fault != "relay"
+    self.sm.logMonoTime["carStateSP"] = now
+    current = self.cluster.update(self.sm, cruise)
     if not enabled or gas:
       # Same reset as the planner when longitudinal control is off.
       self.filtered_v = self.v
@@ -117,7 +113,7 @@ class Loop:
       self.filtered_v = max(0., self.filtered_v + DT / (2. + DT) * (self.v - self.filtered_v))
       previous_a, previous_output = self.cruise_a, self.output_a
       self.cruise_a = CRUISE_LAW(cruise, self.filtered_v, previous_a, previous_output, DT,
-                                 -1.2 if force_decel else -0.5)
+                                 -1.2 if force_decel else -0.5, current, target / 3.6)
       jerk = np.interp(self.filtered_v, [0., 10., 25., 40.], [1.6, 1.2, 0.8, 0.6])
       assert min(previous_a, previous_output) - jerk * DT - 1e-8 <= self.cruise_a
       assert self.cruise_a <= previous_a + jerk * DT + 1e-8
@@ -129,12 +125,12 @@ class Loop:
     # First-order actuator lag; constrain physical speed at zero.
     self.a += min(1., DT / self.vehicle_lag) * (command - self.a)
     self.v = max(0., self.v + self.a * DT)
-    return corrected, self.v * 3.6, state.observedKph, command
+    return current, self.v * 3.6, state.observedKph, command
 
 
 def run_steady(loop, target, seconds=80):
   rows = [loop.step(target) for _ in range(round(seconds / DT))]
-  return np.mean(rows[-round(10 / DT):], axis=0)
+  return np.mean([r[1:] for r in rows[-round(10 / DT):]], axis=0)
 
 
 def check_steady_cluster_speed(target, vehicle_lag, cluster_lag, mph):
@@ -143,12 +139,12 @@ def check_steady_cluster_speed(target, vehicle_lag, cluster_lag, mph):
     target = round(target / 1.609344) * 1.609344
   baseline = run_steady(Loop(target, vehicle_lag, cluster_lag, mph, stock=True), target)
   corrected = run_steady(Loop(target, vehicle_lag, cluster_lag, mph), target)
-  before, after = abs(baseline[2] - target), abs(corrected[2] - target)
+  before, after = abs(baseline[1] - target), abs(corrected[1] - target)
   print(f"target={target:.2f} km/h mph={mph} lag={vehicle_lag}/{cluster_lag} cluster mismatch {before:.2f} -> {after:.2f} km/h")
   assert before > 1.5
   assert after < 1.1
   assert after < before * 0.5
-  assert corrected[0] <= target
+
 
 
 def check_steps_limits_stops_and_overrides(mph):
@@ -173,19 +169,19 @@ def check_steps_limits_stops_and_overrides(mph):
   assert speed < 72
 
 
-def check_loss_never_raises_target(fault):
-  loop = Loop(85, 0.4, 0.3)
-  for _ in range(round(45 / DT)):
-    last, _, _, _ = loop.step(85)
-  assert last < 84, "test must first establish a nonzero correction"
-  for _ in range(round(5 / DT)):
-    target, _, _, _ = loop.step(85, fault=fault)
-    assert target <= last + 1e-6
-    last = target
-  # A healthy stream may relearn only under the normal validation rules.
-  for _ in range(round(30 / DT)):
-    target, _, _, _ = loop.step(85)
-    assert target <= 85 + 1e-6
+def check_loss(fault):
+  loop = Loop(85, .4, .3)
+  run_steady(loop, 85)
+  delta = loop.cluster.last_delta
+  assert delta is not None and delta > 0
+  for _ in range(400):
+    physical = loop.v
+    current = loop.step(95, fault=fault)[0]
+    assert current == physical + delta
+  assert loop.v * 3.6 > 90.
+  for _ in range(200):
+    current = loop.step(95)[0]
+  assert current == loop.sm["speedStateSP"].clusterSpeed
 
 
 class TestClusterCruise(unittest.TestCase):
@@ -202,39 +198,10 @@ class TestClusterCruise(unittest.TestCase):
         check_steps_limits_stops_and_overrides(mph)
 
   def test_loss(self):
-    for fault in ("alive", "invalid", "stale", "observed", "unsupported", "inactive", "platform", "can",
+    for fault in ("relay", "alive", "invalid", "stale", "observed", "unsupported", "inactive", "can",
                   "longInactive", "override", "noModel", "twoModels"):
       with self.subTest(fault=fault):
-        check_loss_never_raises_target(fault)
-
-  def test_no_plateau_and_stock_bypass(self):
-    loop = Loop(45, 0.5, 0.5)
-    for i in range(500):
-      target = 45 + (i % 100) * 0.5
-      corrected, _, _, _ = loop.step(target)
-      assert abs(corrected - target) < 1e-6
-    stock = Loop(85, 0.5, 0.5, stock=True)
-    for _ in range(1000):
-      corrected, _, _, _ = stock.step(85)
-      assert abs(corrected - 85) < 1e-6
-
-
-  def test_acceleration_and_braking_do_not_release_latched_ceiling(self):
-    loop = Loop(65, 0.5, 0.7)
-    for _ in range(round(45 / DT)):
-      corrected, _, _, _ = loop.step(65)
-    reduction = 65 - corrected
-    assert reduction > 1.5
-    high_acceleration_samples = 0
-    for target, limit in [(105, None), (105, 55), (75, None)]:
-      for _ in range(round(15 / DT)):
-        accelerating = abs(loop.a) > .15
-        corrected, _, _, _ = loop.step(target, limit=limit)
-        if accelerating:
-          high_acceleration_samples += 1
-          assert target - corrected >= reduction - 1e-6
-    assert high_acceleration_samples > 20
-
+        check_loss(fault)
 
   def test_lead_candidate_remains_authoritative(self):
     loop = Loop(85, 0.4, 0.6)
@@ -254,87 +221,49 @@ class TestClusterCruise(unittest.TestCase):
       minimum_gap = min(minimum_gap, gap)
     assert minimum_gap > 0.
 
-  def test_display_switch_restart_and_invalid_calibration(self):
+  def test_switch_loss_recovery_and_disengage(self):
     loop = Loop(85, .4, .3)
     sm = loop.sm
-    state = sm['speedStateSP']
-    for _ in range(450):
-      last = loop.step(85)[0]
-    assert last < 84.
-    for valid, display in ((False, 88.), (True, 88.), (False, float("nan")), (True, 130.)):
-      state.validated = valid
-      state.temporary = not valid
-      state.displayKph = display
-      sm.logMonoTime["modelV2"] += 50_000_000
-      sm.logMonoTime["speedStateSP"] = sm.logMonoTime["modelV2"]
-      current = loop.cluster.update(sm, 85 / 3.6) * 3.6
-      assert current <= last + 1e-6
-      last = current
-    sm["selfdriveState"].enabled = False
-    assert loop.cluster.update(sm, 85 / 3.6) * 3.6 <= last + 1e-6
-    sm["carControl"].longActive = False
+    for personal in (True, False):
+      current = loop.step(85, personal=personal)[0]
+      self.assertEqual(current, sm["speedStateSP"].clusterSpeed)
+    delta = loop.cluster.last_delta
+    for fault in ("stale", "invalid", "alive"):
+      loop.step(85, fault=fault)
+      self.assertEqual(loop.cluster.last_delta, delta)
+    sm["selfdriveState"].enabled = sm["carControl"].longActive = False
     sm.valid["selfdriveState"] = False
-    assert loop.cluster.update(sm, 85 / 3.6) * 3.6 <= last + 1e-6
+    self.assertIsNotNone(loop.cluster.update(sm, 85 / 3.6))
     sm.valid["selfdriveState"] = True
-    assert loop.cluster.update(sm, 85 / 3.6) == 85 / 3.6
-    sm["selfdriveState"].enabled = True
-    state.clusterRequested = False
-    assert loop.cluster.update(sm, 85 / 3.6) == 85 / 3.6
+    self.assertIsNone(loop.cluster.update(sm, 85 / 3.6))
+    for fault in ("wheel", "platform"):
+      loop.step(85)
+      self.assertIsNone(loop.step(85, fault=fault)[0])
+      self.assertIsNone(loop.cluster.last_delta)
 
-  def test_only_speedd_supplies_the_correction(self):
-    for personal in (False, True):
-      for display in (87.65, 88.25):
-        loop = Loop(85, .4, .1)
-        loop.step(85, personal=personal)
-        sm = loop.sm
-        state = sm["speedStateSP"]
-        state.observedKph = 88.
-        state.staticValid, state.staticVersion, state.staticRevision = True, 1, 1
-        state.staticKind, state.staticSamples = (2, 256) if personal else (1, 80)
-        state.staticMinKph, state.staticMaxKph, state.staticSetKph = 80., 90., 85.
-        state.staticBiasKph = display - 85.
-        # Vary display independently: the certified static inverse is the only input.
-        state.displayKph = 88.
-        for _ in range(300):
-          sm.logMonoTime["modelV2"] += 50_000_000
-          sm.logMonoTime["speedStateSP"] = sm.logMonoTime["modelV2"]
-          state.staticTime = sm.logMonoTime["speedStateSP"]
-          ceiling = loop.cluster.update(sm, 85 / 3.6) * 3.6
-        self.assertAlmostEqual(ceiling, 85. - (display - 85.))
-
-  def test_model_transition_requires_full_window(self):
-    loop = Loop(85, .4, .1)
-    for _ in range(79):
-      self.assertAlmostEqual(loop.step(85)[0], 85.)
-    # Model withdrawal must invalidate its evidence, not stop a separately
-    # qualified trip model. A restarted producer has to prove its own fit.
-    loop.mapping.reset()
-    loop.trip.reset()
-    for _ in range(79):
-      self.assertAlmostEqual(loop.step(85, personal=True)[0], 85.)
-    self.assertLess(loop.step(85, personal=True)[0], 85.)
-
-  def test_duplicate_and_reversed_timestamps_cannot_certify(self):
-    loop = Loop(85, .4, .1)
-    for _ in range(79):
-      self.assertAlmostEqual(loop.step(85)[0], 85.)
-    sm = loop.sm
-    for _ in range(100):
-      self.assertAlmostEqual(loop.cluster.update(sm, 85 / 3.6) * 3.6, 85.)
-    sm.logMonoTime["speedStateSP"] -= 50_000_000
-    stamp = sm.logMonoTime["speedStateSP"] * 1e-9
-    loop.mapping.publish(sm['speedStateSP'], sm['carState'], stamp, stamp, loop.learner, loop.trip)
-    loop.trip.reset()
-    loop.mapping.reset()
-    self.assertAlmostEqual(loop.cluster.update(sm, 85 / 3.6) * 3.6, 85.)
-    for _ in range(79):
-      self.assertAlmostEqual(loop.step(85)[0], 85.)
-    self.assertLess(loop.step(85)[0], 85.)
-
-  def test_unqualified_vehicle_and_unobserved_speeds(self):
+  def test_speed_and_authority(self):
     for speed in (0., 10., 25., 140.):
-      loop = Loop(speed, .3, .1)
-      for _ in range(180):
-        assert abs(loop.step(speed)[0] - speed) < 1e-6
+      self.assertIsNone(Loop(speed, .3, .1).step(speed)[0])
+    self.assertIsNone(Loop(85, .5, .5, stock=True).step(85)[0])
     cp = SimpleNamespace(carFingerprint="OTHER", openpilotLongitudinalControl=True, pcmCruise=False)
-    assert ClusterCruise(cp).update({}, 25.) == 25.
+    self.assertIsNone(ClusterCruise(cp).update({}, 25.))
+
+  def test_duplicate_and_invalid_samples(self):
+    loop = Loop(85, .4, .1)
+    loop.step(85)
+    sm = loop.sm
+    old = loop.selector.last_delta
+    sm["carState"].vEgo += .05
+    self.assertEqual(loop.selector.select(sm, sm["carState"], sm.logMonoTime["modelV2"]), sm["speedStateSP"].clusterSpeed)
+    self.assertEqual(loop.selector.last_delta, old)
+    for advance, display in ((-1, 88.), (2, float("nan")), (3, 130.), (4, 84.)):
+      sm.logMonoTime["speedStateSP"] += advance
+      state = sm["speedStateSP"]
+      state.displayKph = state.observedKph = display
+      state.clusterSpeed = display / 3.6
+      self.assertEqual(loop.selector.select(sm, sm["carState"], sm.logMonoTime["modelV2"]), sm["carState"].vEgo + old)
+
+  def test_limit_and_physical_jerk(self):
+    self.assertEqual(CRUISE_LAW(25., 24., 0., 0., DT, current_speed=25.1, driver_setting=25.1), 0.)
+    self.assertLess(CRUISE_LAW(23., 24., 0., 0., DT, current_speed=24., driver_setting=25.), 0.)
+    self.assertAlmostEqual(CRUISE_LAW(20., 10., 0., 0., DT, current_speed=11.), 1.2 * DT)

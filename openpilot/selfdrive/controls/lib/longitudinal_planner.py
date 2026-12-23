@@ -27,8 +27,12 @@ A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
-def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
-  target_accel = np.clip(v_cruise - v_ego, a_min, ACCEL_MAX)
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN, current_speed=None, driver_setting=None):
+  error = v_cruise - (v_ego if current_speed is None else current_speed)
+  if current_speed is not None and driver_setting is not None and v_cruise < driver_setting:
+    # A lower physical limit must never release the driver's cluster-speed ceiling.
+    error = min(v_cruise - v_ego, driver_setting - current_speed)
+  target_accel = np.clip(error, a_min, ACCEL_MAX)
   j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
 
@@ -63,9 +67,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     personality = sm['selfdriveState'].personality
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
-    # Bound only the driver's cruise request, before force-decel, SLA, curves and leads.
-    if self.cluster_cruise is not None:
-      v_cruise = self.cluster_cruise.update(sm, v_cruise)
     a_cruise_min = A_CRUISE_MIN
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
@@ -124,7 +125,11 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
+    # Only the driver's cruise error uses the selected speed. Other targets,
+    # jerk lookup, MPC, FCW and the stop decision retain physical inputs.
+    current_speed = self.cluster_cruise.update(sm, v_cruise) if self.cluster_cruise is not None else None
+    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target,
+                                     self.dt, a_cruise_min, current_speed, v_cruise_kph * CV.KPH_TO_MS)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)

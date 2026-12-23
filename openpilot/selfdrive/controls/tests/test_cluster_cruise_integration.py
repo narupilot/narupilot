@@ -10,10 +10,20 @@ from opendbc.car.structs import car
 from openpilot.cereal import custom, log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import CRUISE_LONG_PRESS, IMPERIAL_INCREMENT, VCruiseHelper
+from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
 Button = car.CarState.ButtonEvent
 ButtonType = Button.Type
+
+
+def relay(sm, selector):
+  stamp = sm.logMonoTime["modelV2"]
+  selected = selector.select(sm, sm["carState"], stamp)
+  sm["carStateSP"].cruiseClusterSpeed = selected if selected is not None else -1.
+  sm.alive["carStateSP"] = sm.valid["carStateSP"] = True
+  sm.logMonoTime["carStateSP"] = stamp
+  return selected
 
 
 class TestCruiseButtons(unittest.TestCase):
@@ -37,6 +47,41 @@ class TestCruiseButtons(unittest.TestCase):
     self.helper.update_v_cruise(self.state(), False, metric)
     self.helper.update_v_cruise(self.state(), True, metric)
     self.helper.update_v_cruise(self.state(), True, metric)
+
+  def test_set_gas_floor_loss_and_resume(self):
+    for requested in (False, True):
+      for metric in (False, True):
+        self.setUp()
+        self.cp.carFingerprint = "HYUNDAI_IONIQ_5"
+        selector = ClusterCruise(self.cp)
+        cs = self.state()
+        cs.canValid, cs.vEgo = True, 80 / 3.6
+        class Inputs(dict):
+          valid = {"speedStateSP": True}
+          alive = {"speedStateSP": True}
+          logMonoTime = {"modelV2": 10**9, "speedStateSP": 10**9}
+
+        sm = Inputs(carState=cs, carStateSP=custom.CarStateSP(),
+                    speedStateSP=custom.SpeedStateSP(platform=self.cp.carFingerprint, observed=True, supported=True,
+                                                      temporary=True, clusterRequested=requested, active=requested,
+                                                      wheelKph=80., observedKph=83., displayKph=83., clusterSpeed=83/3.6))
+        self.helper.cluster_speed = relay(sm, selector)
+        self.helper.initialize_v_cruise(cs, 40)
+        expected = 83 if requested else 80
+        self.assertEqual(self.helper.v_cruise_kph, expected)
+        for enabled in (False, True, True):
+          self.helper.update_v_cruise(cs, enabled, metric)
+        cs.gasPressed = True
+        cs.vEgo = 85 / 3.6
+        sm.alive["speedStateSP"] = False
+        for pressed in (True, False):
+          cs.buttonEvents = [Button(type=ButtonType.decelCruise, pressed=pressed)]
+          self.helper.cluster_speed = relay(sm, selector)
+          self.helper.update_v_cruise(cs, True, metric)
+        self.assertAlmostEqual(self.helper.v_cruise_kph, expected + 5)
+        self.helper.update_v_cruise(self.state(), False, metric)
+        self.helper.initialize_v_cruise(self.state(ButtonType.resumeCruise, True), 40)
+        self.assertAlmostEqual(self.helper.v_cruise_kph, expected + 5)
 
   def test_short_press_and_standstill_resume(self):
     for metric in (True, False):
@@ -211,6 +256,7 @@ class TestPlannerIntegration(unittest.TestCase):
         planner = module.LongitudinalPlanner(cp, custom.CarParamsSP(), init_v=85. / 3.6)
       self.assertIsNotNone(planner.cluster_cruise)
       controller = LongControl(cp, custom.CarParamsSP())
+      selector = ClusterCruise(cp)
       sm = Messages()
       speed, acceleration, display = 85. / 3.6, 0., 85.
       errors = []
@@ -238,14 +284,10 @@ class TestPlannerIntegration(unittest.TestCase):
         sm["carState"] = car.CarState(vEgo=speed, aEgo=acceleration, vCruise=85., vCruiseCluster=85., canValid=True)
         sm["modelV2"].position.x = [0., speed * 10.]
         sm["modelV2"].velocity.x = [speed, speed]
-        observer.cruise(state, sm["carState"], stamp*1e-9 + .001)
+        relay(sm, selector)
         planner.update(sm)
         self.assertEqual(sm["carState"].vCruise, 85.)
-        self.assertLessEqual(planner.output_v_target, 85. / 3.6 + 1e-6)
-        if not requested:
-          self.assertAlmostEqual(planner.output_v_target, 85. / 3.6)
-        elif i >= 1400:
-          self.assertAlmostEqual(planner.output_v_target * 3.6, 82., delta=.5)
+        self.assertAlmostEqual(planner.output_v_target, 85. / 3.6)
         command = controller.update(True, sm["carState"], planner.output_a_target, planner.output_should_stop, (-3.5, 2.))
         self.assertTrue(-3.5 <= command <= 2.)
         acceleration = float(acceleration + .1 * (command - acceleration))
@@ -280,6 +322,7 @@ class TestPlannerIntegration(unittest.TestCase):
         self.logMonoTime["modelV2"] += 50_000_000
         self.logMonoTime["speedStateSP"] = self.logMonoTime["modelV2"]
 
+    selector = ClusterCruise(cp)
     dev, reference = build("dev"), build(None)
     sm = Stream(planner_messages(target=72.))
     sm["carState"].canValid = True
@@ -288,32 +331,25 @@ class TestPlannerIntegration(unittest.TestCase):
     for i in range(180):
       sm.tick()
       sm["controlsState"].forceDecel = i < 10
+      relay(sm, selector)
       dev.update(sm)
       reference.update(sm)
       self.assertEqual(dev.output_v_target, reference.output_v_target)
       self.assertEqual(dev.output_a_target, reference.output_a_target)
     state.clusterRequested = state.active = True
-    state.staticKind, state.staticSamples, state.staticVersion, state.staticRevision = 2, 256, 1, 1
-    state.staticSetKph, state.staticMinKph, state.staticMaxKph, state.staticBiasKph = 72., 71., 76., 2.
-    for i in range(280):
-      sm.tick()
-      state.staticTime = sm.logMonoTime["speedStateSP"]
-      state.staticValid = i >= 159
-      state.displayKph = 90. if i < 80 else 74.
-      dev.update(sm)
-      if i < 159:
-        self.assertAlmostEqual(dev.output_v_target, 20.)
-    self.assertAlmostEqual(dev.output_v_target * 3.6, 70.)
-    state.validated, state.temporary = False, True
-    state.staticValid = False
     for i in range(120):
       sm.tick()
-      sm.alive["speedStateSP"] = i >= 50
-      sm["carControl"].cruiseControl.override = i < 10
-      state.displayKph = state.observedKph = 72.
+      state.validated, state.temporary = i < 50, i >= 50
+      sm.alive["speedStateSP"] = not 45 <= i < 80
+      sm["carControl"].cruiseControl.override = 60 <= i < 70
+      state.displayKph = state.observedKph = 74. if i < 45 else 72.
+      state.clusterSpeed = state.displayKph / 3.6
+      relay(sm, selector)
       dev.update(sm)
-      self.assertAlmostEqual(dev.output_v_target * 3.6, 70.)
-    sm["selfdriveState"].enabled = False
-    sm["carControl"].longActive = False
+      self.assertAlmostEqual(dev.output_v_target, 20.)
+      if 20 <= i < 80:
+        self.assertLess(dev.a_cruise, -.4)
+    self.assertAlmostEqual(dev.a_cruise, 0., places=4)
+    sm["selfdriveState"].enabled = sm["carControl"].longActive = False
     dev.update(sm)
-    self.assertAlmostEqual(dev.output_v_target, 20.)
+    self.assertIsNone(dev.cluster_cruise.last_delta)

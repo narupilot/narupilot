@@ -464,6 +464,7 @@ struct CarStateSP @0xb86e6369214c01c8 {
   narupilotMdpsFeedbackFault @7 :Bool;
   narupilotMdpsMinusSasDeg @8 :Float32;
   narupilotMdpsDeltaValid @9 :Bool;
+  cruiseClusterSpeed @10 :Float32 = -1;  # m/s, shared by SET and cruise feedback; -1 uses upstream
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {
@@ -553,7 +554,7 @@ struct SpeedStateSP @0xc2243c65e0340384 {
   rejectionMask @42 :UInt16;
   validationMae @43 :Float32;
   healthErrors @44 :UInt16;
-  # Static inverse certificate for exactly one cruise request, speeds in km/h.
+  # Deprecated inverse fields. Preserve the wire layout for older logs. Never reuse these IDs.
   staticVersion @45 :UInt8;
   staticValid @46 :Bool;
   staticKind @47 :UInt8; # 1 current trip, 2 qualified personalized band
