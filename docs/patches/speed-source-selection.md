@@ -664,3 +664,28 @@ Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_perfo
 - [`1.9.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.9.0.patch)
 - SHA-256 `f3635beb99e241ce0b4bb88f150e27268bf430e3e0133b77bd2c59c1a81e88c6`
 - 원본 커밋 `8644d89135b793e0eecc7d51cf0e85cea22be6ce`
+
+<a id="version-1-9-1"></a>
+## 버전 1.9.1
+
+### 변경 사항
+
+개인화 역환산의 검증된 출력 범위와 설정 허용 구간(30~130 km/h)의 교집합만 전송합니다. 학습 하한이 낮을 때 정상적인 30 km/h 설정까지 거부되던 문제를 해결합니다. 크루즈의 독립 검사와 제어 한계는 유지합니다.
+
+### 안전 영향
+
+Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_performed`입니다. 차량 시험은 일반 도로와 분리된 통제 환경에서 진행합니다.
+
+### 검증 결과
+
+30·130 km/h에서 개인화 정보 소비 및 29·131 km/h 거부를 시험했습니다. 정속 로그 재생과 합성 폐루프 결과는 차량 검증을 대체하지 않습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `steering-angle-source@1.3.12`, `opendbc-integration@1.0.4`, `runtime-channel-contract@1.0.1`
+
+### 실제 패치 파일
+
+- [`1.9.1.patch`](../../narupilot/patches/versions/speed-source-selection/1.9.1.patch)
+- SHA-256 `4814aad71677a28a2fe82bb6e0139db7022f7cd3624e66bd222516496b922d41`
+- 원본 커밋 `d634e990cf1d680279e15b08b2d9e47d2735c5d1`
