@@ -276,3 +276,28 @@ VIN을 확인하지 못한 경우에도 수동으로 선택한 방향을 플랫�
 - [`1.2.0.patch`](../../narupilot/patches/versions/driver-side/1.2.0.patch)
 - SHA-256 `a861f5df48d511da340f9bcb3616f525ce03fa8ad804a05848ca6ee3cf460934`
 - 원본 커밋 `ee7adf538c91ba5f9a259cfba2c53d1a5f216815`
+
+<a id="version-1-2-1"></a>
+## 버전 1.2.1
+
+### 변경 사항
+
+공통 차량 식별 모듈을 제공하는 speed-source-selection 의존 버전을 1.8.2로 맞춥니다. 좌석 선택, 영속 저장 및 운전자 감시 구현은 1.2.0과 동일합니다.
+
+### 안전 영향
+
+Dev 실험용입니다. 기존 제어 제한과 운전자 감시를 유지합니다. 차량별 벤치·실차 시험은 미수행이며 실기기 검증은 `not_performed`입니다. 차량 시험은 일반 도로와 분리된 통제 환경에서만 진행합니다.
+
+### 검증 결과
+
+전체 Dev 패치 재생 후 기존 운전자 위치 관련 제품 파일과 차이가 없음을 확인했습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.8.2`
+
+### 실제 패치 파일
+
+- [`1.2.1.patch`](../../narupilot/patches/versions/driver-side/1.2.1.patch)
+- SHA-256 `b63a12ea28e5f2c9b82e0b5d03a748a94d50bb1f705b032692ef911146d088bf`
+- 원본 커밋 `d5dda0b0e8195ce4b4e66ff5895c9e480945042e`
