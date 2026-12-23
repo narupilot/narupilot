@@ -301,3 +301,53 @@ Dev 실험용입니다. 기존 제어 제한과 운전자 감시를 유지합니
 - [`1.2.1.patch`](../../narupilot/patches/versions/driver-side/1.2.1.patch)
 - SHA-256 `b63a12ea28e5f2c9b82e0b5d03a748a94d50bb1f705b032692ef911146d088bf`
 - 원본 커밋 `d5dda0b0e8195ce4b4e66ff5895c9e480945042e`
+
+<a id="version-1-2-2"></a>
+## 버전 1.2.2
+
+### 변경 사항
+
+공통 식별 모듈을 제공하는 speed-source-selection 의존 버전을 1.9.0으로 갱신합니다. 좌석 선택과 영속화 코드는 그대로입니다.
+
+### 안전 영향
+
+Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_performed`입니다. 차량 시험은 일반 도로와 분리된 통제 환경에서 진행합니다.
+
+### 검증 결과
+
+패치 재생 결과 운전자 모니터링 및 차량 식별 파일이 1.2.1과 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.9.0`
+
+### 실제 패치 파일
+
+- [`1.2.2.patch`](../../narupilot/patches/versions/driver-side/1.2.2.patch)
+- SHA-256 `58224fc75b44330983bd41538b0b900d355f7e907d8b12a87e5f6f97360b46a3`
+- 원본 커밋 `897380c72e8eb6368ab59d7a298cd96779e9d0d0`
+
+<a id="version-1-2-3"></a>
+## 버전 1.2.3
+
+### 변경 사항
+
+공통 식별 모듈을 제공하는 speed-source-selection 의존 버전을 1.9.1으로 갱신합니다. 좌석 선택과 영속화 코드는 그대로입니다.
+
+### 안전 영향
+
+Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_performed`입니다. 차량 시험은 일반 도로와 분리된 통제 환경에서 진행합니다.
+
+### 검증 결과
+
+패치 재생 결과 운전자 모니터링 및 차량 식별 파일이 1.2.2와 동일합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.1`, `speed-source-selection@1.9.1`
+
+### 실제 패치 파일
+
+- [`1.2.3.patch`](../../narupilot/patches/versions/driver-side/1.2.3.patch)
+- SHA-256 `98775e4632f07ea53ad0fe50ecf590671bb7a809b1af444d00d2eb4b2ee991ba`
+- 원본 커밋 `a77f2e39ee0803211592f907bbf5b563a1bdb460`

@@ -195,8 +195,8 @@ class TestPlannerIntegration(unittest.TestCase):
     class Messages(dict):
       def __init__(self):
         super().__init__(planner_messages())
-        self.alive = {"speedStateSP": True}
-        self.valid = {"speedStateSP": True}
+        self.alive = {"speedStateSP": True, "carControl": True, "selfdriveState": True}
+        self.valid = {"speedStateSP": True, "carControl": True, "selfdriveState": True}
         self.logMonoTime = {"modelV2": 1, "speedStateSP": 1}
         self["speedStateSP"] = custom.SpeedStateSP(
           platform="HYUNDAI_IONIQ_5", supported=True, observed=True, active=True,
@@ -238,6 +238,7 @@ class TestPlannerIntegration(unittest.TestCase):
         sm["carState"] = car.CarState(vEgo=speed, aEgo=acceleration, vCruise=85., vCruiseCluster=85., canValid=True)
         sm["modelV2"].position.x = [0., speed * 10.]
         sm["modelV2"].velocity.x = [speed, speed]
+        observer.cruise(state, sm["carState"], stamp*1e-9 + .001)
         planner.update(sm)
         self.assertEqual(sm["carState"].vCruise, 85.)
         self.assertLessEqual(planner.output_v_target, 85. / 3.6 + 1e-6)
@@ -271,8 +272,8 @@ class TestPlannerIntegration(unittest.TestCase):
         return module.LongitudinalPlanner(cp, custom.CarParamsSP(), init_v=20.)
 
     class Stream(dict):
-      alive = {"speedStateSP": True}
-      valid = {"speedStateSP": True}
+      alive = {"speedStateSP": True, "carControl": True, "selfdriveState": True}
+      valid = {"speedStateSP": True, "carControl": True, "selfdriveState": True}
       logMonoTime = {"modelV2": 1, "speedStateSP": 1}
 
       def tick(self):
@@ -292,14 +293,19 @@ class TestPlannerIntegration(unittest.TestCase):
       self.assertEqual(dev.output_v_target, reference.output_v_target)
       self.assertEqual(dev.output_a_target, reference.output_a_target)
     state.clusterRequested = state.active = True
+    state.staticKind, state.staticSamples, state.staticVersion, state.staticRevision = 2, 256, 1, 1
+    state.staticSetKph, state.staticMinKph, state.staticMaxKph, state.staticBiasKph = 72., 71., 76., 2.
     for i in range(280):
       sm.tick()
+      state.staticTime = sm.logMonoTime["speedStateSP"]
+      state.staticValid = i >= 159
       state.displayKph = 90. if i < 80 else 74.
       dev.update(sm)
       if i < 159:
         self.assertAlmostEqual(dev.output_v_target, 20.)
     self.assertAlmostEqual(dev.output_v_target * 3.6, 70.)
     state.validated, state.temporary = False, True
+    state.staticValid = False
     for i in range(120):
       sm.tick()
       sm.alive["speedStateSP"] = i >= 50

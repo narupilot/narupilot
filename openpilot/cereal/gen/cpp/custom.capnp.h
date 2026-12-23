@@ -887,7 +887,7 @@ struct SpeedStateSP {
   class Pipeline;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 13, 1)
+    CAPNP_DECLARE_STRUCT_HEADER(c2243c65e0340384, 17, 1)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -5042,6 +5042,30 @@ public:
 
   inline  ::uint16_t getHealthErrors() const;
 
+  inline  ::uint8_t getStaticVersion() const;
+
+  inline bool getStaticValid() const;
+
+  inline  ::uint8_t getStaticKind() const;
+
+  inline  ::uint32_t getStaticRevision() const;
+
+  inline  ::uint64_t getStaticTime() const;
+
+  inline float getStaticSetKph() const;
+
+  inline float getStaticBiasKph() const;
+
+  inline float getStaticMinKph() const;
+
+  inline float getStaticMaxKph() const;
+
+  inline  ::uint16_t getStaticSamples() const;
+
+  inline bool getStaticConfirmed() const;
+
+  inline bool getStaticChanged() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -5208,6 +5232,42 @@ public:
 
   inline  ::uint16_t getHealthErrors();
   inline void setHealthErrors( ::uint16_t value);
+
+  inline  ::uint8_t getStaticVersion();
+  inline void setStaticVersion( ::uint8_t value);
+
+  inline bool getStaticValid();
+  inline void setStaticValid(bool value);
+
+  inline  ::uint8_t getStaticKind();
+  inline void setStaticKind( ::uint8_t value);
+
+  inline  ::uint32_t getStaticRevision();
+  inline void setStaticRevision( ::uint32_t value);
+
+  inline  ::uint64_t getStaticTime();
+  inline void setStaticTime( ::uint64_t value);
+
+  inline float getStaticSetKph();
+  inline void setStaticSetKph(float value);
+
+  inline float getStaticBiasKph();
+  inline void setStaticBiasKph(float value);
+
+  inline float getStaticMinKph();
+  inline void setStaticMinKph(float value);
+
+  inline float getStaticMaxKph();
+  inline void setStaticMaxKph(float value);
+
+  inline  ::uint16_t getStaticSamples();
+  inline void setStaticSamples( ::uint16_t value);
+
+  inline bool getStaticConfirmed();
+  inline void setStaticConfirmed(bool value);
+
+  inline bool getStaticChanged();
+  inline void setStaticChanged(bool value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -10474,6 +10534,174 @@ inline  ::uint16_t SpeedStateSP::Builder::getHealthErrors() {
 inline void SpeedStateSP::Builder::setHealthErrors( ::uint16_t value) {
   _builder.setDataField< ::uint16_t>(
       ::capnp::bounded<49>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getStaticVersion() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<63>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getStaticVersion() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<63>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticVersion( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<63>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getStaticValid() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<274>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getStaticValid() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<274>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticValid(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<274>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t SpeedStateSP::Reader::getStaticKind() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<104>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t SpeedStateSP::Builder::getStaticKind() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<104>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticKind( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<104>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t SpeedStateSP::Reader::getStaticRevision() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<27>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t SpeedStateSP::Builder::getStaticRevision() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<27>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticRevision( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<27>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint64_t SpeedStateSP::Reader::getStaticTime() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t SpeedStateSP::Builder::getStaticTime() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticTime( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getStaticSetKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<30>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getStaticSetKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<30>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticSetKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<30>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getStaticBiasKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<31>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getStaticBiasKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<31>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticBiasKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<31>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getStaticMinKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<32>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getStaticMinKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<32>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticMinKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<32>() * ::capnp::ELEMENTS, value);
+}
+
+inline float SpeedStateSP::Reader::getStaticMaxKph() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<33>() * ::capnp::ELEMENTS);
+}
+
+inline float SpeedStateSP::Builder::getStaticMaxKph() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<33>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticMaxKph(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<33>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint16_t SpeedStateSP::Reader::getStaticSamples() const {
+  return _reader.getDataField< ::uint16_t>(
+      ::capnp::bounded<53>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint16_t SpeedStateSP::Builder::getStaticSamples() {
+  return _builder.getDataField< ::uint16_t>(
+      ::capnp::bounded<53>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticSamples( ::uint16_t value) {
+  _builder.setDataField< ::uint16_t>(
+      ::capnp::bounded<53>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getStaticConfirmed() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<275>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getStaticConfirmed() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<275>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticConfirmed(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<275>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SpeedStateSP::Reader::getStaticChanged() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<276>() * ::capnp::ELEMENTS);
+}
+
+inline bool SpeedStateSP::Builder::getStaticChanged() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<276>() * ::capnp::ELEMENTS);
+}
+inline void SpeedStateSP::Builder::setStaticChanged(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<276>() * ::capnp::ELEMENTS, value);
 }
 
 }  // namespace
