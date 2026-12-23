@@ -85,7 +85,7 @@ class HudRenderer(Widget):
     self.v_ego_cluster_seen = self.v_ego_cluster_seen or v_ego_cluster != 0.0
     v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
-    self.speed = max(0.0, v_ego * speed_conversion)
+    self.speed = max(0.0, ui_state.display_speed(v_ego) * speed_conversion)
 
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
