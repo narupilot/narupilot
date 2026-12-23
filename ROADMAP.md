@@ -2,7 +2,7 @@
 
 [GitHub에서 편집하기](https://github.com/narupilot/narupilot/edit/main-source/ROADMAP.md) · [열린 PR](https://github.com/narupilot/narupilot/pulls) · [릴리스](https://github.com/narupilot/narupilot/releases)
 
-할 일은 한 줄씩 추가하고 완료하면 체크한 뒤 관련 PR이나 검증 결과를 연결합니다. 이 목록의 체크는 stable 편입 승인이나 실기기 검증을 의미하지 않습니다.
+할 일은 한 줄씩 추가하고 완료하면 체크한 뒤 관련 PR이나 검증 결과를 연결합니다. 이 목록의 체크는 stable 편입 승인이나 실기기 검증을 의미하지 않습니다. 시험 계획과 릴리스 판단은 [채널별 차량 검증 기준](docs/upstream-policy.md#채널별-차량-검증-기준)을 따릅니다.
 
 ## 제품 개발
 

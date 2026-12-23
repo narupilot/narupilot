@@ -39,11 +39,11 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `jetlink` | [Jetlink 외부 연산기](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.1.8](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/jetlink.md#version-1-1-8) |
 | `mirror` | [narupilot Mirror](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md) | 허용한 기기에 로컬 네트워크로 차량 화면과 카메라 영상을 전송합니다. | — | [1.0.16](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/mirror.md#version-1-0-16) |
 | `steering-delay` | [조향 지연 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-delay.md) | 조향 지연 자동 학습과 수동 설정을 모든 소비 경로에 동일하게 반영합니다. | — | [1.0.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/steering-delay.md#version-1-0-0) |
-| `speed-source-selection` | [속도 소스 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md) | 휠 속도와 순정 계기 속도의 관계를 차량별로 학습하고 검증된 범위에서만 표시합니다. | — | [1.4.1](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md#version-1-4-1) |
-| `opendbc-integration` | [차량 인터페이스 연동](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/opendbc-integration.md) | 검증된 차량 인터페이스 커밋을 고정하고 속도 관측 프레임 해독을 위임합니다. | — | [1.0.3](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/opendbc-integration.md#version-1-0-3) |
-| `hyundai-lead-display` | [현대·기아 선행차 표시](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/hyundai-lead-display.md) | 기록된 CAN FD와 선행차 관측으로 예측·적응형 필터를 비교합니다. 차량 송신은 비활성입니다. | — | [1.0.4](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/hyundai-lead-display.md#version-1-0-4) |
-| `maneuver-linked-turn-signals` | [메뉴버 연동 방향지시등 요청 상태 머신](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/maneuver-linked-turn-signals.md) | 원터치 요청과 운전자 조향 취소를 독립 모듈에서 검증합니다. 실제 차량 제어는 연결하지 않습니다. | — | [1.0.4](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/maneuver-linked-turn-signals.md#version-1-0-4) |
-| `driver-side` | [차량별 운전석 위치](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/driver-side.md) | 차량별로 최초 감지한 운전석을 기억하며 정차 중 왼쪽 또는 오른쪽을 직접 지정할 수 있습니다. | — | [1.0.3](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/driver-side.md#version-1-0-3) |
+| `speed-source-selection` | [속도 소스 선택](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md) | 휠 속도와 순정 계기 속도의 관계를 차량별로 학습하고 검증된 범위에서만 표시합니다. | — | [1.8.1](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/speed-source-selection.md#version-1-8-1) |
+| `opendbc-integration` | [차량 인터페이스 연동](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/opendbc-integration.md) | 검증된 차량 인터페이스 커밋을 고정하고 속도 관측 프레임 해독을 위임합니다. | — | [1.0.4](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/opendbc-integration.md#version-1-0-4) |
+| `hyundai-lead-display` | [현대·기아 선행차 표시](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/hyundai-lead-display.md) | 기록된 CAN FD와 선행차 관측으로 예측·적응형 필터를 비교합니다. 차량 송신은 비활성입니다. | — | [1.0.5](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/hyundai-lead-display.md#version-1-0-5) |
+| `maneuver-linked-turn-signals` | [메뉴버 연동 방향지시등 요청 상태 머신](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/maneuver-linked-turn-signals.md) | 원터치 요청과 운전자 조향 취소를 독립 모듈에서 검증합니다. 실제 차량 제어는 연결하지 않습니다. | — | [1.0.5](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/maneuver-linked-turn-signals.md#version-1-0-5) |
+| `driver-side` | [차량별 운전석 위치](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/driver-side.md) | 차량별로 최초 감지한 운전석을 기억하며 정차 중 왼쪽 또는 오른쪽을 직접 지정할 수 있습니다. | — | [1.2.0](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/driver-side.md#version-1-2-0) |
 
 ### 내부 인프라·운영 정책 패치
 
@@ -65,7 +65,7 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 
 기반 소프트웨어는 기본 설정에서 주행 데이터를 comma 서버로 업로드할 수 있습니다. 도로 방향 카메라, CAN, GPS, IMU, 자력계, 온도 센서, 충돌 정보와 운영체제 로그가 기록될 수 있습니다. 운전자 방향 카메라와 마이크는 설정에서 명시적으로 동의한 경우에만 기록됩니다. 데이터 수집은 설정에서 끌 수 있습니다. 사용자는 관련 서비스와 데이터 처리 조건을 직접 확인해야 합니다. narupilot 초기화는 이 동작을 변경하지 않았습니다.
 
-이 프로젝트는 연구·개발용 소프트웨어입니다. 운전자는 항상 주행을 감독하고 차량을 제어할 책임이 있습니다. CI와 사전 빌드 검증은 실기기 시험이 아닙니다. 게시 산출물은 `device_validation_status: not_performed`로 이를 명시하며 특정 차량의 실기기 호환성은 보장하지 않습니다.
+이 프로젝트는 연구·개발용 소프트웨어입니다. 운전자는 항상 주행을 감독하고 차량을 제어할 책임이 있습니다. `dev`는 차량 시험 전 실험 기능을 포함할 수 있습니다. 안정 릴리스와의 차이는 [채널별 차량 검증 기준](docs/upstream-policy.md#채널별-차량-검증-기준)을 확인하세요. CI와 사전 빌드 검증은 실기기 시험이 아닙니다. 게시 산출물은 `device_validation_status: not_performed`로 이를 명시하며 특정 차량의 실기기 호환성은 보장하지 않습니다.
 
 ## 라이선스와 원본 고지
 
