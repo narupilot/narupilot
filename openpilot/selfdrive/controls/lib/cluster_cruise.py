@@ -3,15 +3,15 @@ from collections import deque
 import math
 from statistics import median
 
-# No vehicle has completed the independent bench and vehicle checks yet.
-# Never infer longitudinal eligibility from display support or learning status.
-QUALIFIED_PLATFORMS: frozenset[str] = frozenset()
+# The Dev series permits an experimental ceiling only with software authority.
+# This is not vehicle qualification for Stable.
+DEV_PLATFORMS = frozenset({"HYUNDAI_IONIQ_5"})
 
 
 class ClusterCruise:
   def __init__(self, cp):
     self.platform = cp.carFingerprint
-    self.software = cp.openpilotLongitudinalControl and not cp.pcmCruise and self.platform == "HYUNDAI_IONIQ_5"
+    self.software = cp.openpilotLongitudinalControl and not cp.pcmCruise and self.platform in DEV_PLATFORMS
     self.observations: deque[tuple[float, float, float]] = deque(maxlen=80)
     self.last_time = 0
     self.personal: bool | None = None

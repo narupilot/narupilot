@@ -3,13 +3,13 @@ import importlib
 import importlib.util
 import math
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from opendbc.car.structs import car
 from openpilot.cereal import custom, log
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import CRUISE_LONG_PRESS, IMPERIAL_INCREMENT, VCruiseHelper
-from openpilot.selfdrive.controls.lib.cluster_cruise import QUALIFIED_PLATFORMS
-from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
 Button = car.CarState.ButtonEvent
@@ -151,8 +151,8 @@ class TestPlannerIntegration(unittest.TestCase):
     module = importlib.import_module("openpilot.selfdrive.controls.lib.longitudinal_planner")
     cp = car.CarParams(carFingerprint="HYUNDAI_IONIQ_5", openpilotLongitudinalControl=True,
                        pcmCruise=False, longitudinalActuatorDelay=0.2)
-    self.assertNotIn(cp.carFingerprint, QUALIFIED_PLATFORMS)
-    planner = module.LongitudinalPlanner(cp, custom.CarParamsSP(), init_v=20.)
+    with patch.object(module, "get_build_metadata", return_value=SimpleNamespace(narupilot_channel="stable")):
+      planner = module.LongitudinalPlanner(cp, custom.CarParamsSP(), init_v=20.)
     self.assertIsNone(planner.cluster_cruise)
     free = planner_messages()
     for _ in range(20):
@@ -170,7 +170,20 @@ class TestPlannerIntegration(unittest.TestCase):
     ctrl.update(False, free["carState"], planner.output_a_target, planner.output_should_stop, (-2., 1.))
     self.assertEqual(ctrl.long_control_state, LongCtrlState.off)
 
-  def test_offline_candidate_with_native_planner_and_control(self):
+  def test_channel_and_authority(self):
+    if importlib.util.find_spec(SOLVER_MODULE) is None:
+      self.skipTest("Native acados solver is not built")
+    module = importlib.import_module("openpilot.selfdrive.controls.lib.longitudinal_planner")
+    for channel, platform, software, pcm in ((None, "HYUNDAI_IONIQ_5", True, False),
+                                             ("dev", "HYUNDAI_IONIQ_5", False, True),
+                                             ("dev", "HYUNDAI_IONIQ_5", True, True),
+                                             ("dev", "OTHER", True, False)):
+      cp = car.CarParams(carFingerprint=platform, openpilotLongitudinalControl=software, pcmCruise=pcm)
+      with patch.object(module, "get_build_metadata", return_value=SimpleNamespace(narupilot_channel=channel)):
+        planner = module.LongitudinalPlanner(cp, custom.CarParamsSP())
+        self.assertIsNone(planner.cluster_cruise)
+
+  def test_dev_speedd_with_native_planner_and_control(self):
     if importlib.util.find_spec(SOLVER_MODULE) is None:
       self.skipTest("Native acados solver is not built")
     module = importlib.import_module("openpilot.selfdrive.controls.lib.longitudinal_planner")
@@ -178,7 +191,6 @@ class TestPlannerIntegration(unittest.TestCase):
                        pcmCruise=False, longitudinalActuatorDelay=0.2, stopAccel=-1.)
     cp.longitudinalTuning.kiBP = [0., 30.]
     cp.longitudinalTuning.kiV = [0.1, 0.1]
-    self.assertNotIn(cp.carFingerprint, QUALIFIED_PLATFORMS)
 
     class Messages(dict):
       def __init__(self):
@@ -190,11 +202,14 @@ class TestPlannerIntegration(unittest.TestCase):
           platform="HYUNDAI_IONIQ_5", supported=True, observed=True, active=True,
           clusterRequested=True, temporary=True)
 
-    def simulate(use_candidate):
-      planner = module.LongitudinalPlanner(cp, custom.CarParamsSP(), init_v=85. / 3.6)
-      self.assertIsNone(planner.cluster_cruise)
-      # Exercise the candidate as an offline input to the unmodified planner.
-      candidate = ClusterCruise(cp) if use_candidate else None
+    def simulate(requested):
+      from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+      from openpilot.selfdrive.locationd.speedd import Observer
+      from openpilot.selfdrive.locationd.speed_data.learner import Learner
+      observer = Observer(Learner("HYUNDAI_IONIQ_5", "offline"), 1)
+      with patch.object(module, "get_build_metadata", return_value=SimpleNamespace(narupilot_channel="dev")):
+        planner = module.LongitudinalPlanner(cp, custom.CarParamsSP(), init_v=85. / 3.6)
+      self.assertIsNotNone(planner.cluster_cruise)
       controller = LongControl(cp, custom.CarParamsSP())
       sm = Messages()
       speed, acceleration, display = 85. / 3.6, 0., 85.
@@ -204,16 +219,32 @@ class TestPlannerIntegration(unittest.TestCase):
         sm.logMonoTime.update(modelV2=stamp, speedStateSP=stamp)
         display += .5 * (speed * 3.6 + 3. - display)
         state = sm["speedStateSP"]
-        state.wheelKph = speed * 3.6
-        state.observedKph = round(display)
-        state.displayKph = state.observedKph
+        frames = []
+        for address, size in ((160, 24), (426, 16)):
+          data = bytearray(size)
+          data[2] = i % 256
+          if address == 160:
+            data[8:16] = round(speed * 3.6 * 32).to_bytes(2, "little") * 4
+          else:
+            data[8] = round(display)
+          data[:2] = hkg_can_fd_checksum(address, None, data).to_bytes(2, "little")
+          frames.append(SimpleNamespace(address=address, src=1, dat=bytes(data)))
+        observer.receive(SimpleNamespace(logMonoTime=stamp, valid=True, can=frames))
+        code = observer.update_display(state, stamp * 1e-9 + .001, True, False, requested, speed * 3.6)
+        state.rawCode = code or 0
+        observer.diagnostics(state, requested, speed * 3.6)
+        self.assertEqual(state.active, requested)
+        self.assertEqual(code, round(display))
         sm["carState"] = car.CarState(vEgo=speed, aEgo=acceleration, vCruise=85., vCruiseCluster=85., canValid=True)
-        ceiling = candidate.update(sm, 85. / 3.6) if candidate is not None else 85. / 3.6
-        self.assertLessEqual(ceiling, 85. / 3.6)
-        sm["carState"].vCruise = ceiling * 3.6
         sm["modelV2"].position.x = [0., speed * 10.]
         sm["modelV2"].velocity.x = [speed, speed]
         planner.update(sm)
+        self.assertEqual(sm["carState"].vCruise, 85.)
+        self.assertLessEqual(planner.output_v_target, 85. / 3.6 + 1e-6)
+        if not requested:
+          self.assertAlmostEqual(planner.output_v_target, 85. / 3.6)
+        elif i >= 1400:
+          self.assertAlmostEqual(planner.output_v_target * 3.6, 82., delta=.5)
         command = controller.update(True, sm["carState"], planner.output_a_target, planner.output_should_stop, (-3.5, 2.))
         self.assertTrue(-3.5 <= command <= 2.)
         acceleration = float(acceleration + .1 * (command - acceleration))
@@ -227,3 +258,56 @@ class TestPlannerIntegration(unittest.TestCase):
     self.assertGreater(before, 1.5)
     self.assertLess(after, 1.1)
     self.assertLess(after, before * .5)
+
+  def test_dev_wheel_equivalence_and_personal_withdrawal(self):
+    if importlib.util.find_spec(SOLVER_MODULE) is None:
+      self.skipTest("Native acados solver is not built")
+    module = importlib.import_module("openpilot.selfdrive.controls.lib.longitudinal_planner")
+    cp = car.CarParams(carFingerprint="HYUNDAI_IONIQ_5", openpilotLongitudinalControl=True,
+                       pcmCruise=False, longitudinalActuatorDelay=.2)
+
+    def build(channel):
+      with patch.object(module, "get_build_metadata", return_value=SimpleNamespace(narupilot_channel=channel)):
+        return module.LongitudinalPlanner(cp, custom.CarParamsSP(), init_v=20.)
+
+    class Stream(dict):
+      alive = {"speedStateSP": True}
+      valid = {"speedStateSP": True}
+      logMonoTime = {"modelV2": 1, "speedStateSP": 1}
+
+      def tick(self):
+        self.logMonoTime["modelV2"] += 50_000_000
+        self.logMonoTime["speedStateSP"] = self.logMonoTime["modelV2"]
+
+    dev, reference = build("dev"), build(None)
+    sm = Stream(planner_messages(target=72.))
+    sm["carState"].canValid = True
+    state = sm["speedStateSP"] = custom.SpeedStateSP(platform=cp.carFingerprint, supported=True, observed=True,
+                                                     validated=True, wheelKph=72., observedKph=74., displayKph=74.)
+    for i in range(180):
+      sm.tick()
+      sm["controlsState"].forceDecel = i < 10
+      dev.update(sm)
+      reference.update(sm)
+      self.assertEqual(dev.output_v_target, reference.output_v_target)
+      self.assertEqual(dev.output_a_target, reference.output_a_target)
+    state.clusterRequested = state.active = True
+    for i in range(280):
+      sm.tick()
+      state.displayKph = 90. if i < 80 else 74.
+      dev.update(sm)
+      if i < 159:
+        self.assertAlmostEqual(dev.output_v_target, 20.)
+    self.assertAlmostEqual(dev.output_v_target * 3.6, 70.)
+    state.validated, state.temporary = False, True
+    for i in range(120):
+      sm.tick()
+      sm.alive["speedStateSP"] = i >= 50
+      sm["carControl"].cruiseControl.override = i < 10
+      state.displayKph = state.observedKph = 72.
+      dev.update(sm)
+      self.assertAlmostEqual(dev.output_v_target * 3.6, 70.)
+    sm["selfdriveState"].enabled = False
+    sm["carControl"].longActive = False
+    dev.update(sm)
+    self.assertAlmostEqual(dev.output_v_target, 20.)

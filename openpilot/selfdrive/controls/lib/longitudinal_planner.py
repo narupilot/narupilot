@@ -4,10 +4,11 @@ import numpy as np
 import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
+from openpilot.common.version import get_build_metadata
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
-from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise, QUALIFIED_PLATFORMS
+from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -41,7 +42,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     LongitudinalPlannerSP.__init__(self, self.CP, CP_SP, self.mpc)
     self.fcw = False
     self.dt = dt
-    self.cluster_cruise = ClusterCruise(CP) if CP.carFingerprint in QUALIFIED_PLATFORMS else None
+    cruise = ClusterCruise(CP)
+    self.cluster_cruise = cruise if cruise.software and get_build_metadata().narupilot_channel == "dev" else None
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
 
