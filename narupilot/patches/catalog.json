@@ -1319,6 +1319,21 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.9.0",
+          "file": "versions/speed-source-selection/1.9.0.patch",
+          "sha256": "f3635beb99e241ce0b4bb88f150e27268bf430e3e0133b77bd2c59c1a81e88c6",
+          "source_commit": "8644d89135b793e0eecc7d51cf0e85cea22be6ce",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "steering-angle-source@1.3.12",
+            "opendbc-integration@1.0.4",
+            "runtime-channel-contract@1.0.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -1666,6 +1681,19 @@
           "depends_on": [
             "vehicle-ui@1.4.1",
             "speed-source-selection@1.8.2"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.2.2",
+          "file": "versions/driver-side/1.2.2.patch",
+          "sha256": "58224fc75b44330983bd41538b0b900d355f7e907d8b12a87e5f6f97360b46a3",
+          "source_commit": "897380c72e8eb6368ab59d7a298cd96779e9d0d0",
+          "depends_on": [
+            "vehicle-ui@1.4.1",
+            "speed-source-selection@1.9.0"
           ],
           "approval": {
             "status": "experimental"

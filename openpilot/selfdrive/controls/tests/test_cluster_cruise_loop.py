@@ -7,6 +7,8 @@ import numpy as np
 import unittest
 
 from openpilot.selfdrive.controls.lib.cluster_cruise import ClusterCruise
+from openpilot.selfdrive.locationd.speed_data.static import StaticMap
+from openpilot.selfdrive.locationd.speed_data.temporary import TripCorrection
 
 
 def load_cruise_law():
@@ -31,8 +33,8 @@ DT = 0.05
 class Message(dict):
   def __init__(self, **items):
     super().__init__(**items)
-    self.alive = {"speedStateSP": True}
-    self.valid = {"speedStateSP": True}
+    self.alive = {"speedStateSP": True, "carControl": True, "selfdriveState": True}
+    self.valid = {"speedStateSP": True, "carControl": True, "selfdriveState": True}
     self.logMonoTime = {"modelV2": 1, "speedStateSP": 1}
 
 
@@ -40,6 +42,10 @@ class Loop:
   def __init__(self, speed, vehicle_lag, cluster_lag, mph=False, stock=False):
     cp = SimpleNamespace(carFingerprint="HYUNDAI_IONIQ_5", openpilotLongitudinalControl=not stock, pcmCruise=stock)
     self.cluster = ClusterCruise(cp)
+    self.mapping = StaticMap()
+    self.trip = TripCorrection(1.609344 if mph else 1.)
+    self.learner = SimpleNamespace(bands={}, quantum=self.trip.q)
+    self.bias = 3.
     self.v = speed / 3.6
     self.filtered_v = self.v
     self.a = self.cruise_a = self.output_a = 0.0
@@ -88,11 +94,13 @@ class Loop:
     state.platform = "OTHER" if fault == "platform" else "HYUNDAI_IONIQ_5"
     state.wheelKph = self.v * 3.6
     # Raw cluster speed has a repeatable positive bias and an independent lag.
-    self.cluster_v += min(1., DT / self.cluster_lag) * (self.v * 3.6 + 3.0 - self.cluster_v)
+    self.cluster_v += min(1., DT / self.cluster_lag) * (self.v * 3.6 + self.bias - self.cluster_v)
     unit = 1.609344 if self.mph else 1.
     state.observedKph = round(self.cluster_v / unit) * unit
     state.displayKph = state.observedKph
 
+    self.trip.observe(now*1e-9, state.wheelKph, state.observedKph)
+    self.mapping.publish(state, car, now*1e-9, now*1e-9, self.learner, self.trip)
     corrected_ms = self.cluster.update(self.sm, target / 3.6)
     assert np.isfinite(corrected_ms) and 0 <= corrected_ms <= target / 3.6 + 1e-6
     corrected = corrected_ms * 3.6
@@ -263,6 +271,11 @@ class TestClusterCruise(unittest.TestCase):
       assert current <= last + 1e-6
       last = current
     sm["selfdriveState"].enabled = False
+    assert loop.cluster.update(sm, 85 / 3.6) * 3.6 <= last + 1e-6
+    sm["carControl"].longActive = False
+    sm.valid["selfdriveState"] = False
+    assert loop.cluster.update(sm, 85 / 3.6) * 3.6 <= last + 1e-6
+    sm.valid["selfdriveState"] = True
     assert loop.cluster.update(sm, 85 / 3.6) == 85 / 3.6
     sm["selfdriveState"].enabled = True
     state.clusterRequested = False
@@ -276,10 +289,16 @@ class TestClusterCruise(unittest.TestCase):
         sm = loop.sm
         state = sm["speedStateSP"]
         state.observedKph = 88.
-        state.displayKph = display
+        state.staticValid, state.staticVersion, state.staticRevision = True, 1, 1
+        state.staticKind, state.staticSamples = (2, 256) if personal else (1, 80)
+        state.staticMinKph, state.staticMaxKph, state.staticSetKph = 80., 90., 85.
+        state.staticBiasKph = display - 85.
+        # Vary display independently: the certified static inverse is the only input.
+        state.displayKph = 88.
         for _ in range(300):
           sm.logMonoTime["modelV2"] += 50_000_000
           sm.logMonoTime["speedStateSP"] = sm.logMonoTime["modelV2"]
+          state.staticTime = sm.logMonoTime["speedStateSP"]
           ceiling = loop.cluster.update(sm, 85 / 3.6) * 3.6
         self.assertAlmostEqual(ceiling, 85. - (display - 85.))
 
@@ -287,6 +306,10 @@ class TestClusterCruise(unittest.TestCase):
     loop = Loop(85, .4, .1)
     for _ in range(79):
       self.assertAlmostEqual(loop.step(85)[0], 85.)
+    # Model withdrawal must invalidate its evidence, not stop a separately
+    # qualified trip model. A restarted producer has to prove its own fit.
+    loop.mapping.reset()
+    loop.trip.reset()
     for _ in range(79):
       self.assertAlmostEqual(loop.step(85, personal=True)[0], 85.)
     self.assertLess(loop.step(85, personal=True)[0], 85.)
@@ -299,6 +322,10 @@ class TestClusterCruise(unittest.TestCase):
     for _ in range(100):
       self.assertAlmostEqual(loop.cluster.update(sm, 85 / 3.6) * 3.6, 85.)
     sm.logMonoTime["speedStateSP"] -= 50_000_000
+    stamp = sm.logMonoTime["speedStateSP"] * 1e-9
+    loop.mapping.publish(sm['speedStateSP'], sm['carState'], stamp, stamp, loop.learner, loop.trip)
+    loop.trip.reset()
+    loop.mapping.reset()
     self.assertAlmostEqual(loop.cluster.update(sm, 85 / 3.6) * 3.6, 85.)
     for _ in range(79):
       self.assertAlmostEqual(loop.step(85)[0], 85.)
