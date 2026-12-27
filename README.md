@@ -26,6 +26,8 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 
 ### 제품 패치
 
+stable 또는 dev에서 선택한 제품 패치입니다.
+
 | ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |
 | --- | --- | --- | --- | --- |
 | `0001-branding` | [narupilot UI 워드마크](docs/patches/0001-branding.md) | 기본·sunnypilot 홈, 화면 보호기, 소프트웨어 삭제 메뉴와 Mici 초기 교육의 제품명을 narupilot으로 통일합니다. | [1.1.0](docs/patches/0001-branding.md#version-1-1-0) | [1.1.0](docs/patches/0001-branding.md#version-1-1-0) |
@@ -33,18 +35,26 @@ Python 개발 환경은 sunnypilot 저장소의 고정 설정을 따릅니다. �
 | `vehicle-ui` | [Vehicle 설정 메뉴](docs/patches/vehicle-ui.md) | Mici Vehicle 메뉴에 Steering·Cruise 설정을 제공합니다. | [1.4.1](docs/patches/vehicle-ui.md#version-1-4-1) | [1.4.1](docs/patches/vehicle-ui.md#version-1-4-1) |
 | `software-update-ui` | [업데이트 적용 상태](docs/patches/software-update-ui.md) | 다운로드 완료와 설치 완료를 구별하고 설치 대기 시 기본 버튼에서 재부팅을 요청합니다. | [1.0.3](docs/patches/software-update-ui.md#version-1-0-3) | [1.0.3](docs/patches/software-update-ui.md#version-1-0-3) |
 | `steering-angle-source` | [조향각 소스 선택 설정](docs/patches/steering-angle-source.md) | 현대 계열 CAN FD 조향각·각속도 소스를 선택하고 SunnyLink 및 주행 중 비활성 구간 전환을 지원합니다. | — | [1.3.12](docs/patches/steering-angle-source.md#version-1-3-12) |
-| `steering-angle-sunnylink` | [SunnyLink 조향각 소스 설정](docs/patches/steering-angle-sunnylink.md) | [이전 분리 패치] SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
-| `vehicle-settings-completion` | [Mici Vehicle 설정 보완](docs/patches/vehicle-settings-completion.md) | [이전 분리 패치] SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가합니다. vehicle-ui@1.1.0에 통합되었습니다. | — | — |
-| `steering-angle-engagement` | [횡방향 제어 세션별 조향각 선택](docs/patches/steering-angle-engagement.md) | [이전 분리 패치] 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
 | `jetlink` | [Jetlink 외부 연산기](docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.1.8](docs/patches/jetlink.md#version-1-1-8) |
 | `mirror` | [narupilot Mirror](docs/patches/mirror.md) | 허용한 기기에 로컬 네트워크로 차량 화면과 카메라 영상을 전송합니다. | — | [1.0.16](docs/patches/mirror.md#version-1-0-16) |
 | `steering-delay` | [조향 지연 선택](docs/patches/steering-delay.md) | 조향 지연 자동 학습과 수동 설정을 모든 소비 경로에 동일하게 반영합니다. | — | [1.0.0](docs/patches/steering-delay.md#version-1-0-0) |
-| `speed-source-selection` | [속도 소스 선택](docs/patches/speed-source-selection.md) | 휠 속도와 순정 계기 속도의 관계를 차량별로 학습하고 검증된 범위에서만 표시합니다. | — | [1.10.0](docs/patches/speed-source-selection.md#version-1-10-0) |
 | `opendbc-integration` | [차량 인터페이스 연동](docs/patches/opendbc-integration.md) | 검증된 차량 인터페이스 커밋을 고정하고 속도 관측 프레임 해독을 위임합니다. | — | [1.0.4](docs/patches/opendbc-integration.md#version-1-0-4) |
+| `speed-source-selection` | [속도 소스 선택](docs/patches/speed-source-selection.md) | 차량별 계기판 속도를 추정하고 지원하는 아이오닉 5의 Dev 소프트웨어 크루즈에서도 선택 속도를 사용합니다. | — | [1.10.0](docs/patches/speed-source-selection.md#version-1-10-0) |
 | `hyundai-lead-display` | [현대·기아 선행차 표시](docs/patches/hyundai-lead-display.md) | 기록된 CAN FD와 선행차 관측으로 예측·적응형 필터를 비교합니다. 차량 송신은 비활성입니다. | — | [1.0.5](docs/patches/hyundai-lead-display.md#version-1-0-5) |
 | `maneuver-linked-turn-signals` | [메뉴버 연동 방향지시등 요청 상태 머신](docs/patches/maneuver-linked-turn-signals.md) | 원터치 요청과 운전자 조향 취소를 독립 모듈에서 검증합니다. 실제 차량 제어는 연결하지 않습니다. | — | [1.0.5](docs/patches/maneuver-linked-turn-signals.md#version-1-0-5) |
 | `driver-side` | [차량별 운전석 위치](docs/patches/driver-side.md) | 차량별로 최초 감지한 운전석을 기억하며 정차 중 왼쪽 또는 오른쪽을 직접 지정할 수 있습니다. | — | [1.2.5](docs/patches/driver-side.md#version-1-2-5) |
 | `hyundai-cruise-engagement` | [현대·기아·제네시스 크루즈 시작 속도](docs/patches/hyundai-cruise-engagement.md) | 소프트웨어 종방향 제어에서 ＋는 기본 속도 이상으로, −는 현재 속도로 시작합니다. 중앙 버튼은 해제만 합니다. | — | [1.0.0](docs/patches/hyundai-cruise-engagement.md#version-1-0-0) |
+
+<details>
+<summary>이전 제품 패치 (현재 미선택)</summary>
+
+| ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |
+| --- | --- | --- | --- | --- |
+| `steering-angle-sunnylink` | [SunnyLink 조향각 소스 설정](docs/patches/steering-angle-sunnylink.md) | [이전 분리 패치] SunnyLink 현대 계열 Vehicle 설정에서 조향각 소스를 변경합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
+| `vehicle-settings-completion` | [Mici Vehicle 설정 보완](docs/patches/vehicle-settings-completion.md) | [이전 분리 패치] SunnyPilot Steering·Cruise의 누락 항목과 하위 설정을 Mici에 추가합니다. vehicle-ui@1.1.0에 통합되었습니다. | — | — |
+| `steering-angle-engagement` | [횡방향 제어 세션별 조향각 선택](docs/patches/steering-angle-engagement.md) | [이전 분리 패치] 횡방향 제어 비활성 상태에서 검증된 조향각 소스를 선택합니다. steering-angle-source@1.2.0에 통합되었습니다. | — | — |
+
+</details>
 
 ### 내부 인프라·운영 정책 패치
 
