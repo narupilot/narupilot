@@ -20,10 +20,13 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import HARDWARE, PC
 from openpilot.system.ui.lib.multilang import FONT_FALLBACK_LANGUAGES, TRANSLATIONS_DIR, multilang
 from openpilot.common.realtime import Ratekeeper
+from openpilot.narupilot.mirror_sender import capture as mirror_capture
 
 from openpilot.system.ui.sunnypilot.lib.application import GuiApplicationExt
 if TYPE_CHECKING:
   from openpilot.system.ui.widgets import Widget
+
+MIRROR_CAPTURE = not PC and HARDWARE.get_device_type() == "mici"
 
 _DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
 MOUSE_THREAD_RATE = 140  # touch controller runs at 140Hz
@@ -607,6 +610,8 @@ class GuiApplication(GuiApplicationExt):
           yield False, 0.0, 0.0
           continue
 
+        if MIRROR_CAPTURE:
+          mirror_capture.begin_frame()
         rl.begin_drawing()
         rl.clear_background(rl.BLACK)
 
@@ -653,6 +658,9 @@ class GuiApplication(GuiApplicationExt):
 
         if self._grid_size > 0:
           self._draw_grid()
+
+        if MIRROR_CAPTURE:
+          mirror_capture.capture(rl.cpu.screen)
 
         rl.end_drawing()
 

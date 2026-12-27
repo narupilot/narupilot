@@ -150,9 +150,10 @@ class TestSchemaStructure(OpenpilotTestCase):
 
 class TestSchemaCoverage(OpenpilotTestCase):
   def test_all_schema_keys_exist_in_params(self, schema, all_param_keys):
-    """Schema keys must exist in Params().all_keys()."""
+    """Schema keys must exist in Params or be explicitly supported virtual settings."""
     schema_keys = collect_all_keys(schema)
-    missing = schema_keys - all_param_keys
+    virtual_keys = {"NarupilotMirrorEnabled"}
+    missing = schema_keys - all_param_keys - virtual_keys
     assert not missing, f"Schema references keys not in Params: {missing}"
 
   def test_all_capability_fields_are_declared(self, schema):

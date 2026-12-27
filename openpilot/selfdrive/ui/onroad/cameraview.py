@@ -4,6 +4,7 @@ import raylib_nb as rl
 from openpilot.cereal.visionipc import VisionStreamType
 from msgq.visionipc import VisionIpcClient, VisionBuf
 from openpilot.common.swaglog import cloudlog
+from openpilot.narupilot.mirror_sender.capture import protect_frame
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -135,6 +136,7 @@ class CameraView(Widget):
     src_rect = rl.Rectangle(0, 0, float(self.frame.width), float(self.frame.height))
     # Flip cabin camera horizontally
     if self._stream_type == VisionStreamType.VISION_STREAM_CABIN:
+      protect_frame()
       src_rect.width = -src_rect.width
 
     # Calculate scale
