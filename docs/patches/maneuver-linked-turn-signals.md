@@ -169,3 +169,28 @@ GitHub 원격 소스 커밋과 패치 등록을 준비했습니다. 전체 패�
 - [`1.0.5.patch`](../../narupilot/patches/versions/maneuver-linked-turn-signals/1.0.5.patch)
 - SHA-256 `d8bb8bc7a11c8f9c467353f6e9c2bc565bd13886079a2923a4cf5780527e47f3`
 - 원본 커밋 `4246f3d8a902d8c17090840221896aa7bee9ba2c`
+
+<a id="version-1-0-6"></a>
+## 버전 1.0.6
+
+### 변경 사항
+
+제품 변경 없이 `maneuver-linked-turn-signals@1.0.5`의 의존 버전을 갱신합니다.
+
+### 의존성
+
+`opendbc-integration@1.0.5`
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+제품 및 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.6.patch`](../../narupilot/patches/versions/maneuver-linked-turn-signals/1.0.6.patch)
+- SHA-256 `818a4c02fa92e8416e76984c4edb7bac3d217282cf904d0a0c84895bf70be408`
+- 원본 커밋 `024546887f5d092676d72466f9af388b894768e2`

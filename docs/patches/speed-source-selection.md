@@ -2,7 +2,7 @@
 id: speed-source-selection
 category: product
 name: 속도 소스 선택
-summary: 휠 속도와 순정 계기 속도의 관계를 차량별로 학습하고 검증된 범위에서만 표시합니다.
+summary: 차량별 계기판 속도를 추정하고 지원하는 아이오닉 5의 Dev 소프트웨어 크루즈에서도 선택 속도를 사용합니다.
 -->
 
 # speed-source-selection — 속도 소스 선택
@@ -17,7 +17,7 @@ summary: 휠 속도와 순정 계기 속도의 관계를 차량별로 학습하�
 
 ## 변경 범위
 
-speedd 관측 프로세스, speedStateSP, SpeedSource, HUD 세 경로, Dev 크루즈 속도 비교, Mici와 한국어 번역, 데이터 추출·평가 및 시험입니다. 1.8.0부터 공통 차량 식별 모듈을 제공합니다. 롤백할 때 의존하는 driver-side도 호환 버전으로 함께 되돌립니다.
+speedd 관측 프로세스, speedStateSP, SpeedSource, HUD 세 경로, Dev 크루즈 속도 비교, Mici와 한국어 번역, 데이터 추출·평가 및 시험입니다. 1.8.0부터 1.10.0까지 이 패치에 포함했던 공통 식별 모듈은 1.10.1부터 `vehicle-identity`가 제공합니다. 이전 구조로 복원할 때는 두 공급자가 같은 파일을 추가하지 않도록 `driver-side`와 함께 시리즈 조합을 검증합니다.
 
 <a id="version-1-0-0"></a>
 ## 버전 1.0.0
@@ -743,3 +743,53 @@ Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_perfo
 - [`1.10.0.patch`](../../narupilot/patches/versions/speed-source-selection/1.10.0.patch)
 - SHA-256 `96fe020213ef1ad122cfc97bcf7aa73555c2954ea948187848611dffbd268cf6`
 - 원본 커밋 `85e169c7d502f5f791983e54ba928999791383b8`
+
+<a id="version-1-10-1"></a>
+## 버전 1.10.1
+
+### 변경 사항
+
+공통 식별 코드를 `vehicle-identity`로, 공유하는 화면 문맥을 `vehicle-ui`로 옮깁니다. 운전자 위치를 함께 선택하지 않아도 속도 기능을 재생할 수 있습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.2`, `steering-angle-source@1.3.13`, `opendbc-integration@1.0.4`, `runtime-channel-contract@1.0.2`, `vehicle-identity@1.0.0`
+
+### 안전 영향
+
+속도 학습·적용과 크루즈 비교 경로를 유지합니다. 물리 속도, 순정 SCC 및 제어 제한을 바꾸지 않습니다.
+
+### 검증 결과
+
+기존 Dev 원본 `5a8d2ec8418f53834b002d0b6aff37d6d3c90ea1`에서 선언한 선행 패치와의 독립 재생, 이 패치와 후속 의존 패치 제거 후 재생, 전체 제품 트리 동일성 검사를 통과했습니다. 실기기 시험은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.10.1.patch`](../../narupilot/patches/versions/speed-source-selection/1.10.1.patch)
+- SHA-256 `6ccc818e4c0543655658bdb74ec03b086c13c240aaf5373ce79c0be06e1f093f`
+- 원본 커밋 `e65ba76e58d09cc817618105e4994cda4415be89`
+
+<a id="version-1-10-2"></a>
+## 버전 1.10.2
+
+### 변경 사항
+
+제품 변경 없이 `speed-source-selection@1.10.1`의 의존 버전을 갱신합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.2`, `steering-angle-source@1.3.13`, `opendbc-integration@1.0.5`, `runtime-channel-contract@1.0.2`, `vehicle-identity@1.0.0`
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+제품 및 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.10.2.patch`](../../narupilot/patches/versions/speed-source-selection/1.10.2.patch)
+- SHA-256 `56e7ac9bdd19c4f6d43a3f9766e5ed906cb02b6010e190ce3498ed23187e628a`
+- 원본 커밋 `0cbfcca219b6b340586753543a8df986ff0950da`
