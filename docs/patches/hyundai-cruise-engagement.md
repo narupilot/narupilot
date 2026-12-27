@@ -97,3 +97,28 @@ card의 버튼 처리, selfdrived의 최초 ＋ 판정, VCruiseHelper의 시작 
 - [`1.0.2.patch`](../../narupilot/patches/versions/hyundai-cruise-engagement/1.0.2.patch)
 - SHA-256 `60ee86ea1d33e80b0dc887cd781acb46764835c326361dc9dee3bc0d7e729190`
 - 원본 커밋 `546c9f86db77c95d94ee000b4fb31849de939519`
+
+<a id="version-1-0-3"></a>
+## 버전 1.0.3
+
+### 변경 사항
+
+제품 변경 없이 `hyundai-cruise-engagement@1.0.2`의 의존 버전을 갱신합니다.
+
+### 의존성
+
+`speed-source-selection@1.10.2`
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+제품 및 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.3.patch`](../../narupilot/patches/versions/hyundai-cruise-engagement/1.0.3.patch)
+- SHA-256 `0113a998f66081714c5eebfd80941817fc01c6b65ba86f393c86916a6d19f937`
+- 원본 커밋 `4fbd0e68ed933bac3bf623d5ffb4a78620c76e48`

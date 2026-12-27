@@ -1467,6 +1467,22 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.10.2",
+          "file": "versions/speed-source-selection/1.10.2.patch",
+          "sha256": "56e7ac9bdd19c4f6d43a3f9766e5ed906cb02b6010e190ce3498ed23187e628a",
+          "source_commit": "0cbfcca219b6b340586753543a8df986ff0950da",
+          "depends_on": [
+            "vehicle-ui@1.4.2",
+            "steering-angle-source@1.3.13",
+            "opendbc-integration@1.0.5",
+            "runtime-channel-contract@1.0.2",
+            "vehicle-identity@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -1520,6 +1536,16 @@
           "file": "versions/opendbc-integration/1.0.4.patch",
           "sha256": "99dd5f5d21667dd771a9f16f48f2083878f24f905e70dd79d3a03199d405819c",
           "source_commit": "376eea65d0240664d66da94f9551c23788ce1f76",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.5",
+          "file": "versions/opendbc-integration/1.0.5.patch",
+          "sha256": "55a0a509bacfbfe883e67a2356059e2cbed050532a5e0c5403e777dbbc51f44d",
+          "source_commit": "63875c10451be4b2a054dbe6a6f31aa54552ecb9",
           "depends_on": [],
           "approval": {
             "status": "experimental"
@@ -1597,6 +1623,18 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.0.6",
+          "file": "versions/hyundai-lead-display/1.0.6.patch",
+          "sha256": "1befeec8ecaf012c8d8b9e1351ca1dd6aea3e33e5c2acc95150f1eb44968dd26",
+          "source_commit": "0b19f91e423f02458020bf93ef974e0874360588",
+          "depends_on": [
+            "opendbc-integration@1.0.5"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -1666,6 +1704,18 @@
           "source_commit": "4246f3d8a902d8c17090840221896aa7bee9ba2c",
           "depends_on": [
             "opendbc-integration@1.0.4"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.6",
+          "file": "versions/maneuver-linked-turn-signals/1.0.6.patch",
+          "sha256": "818a4c02fa92e8416e76984c4edb7bac3d217282cf904d0a0c84895bf70be408",
+          "source_commit": "024546887f5d092676d72466f9af388b894768e2",
+          "depends_on": [
+            "opendbc-integration@1.0.5"
           ],
           "approval": {
             "status": "experimental"
@@ -1933,6 +1983,18 @@
           "source_commit": "546c9f86db77c95d94ee000b4fb31849de939519",
           "depends_on": [
             "speed-source-selection@1.10.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.3",
+          "file": "versions/hyundai-cruise-engagement/1.0.3.patch",
+          "sha256": "0113a998f66081714c5eebfd80941817fc01c6b65ba86f393c86916a6d19f937",
+          "source_commit": "4fbd0e68ed933bac3bf623d5ffb4a78620c76e48",
+          "depends_on": [
+            "speed-source-selection@1.10.2"
           ],
           "approval": {
             "status": "experimental"

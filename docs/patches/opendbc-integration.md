@@ -143,3 +143,28 @@ opendbc gitlink를 `a634095cb6316f802c0e4c37a2e8b5485f5e97bb`으로 갱신합니
 - [`1.0.4.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.4.patch)
 - SHA-256 `99dd5f5d21667dd771a9f16f48f2083878f24f905e70dd79d3a03199d405819c`
 - 원본 커밋 `376eea65d0240664d66da94f9551c23788ce1f76`
+
+<a id="version-1-0-5"></a>
+## 버전 1.0.5
+
+### 변경 사항
+
+opendbc 개발 릴리스 `narupilot-dev-2dfd35b4fba1335f03b8d17aba4312b5ea405382d20892f4ec22befc9f8b04ae`로 고정합니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+별도 안전 검토와 실기기 검증이 필요합니다.
+
+### 검증 결과
+
+제품 및 실기기 검증은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.5.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.5.patch)
+- SHA-256 `55a0a509bacfbfe883e67a2356059e2cbed050532a5e0c5403e777dbbc51f44d`
+- 원본 커밋 `63875c10451be4b2a054dbe6a6f31aa54552ecb9`
