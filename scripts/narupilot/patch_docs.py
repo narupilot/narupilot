@@ -121,8 +121,12 @@ def render_catalog_block(
   stable_entries, stable_selection = _catalog(root, stable_ref)
   dev_entries, dev_selection = _catalog(root, dev_ref)
   patch_ids = list(dict.fromkeys([*stable_entries, *dev_entries]))
-  rows: dict[str, list[str]] = {"product": [], "operations": []}
-  for patch_id in patch_ids:
+  rows: dict[str, list[str]] = {"product": [], "archive": [], "operations": []}
+  # Keep the channel application order visible. IDs selected only in dev follow
+  # the stable series, and unselected IDs retain catalog order in the archive.
+  selected_ids = dict.fromkeys([*stable_selection["stable"], *dev_selection["dev"]])
+  ordered_ids = [*selected_ids, *(patch_id for patch_id in patch_ids if patch_id not in selected_ids)]
+  for patch_id in ordered_ids:
     path = root / DOC_ROOT / f"{patch_id}.md"
     if path.is_file():
       metadata = _metadata(path)
@@ -149,18 +153,16 @@ def render_catalog_block(
     dev = _version_link(
       patch_id, dev_selection["dev"].get(patch_id), local_versions, dev_branch
     )
-    rows[category].append(f"| `{patch_id}` | {detail} | {metadata['summary']} | {stable} | {dev} |")
-  sections = []
-  labels = (("product", "### 제품 패치"), ("operations", "### 내부 인프라·운영 정책 패치"))
-  for category, heading in labels:
+    group = "archive" if category == "product" and patch_id not in selected_ids else category
+    rows[group].append(f"| `{patch_id}` | {detail} | {metadata['summary']} | {stable} | {dev} |")
+  header = ["| ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |", "| --- | --- | --- | --- | --- |"]
+  sections = ["### 제품 패치", "", "stable 또는 dev에서 선택한 제품 패치입니다.", "", *header, *rows["product"], ""]
+  if rows["archive"]:
     sections.extend([
-      heading,
-      "",
-      "| ID | 명칭 | 간략 설명 | stable 선택 | dev 선택 |",
-      "| --- | --- | --- | --- | --- |",
-      *rows[category],
-      "",
+      "<details>", "<summary>이전 제품 패치 (현재 미선택)</summary>", "",
+      *header, *rows["archive"], "", "</details>", "",
     ])
+  sections.extend(["### 내부 인프라·운영 정책 패치", "", *header, *rows["operations"], ""])
   return "\n".join(sections).rstrip()
 
 

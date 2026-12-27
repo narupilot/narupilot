@@ -220,7 +220,7 @@ main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드�
 
 변경이 있으면 읽기 전용 작업과 쓰기 직전 작업에서 제안을 각각 생성해 지문을 비교합니다. narupilot-automation 환경은 최종 브랜치와 초안 PR 생성에만 쓰기 토큰을 제공합니다. narupilot-opendbc- 접두사의 초안은 자동 병합에서 제외합니다. 검토자가 차량별 변경과 안전 회귀 및 본체 검증을 확인한 후 dev-source에 일반 병합합니다. Stable 제품·승인 목록에는 반영하지 않습니다. 배포와 검증에 실패하면 기존 설치 커밋을 유지하고 이전 고정 버전의 재생으로 복구합니다.
 
-[의존 패치 갱신](https://github.com/narupilot/narupilot/pull/181)은 opendbc-integration을 먼저 교체합니다. speed-source-selection, hyundai-lead-display, maneuver-linked-turn-signals 중 의존 버전이 바뀌는 항목은 신규 버전으로 등록합니다. 기존 기능 diff가 바이트 단위로 일치해야 하며 승인되지 않은 다른 의존 경로나 파일은 거부합니다. 이전 버전과 Stable의 선택은 보존합니다.
+[의존 패치 갱신](https://github.com/narupilot/narupilot/pull/181)은 opendbc-integration을 먼저 교체합니다. speed-source-selection, hyundai-lead-display, maneuver-linked-turn-signals 중 의존 버전이 바뀌는 항목은 신규 버전으로 등록합니다. `hyundai-cruise-engagement`는 `speed-source-selection` 한 개만 직접 의존하며 그 버전이 바뀌는 경우에 한해 함께 갱신합니다. 기존 기능 diff가 바이트 단위로 일치해야 하며 승인되지 않은 다른 의존 경로나 파일은 거부합니다. 이전 버전과 Stable의 선택은 보존합니다.
 
 opendbc 자체의 원장 확인은 본체와 같은 승인 원본과 gitlink를 사용합니다. 신규 미러와 초안 쓰기는 [별도 저장소 운영 절차](https://github.com/narupilot/opendbc/blob/main-source/docs/operations.md)를 따릅니다. 본체의 환경 자격 증명을 다른 저장소로 복사하지 않습니다.
 

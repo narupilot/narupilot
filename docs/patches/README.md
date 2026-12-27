@@ -8,12 +8,23 @@
 
 ## 제품 패치
 
+기능을 찾을 때는 아래 분류를 사용합니다. 적용 순서는 각 채널의 시리즈, 현재 선택과 과거 이력의 구분은 저장소 첫 화면의 자동 생성 표를 확인합니다. 이 색인에는 이 브랜치 카탈로그의 명세만 싣습니다.
+
+개발 전용 기능은 [Dev 명세 색인](https://github.com/narupilot/narupilot/blob/dev-source/docs/patches/README.md)에서 확인합니다.
+
+### 화면과 소프트웨어 업데이트
+
 - [0001-branding — narupilot UI 워드마크](0001-branding.md)
-- [runtime-channel-contract — 명시적 런타임 채널 및 업데이트 대상](runtime-channel-contract.md)
 - [vehicle-ui — Vehicle 설정 메뉴](vehicle-ui.md)
 - [software-update-ui — 업데이트 적용 상태](software-update-ui.md)
 
+### 제품 공통 기반
+
+- [runtime-channel-contract — 명시적 런타임 채널 및 업데이트 대상](runtime-channel-contract.md)
+
 ## 내부 인프라·운영 정책 패치
+
+초기 이관 때 고정한 문서의 이력입니다. 현재 운영 절차는 `docs/operations.md`에서 확인합니다.
 
 - [repo-initial-policy — 저장소 초기 정책 문서](repo-initial-policy.md)
 - [baseline-validation — 기준선 검증 정책](baseline-validation.md)
@@ -23,4 +34,4 @@
 - [staging-independent-channels — staging 기반 독립 채널](staging-independent-channels.md)
 - [operations-status — 운영 상태 명세](operations-status.md)
 
-목록·버전·링크 검증: `.venv/bin/python scripts/narupilot/patch_docs.py validate`.
+두 채널의 실제 참조를 지정하는 목록 생성·검증 명령은 `docs/patch-development.md`의 ‘패치 상세 명세와 README 목록’을 따릅니다.

@@ -175,6 +175,69 @@ class PatchStackTests(unittest.TestCase):
     patch_stack.verify("dev", self.base, "dev-expected")
     self.assertEqual((self.patch_root / "stable.series").read_bytes(), stable_series_before)
 
+  def add_followup(self, dependencies: list[str]) -> str:
+    # The fixture's current dev commit includes the selected feature.
+    self.git("checkout", "-q", "--detach", self.dev_expected)
+    self.write("feature.txt", "experimental feature with followup\n")
+    self.git("add", "feature.txt")
+    self.git("commit", "-qm", "followup")
+    commit = self.git("rev-parse", "HEAD").stdout.decode().strip()
+    relfile = self.export_patch(commit, self.dev_expected, "followup")
+    catalog_path = self.patch_root / "catalog.json"
+    catalog = json.loads(catalog_path.read_text())
+    catalog["patches"].append({
+      "id": "followup",
+      "versions": [self.version("1.0.0", relfile, commit, dependencies, "approved")],
+    })
+    catalog_path.write_text(json.dumps(catalog))
+    with (self.patch_root / "dev.series").open("a") as series:
+      series.write("followup@1.0.0\n")
+    return commit
+
+  def test_dependency_audit_replays_transitive_dependencies_and_removals(self) -> None:
+    expected = self.add_followup(["feature@1.1.0"])
+    before = self.git("status", "--porcelain").stdout
+    patch_stack.verify("dev", self.base, expected, check_dependencies=True)
+    self.assertEqual(self.git("status", "--porcelain").stdout, before)
+    self.assertEqual(patch_stack.main([
+      "verify", "--channel", "dev", "--base", self.base, "--expected", expected, "--check-dependencies",
+    ]), 0)
+
+  def test_dependency_audit_detects_undeclared_prerequisite(self) -> None:
+    expected = self.add_followup([])
+    # The canonical sequence still applies and matches the expected tree.
+    patch_stack.verify("dev", self.base, expected)
+    with self.assertRaisesRegex(patch_stack.PatchStackError, r"의존성 검사 실패.*followup@1\.0\.0"):
+      patch_stack.verify("dev", self.base, expected, check_dependencies=True)
+
+  def test_dependency_audit_detects_cancelled_executable_bit(self) -> None:
+    # Two independent features cancel each other's accidental chmod. Plain git
+    # am still applies the second change on its own, omitting the mode delta.
+    self.git("checkout", "-q", "--detach", self.dev_expected)
+    catalog = json.loads((self.patch_root / "catalog.json").read_text())
+    for name, mode in (("first", "+x"), ("second", "-x")):
+      self.write(name + ".txt", name + "\n")
+      self.git("add", name + ".txt")
+      self.git("update-index", "--chmod=" + mode, "source.txt")
+      self.git("commit", "-qm", name)
+      expected = self.git("rev-parse", "HEAD").stdout.decode().strip()
+      relfile = self.export_patch(expected, "HEAD^", name)
+      catalog["patches"].append({
+        "id": name,
+        "versions": [self.version("1.0.0", relfile, expected, [], "experimental")],
+      })
+      with (self.patch_root / "dev.series").open("a") as series:
+        series.write(f"{name}@1.0.0\n")
+    (self.patch_root / "catalog.json").write_text(json.dumps(catalog))
+    patch_stack.verify("dev", self.base, expected)
+    with self.assertRaisesRegex(patch_stack.PatchStackError, "second@1.0.0.*파일 모드 불일치.*source.txt"):
+      patch_stack.verify("dev", self.base, expected, check_dependencies=True)
+
+  def test_dependency_audit_runs_after_tree_verification(self) -> None:
+    self.add_followup([])
+    with self.assertRaisesRegex(patch_stack.PatchStackError, "제품 트리와 다릅니다"):
+      patch_stack.verify("dev", self.base, "dev-expected", check_dependencies=True)
+
   def test_stable_rejects_experimental_version(self) -> None:
     (self.patch_root / "stable.series").write_text("core-docs@1.0.0\nfeature@1.1.0\n")
     with self.assertRaisesRegex(patch_stack.PatchStackError, "승인된 패치만"):
