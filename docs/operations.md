@@ -222,6 +222,8 @@ main-source의 channel workflow 변경만 병합하면 개발판 복구 빌드�
 
 [의존 패치 갱신](https://github.com/narupilot/narupilot/pull/181)은 opendbc-integration을 먼저 교체합니다. speed-source-selection, hyundai-lead-display, maneuver-linked-turn-signals 중 의존 버전이 바뀌는 항목은 신규 버전으로 등록합니다. `hyundai-cruise-engagement`는 `speed-source-selection` 한 개만 직접 의존하며 그 버전이 바뀌는 경우에 한해 함께 갱신합니다. 기존 기능 diff가 바이트 단위로 일치해야 하며 승인되지 않은 다른 의존 경로나 파일은 거부합니다. 이전 버전과 Stable의 선택은 보존합니다.
 
+본체가 아직 수용하지 않은 소스의 릴리스는 거부합니다. 수용된 upstream이 Dev의 공통 조상보다 앞서면 새 원본에 Dev 패치를 재생합니다. 원본이 바꾼 제품 경로만 재생 결과로 갱신하고 Dev 운영 파일과 상속 워크플로 비활성화를 유지합니다. 새 본체 원본을 두 번째 부모로 기록해 PR 검사와 게시가 같은 원본에서 시작하도록 합니다. 기존 의존 패치의 본문은 변경하지 않습니다. 줄 번호나 객체 ID가 이동한 경우에도 원문을 유지하고 새 메일을 적용해 생성된 트리가 재생 트리와 일치하는지 비교합니다. 등록된 비활성 경로의 원문이 바뀌면 해당 경로와 새 blob을 실행 로그에 남겨 원본 차이를 검토합니다. 활성 파일과 기존 보관본은 교체하지 않습니다. 제품 충돌, 새 워크플로 경로, 비활성 대상의 삭제 또는 형식 이상은 제안을 중단합니다.
+
 opendbc 자체의 원장 확인은 본체와 같은 승인 원본과 gitlink를 사용합니다. 신규 미러와 초안 쓰기는 [별도 저장소 운영 절차](https://github.com/narupilot/opendbc/blob/main-source/docs/operations.md)를 따릅니다. 본체의 환경 자격 증명을 다른 저장소로 복사하지 않습니다.
 
 ## 과거 Stable 게시 검증

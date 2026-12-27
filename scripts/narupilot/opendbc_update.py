@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Trusted-source-only preparation of an experimental opendbc integration patch."""
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -107,6 +108,56 @@ def git(*args, data=None, env=None):
   return run("git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", *args, data=data, env=env)
 
 
+def proposal_base(upstream, env):
+  """Carry only the accepted upstream delta, projected through the Dev replay."""
+  dev = "refs/remotes/origin/dev-source"
+  previous = git("merge-base", dev, upstream).decode().strip()
+  if previous == upstream:
+    return git("rev-parse", dev+"^{tree}").decode().strip()
+  trusted = Path(__file__).resolve().parents[2] / "narupilot/patches"
+  patterns = [s.strip() for s in (trusted / "operational-files.txt").read_text().splitlines()
+              if s.strip() and not s.lstrip().startswith("#")]
+  suppressed = {item["path"] for item in json.loads((trusted / "suppressed-upstream-workflows.json").read_bytes())["suppressed"]}
+  require(patterns and suppressed, "missing trusted operational manifest")
+  def entries(ref):
+    rows = (line.split(b"\t", 1) for line in git("ls-tree", "-rz", ref).split(b"\0") if line)
+    return {os.fsdecode(name): meta for meta, name in rows}
+  current = entries(dev)
+  product = entries(git("write-tree", env=env).decode().strip())
+  delta = {os.fsdecode(p) for p in git("diff", "--name-only", "--no-renames", "-z", previous, upstream).split(b"\0") if p}
+  for path in sorted(delta & suppressed):
+    require(path not in current and product.get(path, b"").startswith((b"100644 blob ", b"100755 blob ")),
+            "unexpected inherited workflow state: "+path)
+    print(f"Kept disabled for review: {path} {product[path].decode()}")
+  for path in delta - suppressed - {"opendbc_repo"}:
+    require(not path.startswith(".github/workflows/") and not any(fnmatch.fnmatchcase(path, x) for x in patterns),
+            "upstream changed a protected operational path: "+path)
+    if path in product:
+      current[path] = product[path]
+    else:
+      current.pop(path, None)
+  # Keep the previous gitlink until the explicitly checked pin is written.
+  data = b"".join(meta+b"\t"+os.fsencode(name)+b"\0" for name, meta in current.items())
+  git("read-tree", "--empty", env=env)
+  git("update-index", "-z", "--index-info", data=data, env=env)
+  return git("write-tree", env=env).decode().strip()
+
+
+def dependency_mail(mail, original, prior, expected, env):
+  # Reformatting on a new base changes blob IDs and hunk offsets. Keep the
+  # complete reviewed diff, then independently replay the final mail bytes.
+  def parts(data):
+    offset = data.find(b"\ndiff --git ")
+    require(offset >= 0, "patch has no product diff")
+    return data[:offset], data[offset:]
+  result = parts(mail)[0] + parts(original)[1]
+  require(parts(result)[1] == parts(original)[1], "dependent diff changed")
+  git("read-tree", prior, env=env)
+  git("apply", "--cached", "--binary", data=result, env=env)
+  require(git("write-tree", env=env).decode().strip() == expected, "dependent replay tree changed")
+  return result
+
+
 def prepare(out):
   def blob(path):
     # Read the protected branch as Git data. Never check out or execute its code.
@@ -191,12 +242,7 @@ def prepare(out):
       commit = git("commit-tree", tree, "-p", prior, data=message.encode(), env=env).decode().strip()
       patch = git("format-patch", "-1", "--binary", "--full-index", "--no-signature", "--stdout", commit, env=env)
       if id_ != ID:
-        # Dependency metadata may change. The complete product diff must remain byte-identical.
-        def diff_bytes(data):
-          pos = data.find(b"\ndiff --git ")
-          require(pos >= 0, "patch has no product diff")
-          return data[pos:]
-        require(diff_bytes(patch) == diff_bytes(patch_data), f"dependent diff changed: {ref}")
+        patch = dependency_mail(patch, patch_data, prior_tree, tree, env)
       rel = f"versions/{id_}/{target}.patch"
       entries[id_]["versions"].append(dict(version=target, file=rel, sha256=digest(patch), source_commit=commit,
                                            depends_on=deps, approval={"status": "experimental"}))
@@ -220,6 +266,7 @@ def prepare(out):
       new_link = f"[{target}](docs/patches/{id_}.md#version-{target.replace('.', '-')})"
       require(readme[i].endswith(f" | {old_link} |\n"), f"unexpected README row: {id_}")
       readme[i] = readme[i].removesuffix(f"{old_link} |\n") + f"{new_link} |\n"
+    basis = proposal_base(upstream, env)
   for before, after in new_series:
     if before != after:
       lines = series.splitlines(keepends=True)
@@ -233,6 +280,7 @@ def prepare(out):
     p = out / name
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(content)
+  (out / "basis").write_text(basis + "\n")
   (out / "pin").write_text(m["commit"] + "\n")
   (out / "paths.json").write_bytes(canonical(sorted(files)))
   return new
