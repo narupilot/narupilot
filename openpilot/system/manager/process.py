@@ -177,6 +177,74 @@ class PythonProcess(ManagerProcess):
     self.shutting_down = False
 
 
+class JetlinkProcess(PythonProcess):
+  """Keep USB ownership outside the lifetime of the SDK child."""
+  def __init__(self, name, module, should_run):
+    super().__init__(name, module, should_run)
+    self.lease = None
+    self.retry_after = 0.
+    self.recover = os.path.isfile('/AGNOS')
+    self.failed_mode = None
+
+  def start(self) -> None:
+    if self.proc is not None and (self.proc.exitcode is not None or self.shutting_down):
+      self.stop()
+      self.retry_after = time.monotonic() + 5
+      return
+    if not os.path.isfile('/AGNOS'):
+      super().start()
+      return
+    try:
+      if self.lease is None:
+        from jetlink.comma import gadget
+        from openpilot.jetlink_adapter import UsbLease
+        self.lease = UsbLease(Params(), gadget)
+      now = time.monotonic()
+      if now < self.retry_after:
+        return
+      params = self.lease.params
+      mode = params.get('JetlinkLink')
+      if mode == self.failed_mode:
+        if self.recover:
+          self.stop(block=False)
+        return
+      self.failed_mode = None
+      self.recover = True
+      if self.lease.ready(self.proc, now, mode, not params.get_bool('IsOffroad')):
+        super().start()
+      elif self.lease.failed:
+        cloudlog.error("Jetlink USB initialization failed, restoring ADB")
+        self.failed_mode = mode
+        self.stop(block=False)
+    except Exception:
+      cloudlog.exception("Jetlink USB acquisition failed")
+      self.stop(block=False)
+      self.retry_after = time.monotonic() + 30
+
+  def stop(self, retry=True, block=True, sig=None):
+    result = super().stop(retry, block, sig)
+    if self.failed_mode is not None and self.lease is not None and self.lease.params.get('JetlinkLink') != self.failed_mode:
+      self.failed_mode = None
+    if self.proc is None and self.recover:
+      try:
+        if self.lease is None:
+          from openpilot.jetlink_adapter import UsbLease
+          params = Params()
+          if not params.get(UsbLease.KEY):
+            self.recover = False
+            return result
+          from jetlink.comma import gadget
+          self.lease = UsbLease(params, gadget)
+        self.lease.restore()
+        self.lease.failed = False
+        self.recover = False
+      except Exception:
+        if self.lease is not None:
+          self.lease.pending = False
+        cloudlog.exception("Jetlink USB restore pending")
+    return result
+
+
 class DaemonProcess(ManagerProcess):
   """Python process that has to stay running across manager restart.
   This is used for athena so you don't lose SSH access when restarting manager."""

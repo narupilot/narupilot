@@ -10,7 +10,7 @@ import requests
 from requests.exceptions import (SSLError, RequestException, HTTPError)
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.sunnypilot.models.helpers import is_bundle_version_compatible
+from openpilot.sunnypilot.models.helpers import REQUIRED_JSON_VERSION, is_bundle_version_compatible
 from openpilot.cereal import custom
 
 
@@ -76,11 +76,12 @@ class ModelParser:
 class ModelCache:
   """Handles caching of model data to avoid frequent remote fetches"""
 
-  def __init__(self, params: Params, cache_timeout: int = int(3600 * 1e9), suffix: str = ""):
+  def __init__(self, params: Params, cache_timeout: int = int(3600 * 1e9), suffix: str = "",
+               cache_key: str | None = None, last_sync_key: str | None = None):
     self.params = params
     self.cache_timeout = cache_timeout
-    self._LAST_SYNC_KEY = f"ModelManager_LastSyncTime{suffix}"
-    self._CACHE_KEY = f"ModelManager_ModelsCache{suffix}"
+    self._LAST_SYNC_KEY = last_sync_key or f"ModelManager_LastSyncTime{suffix}"
+    self._CACHE_KEY = cache_key or f"ModelManager_ModelsCache{suffix}"
 
   def _is_expired(self) -> bool:
     """Checks if the cache has expired"""
@@ -127,11 +128,57 @@ class ModelFetcher:
       source: ModelCache(params, suffix=suffix)
       for source, (_, suffix) in self.MODEL_SOURCES.items()
     }
+    self.jetlink_model_cache = ModelCache(params, cache_key="Jetlink_ModelCache", last_sync_key="Jetlink_ModelLastSyncTime")
     self._refetched: set[str] = set()
     self.params.put("ModelManager_ActiveJson", {
       "qcom": self.MODEL_URL,
       "chestnut": self.MODEL_URL_CHESTNUT,
     }, block=True)
+
+  @staticmethod
+  def _jetlink_hooks():
+    """Return the optional Jetlink hooks without making it a model-manager dependency."""
+    try:
+      from openpilot.jetlink_adapter import hooks
+      return hooks()
+    except (ImportError, AttributeError):
+      return None
+
+  def lists_jetlink_big_models(self) -> bool:
+    """Whether Jetlink owns the big-model catalog for the current hardware."""
+    hooks = self._jetlink_hooks()
+    try:
+      return bool(hooks and hooks.lists_big_models())
+    except Exception as e:
+      cloudlog.warning(f"Jetlink big-model catalog unavailable: {e}")
+      return False
+
+  def jetlink_enabled(self) -> bool:
+    hooks = self._jetlink_hooks()
+    try:
+      from openpilot.jetlink_adapter import link_on
+      return bool(hooks and link_on())
+    except Exception:
+      return False
+
+  def _jetlink_big_bundles(self) -> list[custom.ModelManagerSP.ModelBundle] | None:
+    hooks = self._jetlink_hooks()
+    try:
+      if hooks is None or not hooks.lists_big_models():
+        return None
+      catalog = hooks.big_catalog(REQUIRED_JSON_VERSION)
+      if catalog is None:
+        return None
+      bundles = self.model_parser.parse_models(catalog)
+      # An empty/invalid catalog is not evidence that the user's existing list
+      # should be discarded. Keep the last useful catalog instead.
+      if not bundles:
+        return None
+      self.jetlink_model_cache.set(catalog)
+      return bundles
+    except Exception as e:
+      cloudlog.warning(f"Jetlink big-model catalog unavailable: {e}")
+      return None
 
   @staticmethod
   def active_source(chestnut_present: bool) -> str:
@@ -183,6 +230,27 @@ class ModelFetcher:
       cloudlog.warning(f"Unknown model source: {source}")
       return []
 
+    # With Jetlink enabled and no chestnut fitted, its index replaces only the
+    # big-model picker cache. A failed refresh keeps that separate stale cache.
+    if source == "chestnut" and self.jetlink_enabled() and self.lists_jetlink_big_models():
+      cached_data, is_expired = self.jetlink_model_cache.get()
+      if cached_data and not is_expired:
+        try:
+          cached = self.model_parser.parse_models(cached_data)
+          if cached:
+            return cached
+        except Exception as e:
+          cloudlog.warning(f"Failed to parse cached Jetlink model catalog: {e}")
+      if bundles := self._jetlink_big_bundles():
+        return bundles
+      try:
+        cached = self.model_parser.parse_models(cached_data)
+        if cached:
+          return cached
+      except Exception:
+        pass
+      return []
+
     cached_data, is_expired = self.model_caches[source].get()
 
     if cached_data and not is_expired:
@@ -223,6 +291,18 @@ def get_cached_bundles(params: Params, source: str) -> list[custom.ModelManagerS
   if source not in ModelFetcher.MODEL_SOURCES:
     cloudlog.warning(f"Unknown model source: {source}")
     return []
+  if source == "chestnut":
+    hooks = ModelFetcher._jetlink_hooks()
+    try:
+      from openpilot.jetlink_adapter import link_on
+      if hooks is not None and link_on() and hooks.lists_big_models():
+        cached_data = params.get("Jetlink_ModelCache")
+        if cached_data:
+          parsed = ModelParser.parse_models(cached_data)
+          if parsed:
+            return parsed
+    except Exception as e:
+      cloudlog.warning(f"Failed to read Jetlink model catalog: {e}")
   _, suffix = ModelFetcher.MODEL_SOURCES[source]
   cached_data = params.get(f"ModelManager_ModelsCache{suffix}")
   if not cached_data:
