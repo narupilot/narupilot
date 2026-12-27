@@ -443,3 +443,28 @@ Vehicle UI 1.4.1에 맞춰 의존 버전을 고정합니다. 이전 버전의 �
 - [`1.0.16.patch`](../../narupilot/patches/versions/mirror/1.0.16.patch)
 - SHA-256: `9e7e1465139ddacff1af36db27522d017edeae5e032e032501d8abfa2c951948`
 - 원본 커밋: `3064cf1ba358b17d38ce472dd310e25fbc83bcc8`
+
+<a id="version-1-0-17"></a>
+## 버전 1.0.17
+
+### 변경 사항
+
+Vehicle·조향각·JetLink 의존 버전을 갱신합니다. 이전 버전과 제품 diff가 바이트 단위로 같습니다.
+
+### 의존성
+
+`vehicle-ui@1.4.2`, `steering-angle-source@1.3.13`, `jetlink@1.1.9`
+
+### 안전 영향
+
+송출 권한, 인증, 복구와 자원 관리는 그대로 유지합니다.
+
+### 검증 결과
+
+기존 Dev 원본 `5a8d2ec8418f53834b002d0b6aff37d6d3c90ea1`에서 선언한 선행 패치와의 독립 재생, 이 패치와 후속 의존 패치 제거 후 재생, 전체 제품 트리 동일성 검사를 통과했습니다. 실기기 시험은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.17.patch`](../../narupilot/patches/versions/mirror/1.0.17.patch)
+- SHA-256 `1246862a325b8351b6422a5d02dbee6da2f63b6c8f1dc38145e50a9c711aef6b`
+- 원본 커밋 `4beee1d6e6e61b855261caf6244cc6efb53e91be`

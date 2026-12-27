@@ -477,3 +477,28 @@ Vehicle UI 1.4.1에 맞춰 의존 버전을 고정합니다. 이전 버전의 �
 - [`1.3.12.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.12.patch)
 - SHA-256: `3cc6c7f2191c9fe20d8fb9239982727ada11e1ed658b00ca8c6a309daa5e6fc1`
 - 원본 커밋: `7075678a0b301605a4969f8d1553c5590f999a9a`
+
+<a id="version-1-3-13"></a>
+## 버전 1.3.13
+
+### 변경 사항
+
+`IsNarupilotStable` 키를 사용하는 SunnyLink 검사와 파라미터 등록의 선행 패치를 명시합니다. 운전자 위치의 선택 여부에 영향을 받지 않도록 Vehicle 화면의 적용 문맥을 정리합니다.
+
+### 의존성
+
+`runtime-channel-contract@1.0.2`, `vehicle-ui@1.4.2`
+
+### 안전 영향
+
+조향각 및 각속도 입력, 제어 중 전환 제한과 오류 처리는 그대로 유지합니다.
+
+### 검증 결과
+
+기존 Dev 원본 `5a8d2ec8418f53834b002d0b6aff37d6d3c90ea1`에서 선언한 선행 패치와의 독립 재생, 이 패치와 후속 의존 패치 제거 후 재생, 전체 제품 트리 동일성 검사를 통과했습니다. 실기기 시험은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.3.13.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.13.patch)
+- SHA-256 `bdf50494e332a8abf277ae8a8593179a4cde3f02f3573a5066f001859f0e01b3`
+- 원본 커밋 `57b71cccbb38a886dcf68c6ed7effea0731e70b5`

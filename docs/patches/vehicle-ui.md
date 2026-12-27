@@ -13,7 +13,7 @@ Mici 설정의 Vehicle 진입점과 Steering·Cruise 하위 메뉴를 제공하�
 
 ## 작동 원리
 
-기존 Mici NavScroller, BigButton 및 파라미터 위젯을 재사용합니다. 기존 Driving 메뉴를 보존하며 원본 파라미터 이름·값·범위와 차량별 활성화 조건을 유지합니다. 조향각 선택 컨트롤과 지원 상태 표시는 `steering-angle-source`가 소유합니다.
+기존 Mici NavScroller, BigButton 및 파라미터 위젯을 재사용합니다. 기존 Driving 메뉴를 보존하며 원본 파라미터 이름·값·범위와 차량별 활성화 조건을 유지합니다. 조향각 선택 컨트롤과 지원 상태 표시는 `steering-angle-source`가 소유합니다. 속도 소스의 메뉴 등록과 선택 처리는 `speed-source-selection`, 운전석 위치의 메뉴 등록과 변경 검사는 `driver-side`에서 담당합니다.
 
 ## 변경 범위
 
@@ -320,3 +320,28 @@ Lateral Controller의 Default는 두 강제 설정을 끈 차량 기본값입니
 - [`1.4.1.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.1.patch)
 - SHA-256: `c013b8bba3ffd801fe477bf2056c0253b43da3c3bfa1b51e4a13b72453791736`
 - 원본 커밋: `ffc523910510e9a0e41df8b6fa0ed09c7f3af90c`
+
+<a id="version-1-4-2"></a>
+## 버전 1.4.2
+
+### 변경 사항
+
+Vehicle 화면에서 공통으로 사용하는 시간·번역 가져오기, 속도 항목의 이름·상태 조회 함수와 스크롤 안내 문구를 묶습니다. 각 설정의 실제 메뉴 등록과 동작은 해당 기능에서 담당합니다.
+
+### 의존성
+
+없음.
+
+### 안전 영향
+
+이 패치만으로 센서 선택, 속도 서비스, 운전자 위치 변경을 활성화하지 않습니다.
+
+### 검증 결과
+
+기존 Dev 원본 `5a8d2ec8418f53834b002d0b6aff37d6d3c90ea1`에서 선언한 선행 패치와의 독립 재생, 이 패치와 후속 의존 패치 제거 후 재생, 전체 제품 트리 동일성 검사를 통과했습니다. 실기기 시험은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.4.2.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.2.patch)
+- SHA-256 `98af0f7d70525b627d1ba01f15e7a84dbfc812d83307bc130e8cf050047e1a13`
+- 원본 커밋 `6ac579c9af6a17f778327e66340f78698285c284`

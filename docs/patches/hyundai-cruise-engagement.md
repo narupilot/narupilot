@@ -47,3 +47,28 @@ card의 버튼 처리, selfdrived의 최초 ＋ 판정, VCruiseHelper의 시작 
 - [`1.0.0.patch`](../../narupilot/patches/versions/hyundai-cruise-engagement/1.0.0.patch)
 - SHA-256 `00253907083123e88d47174675d7105dd31d4a74742cd7b5f9504625c70bbbf6`
 - 원본 커밋 `273527adb3fcf5cbe9f600129d384f2490605588`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+현재 속도를 제공하는 속도 소스 선택 패치의 의존 버전을 갱신합니다. 기존 버튼 처리 코드를 그대로 재생합니다.
+
+### 의존성
+
+`speed-source-selection@1.10.1`
+
+### 안전 영향
+
+소프트웨어 종방향 제어의 인게이지 조건과 중앙 버튼 해제 전용 정책을 유지합니다.
+
+### 검증 결과
+
+기존 Dev 원본 `5a8d2ec8418f53834b002d0b6aff37d6d3c90ea1`에서 선언한 선행 패치와의 독립 재생, 이 패치와 후속 의존 패치 제거 후 재생, 전체 제품 트리 동일성 검사를 통과했습니다. 실기기 시험은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/hyundai-cruise-engagement/1.0.1.patch)
+- SHA-256 `d13e9bb60b761e1588e4c04ac7d0d431ea166439e1446d76bdf34ad38ed53e98`
+- 원본 커밋 `e41adab7828b13154f5552808a593947e4d68db8`
