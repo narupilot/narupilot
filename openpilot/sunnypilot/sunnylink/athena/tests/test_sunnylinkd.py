@@ -4,6 +4,10 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import base64
+import gzip
+from unittest.mock import MagicMock, patch
+
 from openpilot.sunnypilot.sunnylink.athena import sunnylinkd
 from openpilot.common.test import OpenpilotTestCase
 
@@ -11,6 +15,11 @@ from openpilot.common.test import OpenpilotTestCase
 class TestSunnylinkdMethods(OpenpilotTestCase):
   def setup_method(self):
     self.saved_params = []
+    self.capabilities_patch = patch.object(sunnylinkd, "generate_capabilities", return_value={
+      "hyundai_steering_angle_source_available": True,
+      "brand": "hyundai", "torque_allowed": True,
+    })
+    self.capabilities_patch.start()
 
     self.original_save = sunnylinkd.save_param_from_base64_encoded_string
 
@@ -21,6 +30,7 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
 
   def teardown_method(self):
     sunnylinkd.save_param_from_base64_encoded_string = self.original_save  # ty: ignore[invalid-assignment]
+    self.capabilities_patch.stop()
 
   def test_saveParams_blocked(self):
     blocked_params = {
@@ -34,8 +44,9 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
 
   def test_saveParams_allowed(self):
     allowed_params = {
-      "SpeedLimitOffset": "5",
-      "MyCustomParam": "123"
+      "QuietMode": "MQ==",
+      "IsMetric": "MQ==",
+      "MyCustomParam": "MTIz"
     }
 
     sunnylinkd.saveParams(allowed_params)
@@ -43,21 +54,100 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
     # verify content
     assert len(self.saved_params) == 2
     keys_saved = [p[0] for p in self.saved_params]
-    assert "SpeedLimitOffset" in keys_saved
-    assert "MyCustomParam" in keys_saved
+    assert "QuietMode" in keys_saved
+    assert "IsMetric" in keys_saved
+
+  def test_steering_angle_source_remote(self):
+    key = "NarupilotSteeringAngleSource"
+    for offroad, engaged, available, raw, compressed, expected in (
+      (True, False, True, b"MDPS", False, True),
+      (True, False, True, b"SAS", True, True),
+      (False, False, True, b"MDPS", False, False),
+      (None, False, True, b"MDPS", False, False),
+      (True, True, True, b"MDPS", False, False),
+      (True, False, True, b"invalid", False, False),
+      (True, False, False, b"MDPS", False, False),
+    ):
+      mock_params = MagicMock()
+      mock_params.get.side_effect = lambda name, offroad=offroad, engaged=engaged, **_: {"IsOffroad": offroad, "IsEngaged": engaged}.get(name)
+      mock_params.get_bool.return_value = engaged
+      payload = base64.b64encode(gzip.compress(raw) if compressed else raw).decode()
+      with (patch.object(sunnylinkd, "params", mock_params),
+            patch.object(sunnylinkd, "generate_capabilities", return_value={"hyundai_steering_angle_source_available": available, "brand": "hyundai"})):
+        sunnylinkd.saveParams({key: payload}, compression=compressed)
+      writes = [call for call in mock_params.put.call_args_list if call.args[0] == key]
+      if expected:
+        assert len(writes) == 1
+        assert writes[0].args == (key, raw.decode())
+        assert writes[0].kwargs == {"block": True}
+      else:
+        assert not writes
+    assert not self.saved_params
+
+  def test_manager_state_not_remotely_writable(self):
+    sunnylinkd.saveParams({"IsOffroad": "MQ==", "IsEngaged": "MA==", "NarupilotMdpsRoute": "MQ=="})
+    assert not self.saved_params
 
   def test_saveParams_mixed(self):
     mixed_params = {
       "GithubUsername": "attacker",
-      "SpeedLimitOffset": "10"
+      "QuietMode": "MQ=="
     }
 
     sunnylinkd.saveParams(mixed_params)
 
     # should save allowed one
     assert len(self.saved_params) == 1
-    assert self.saved_params[0][0] == "SpeedLimitOffset"
-    assert self.saved_params[0][1] == "10"
+    assert self.saved_params[0][0] == "QuietMode"
+    assert self.saved_params[0][1] == "MQ=="
+
+  def test_cruise_picker_uses_display_units_and_integer_kph(self):
+    device = sunnylinkd.Params()
+    with patch.object(sunnylinkd, "params", device):
+      for metric, first, last, count in ((True, 40, 145, 22), (False, 40, 145, 14)):
+        device.put_bool("IsMetric", metric, block=True)
+        options = sunnylinkd.setting_definitions(sunnylinkd.device_schema())["InitialCruiseSpeedKph"][0]["options"]
+        assert len(options) == count
+        assert options[0]["value"] == first
+        assert options[-1]["value"] == last
+        assert options[1]["value"] == (45 if metric else 48)
+        assert options[1]["label"] == ("45 km/h" if metric else "30 mph")
+
+  def test_delay_values_are_validated(self):
+    device = MagicMock()
+    device.get.side_effect = lambda name, **_: {"LagdToggle": False, "ShowAdvancedControls": True}.get(name)
+    with patch.object(sunnylinkd, "params", device):
+      for raw in (b"nan", b"inf", b"-1", b"0.51", b"invalid"):
+        sunnylinkd.saveParams({"LagdToggleDelay": base64.b64encode(raw).decode()})
+      assert not any(c.args[0] == "LagdToggleDelay" for c in device.put.call_args_list)
+      sunnylinkd.saveParams({"LagdToggleDelay": base64.b64encode(b"0.25").decode()})
+      assert any(c.args == ("LagdToggleDelay", 0.25) for c in device.put.call_args_list)
+
+  def test_private_keys_are_not_readable_or_writable(self):
+    private = {"NarupilotMdpsRoute", "LiveParametersMdpsV1", "LagdValueCache", "Jetlink_BigModel",
+               "Jetlink_ModelCache", "GithubSshKeys", "SunnylinkDongleId", "IsNarupilotStable"}
+    assert not (private & sunnylinkd.readable_settings())
+    assert not (private & sunnylinkd.writable_settings())
+    sunnylinkd.saveParams(dict.fromkeys(private, "MQ=="))
+    assert not self.saved_params
+
+  def test_recording_cannot_be_enabled_remotely(self):
+    for key in ("RecordFront", "RecordAudio"):
+      device = MagicMock()
+      device.get.return_value = True
+      device.get_bool.return_value = False
+      with patch.object(sunnylinkd, "params", device):
+        sunnylinkd.saveParams({key: "MQ=="})
+      assert not device.put_bool.called
+
+  def test_recording_lock_and_engagement(self):
+    for engaged, locked in ((True, False), (False, True)):
+      device = MagicMock()
+      device.get.return_value = True
+      device.get_bool.side_effect = lambda key, engaged=engaged, locked=locked: {"IsEngaged": engaged, "RecordFrontLock": locked}.get(key, False)
+      with patch.object(sunnylinkd, "params", device):
+        sunnylinkd.saveParams({"RecordFront": "MA=="})
+      device.put_bool.assert_not_called()
 
   def test_toggleLogUpload_survives_session_process(self):
     sunnylinkd.DISALLOW_LOG_UPLOAD.clear()

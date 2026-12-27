@@ -14,6 +14,7 @@ from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
 from opendbc.sunnypilot.car.interfaces import has_bsm
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 from openpilot.common.params import Params
+from openpilot.sunnypilot.selfdrive.car.narupilot_steering_angle import is_hyundai_steering_angle_car
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import HARDWARE
 
@@ -43,6 +44,7 @@ CAPABILITY_FIELDS = (
   "stock_longitudinal",
   "device_type",
   "subaru_has_sng",
+  "hyundai_steering_angle_source_available",
   "hyundai_alpha_long_available",
   "toyota_enhanced_bsm_available",
   "toyota_tss2",
@@ -68,6 +70,7 @@ CAPABILITY_LABELS: dict[str, str] = {
   "stock_longitudinal": "stock longitudinal",
   "device_type": "Device type",
   "subaru_has_sng": "Subaru Stop-and-Go available",
+  "hyundai_steering_angle_source_available": "Hyundai steering angle source preference available",
   "hyundai_alpha_long_available": "Hyundai Alpha Longitudinal available",
   "toyota_enhanced_bsm_available": "Toyota Enhanced BSM available",
   "toyota_tss2": "Toyota TSS2 platform",
@@ -89,6 +92,7 @@ CAR_CAPABILITY_FIELDS = (
   "tesla_has_vehicle_bus",
   "has_stop_and_go",
   "subaru_has_sng",
+  "hyundai_steering_angle_source_available",
   "hyundai_alpha_long_available",
   "toyota_tss2",
   "toyota_enhanced_bsm_available",
@@ -223,6 +227,7 @@ def generate_capabilities(params: Params | None = None) -> dict:
   if CP is not None:
     caps["has_bsm"] = has_bsm(CP, CP_SP)
 
+  caps["hyundai_steering_angle_source_available"] = is_hyundai_steering_angle_car(CP) and caps["brand"] == "hyundai"
   _resolve_brand_capabilities(caps, bundle_platform, CP)
 
   return caps
