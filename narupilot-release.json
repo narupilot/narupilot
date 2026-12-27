@@ -3,10 +3,10 @@
   "agnos_system_image_raw_sha256": "035b1f5a8fe1c41a0c4eecaaa06b8f0c131618620c65babe250af04aabf4f011",
   "agnos_system_image_url": "https://huggingface.co/sunnypilot/agnos/resolve/main/system-035b1f5a8fe1c41a0c4eecaaa06b8f0c131618620c65babe250af04aabf4f011.img.xz",
   "arm64_agnos_build": "passed",
-  "artifact_sha256": "26f502c5140e5e8f67b4b2d0b1f7fcb03c8b5ca34d1d1bf2ba5517de00f7cb15",
+  "artifact_sha256": "ede985202a184b2b4d8a3074e5573b18aab00cab85d2280f7e3504179b6276cb",
   "build_runner_arch": "ARM64",
   "build_runner_os": "Linux",
-  "candidate_sha": "e7d4e69e9ac31cde73d289c11966476ed1a556cc",
+  "candidate_sha": "a10c6ec16a8441049c302b621f5eb5ce637f6434",
   "channel": "dev",
   "deployment_branch": "dev",
   "device_validation_status": "not_performed",
@@ -47,8 +47,8 @@
       ".github/workflows/download-hf-model/action.yml": "c024e4bd762f6fe5f762fe0b16896a21c8656220366b2ca592de328baaa193f5",
       ".github/workflows/sunnypilot-build-prebuilt.yaml": "3c0e832fcf70e82ec73b58056c2f3ffbebb222a3f25e3c9c0b99b482736eb435"
     },
-    "official_source_sha": "0e8e02e89a4498160d2221e86998b73d62416fb1",
-    "official_staging_sha": "38cc99ac687dcfb58fb3b750de91db8d1698474e",
+    "official_source_sha": "0e7e5be1947d5260344c78ff1bd01300ba07ff37",
+    "official_staging_sha": "dcf6eb5c79f1884f86f14db64b210b0494baf09e",
     "onnx_lfs_oid": {
       "openpilot/selfdrive/modeld/models/dmonitoring_model.onnx": "107163fb8f7846310db4e4b1a2354dd9cd19ef707647463225c8049c3b5c2af0",
       "openpilot/selfdrive/modeld/models/driving_supercombo.onnx": "586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c"
@@ -71,7 +71,7 @@
     "tinygrad_gitlink_sha": "8ece463716190a5ccc93d6a0f3894b97f726eae2"
   },
   "patchset_sha": "5c209e8694c19ce5672fd8a7d02ac1b47738830b089bab24693a566c09d94dc1",
-  "published_merge_sha": "7603bac8ab206a11cbd4f756418fed4ace08304e",
+  "published_merge_sha": "4241a8815db912a31deda0803a629ffb41ca0ab7",
   "required_payload_contract": {
     "model_artifact_sha256": {
       "openpilot/selfdrive/modeld/models/dm_warp_1344x760_tinygrad.pkl": "2dd6981ffe3939e090ad105024c285a65ec8b61b1e911d158d7f6a49e1595def",
@@ -104,8 +104,8 @@
     "schema_version": 1
   },
   "runtime_channel_schema": 1,
-  "source_sha": "0e8e02e89a4498160d2221e86998b73d62416fb1",
-  "staging_sha": "38cc99ac687dcfb58fb3b750de91db8d1698474e",
+  "source_sha": "0e7e5be1947d5260344c78ff1bd01300ba07ff37",
+  "staging_sha": "dcf6eb5c79f1884f86f14db64b210b0494baf09e",
   "staging_version": "sunnypilot v2026.003.000 (staging)",
-  "workflow_run_id": "52126492496"
+  "workflow_run_id": "52171667535"
 }
