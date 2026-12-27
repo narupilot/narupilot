@@ -1883,6 +1883,19 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.2.7",
+          "file": "versions/driver-side/1.2.7.patch",
+          "sha256": "90176d309911669c90562d443f1424a6481fd24848f9b9087406ff564fc97f02",
+          "source_commit": "34def80dd6dd2620d2b6d2703a9b11883d852949",
+          "depends_on": [
+            "vehicle-ui@1.4.2",
+            "vehicle-identity@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -1906,6 +1919,18 @@
           "file": "versions/hyundai-cruise-engagement/1.0.1.patch",
           "sha256": "d13e9bb60b761e1588e4c04ac7d0d431ea166439e1446d76bdf34ad38ed53e98",
           "source_commit": "e41adab7828b13154f5552808a593947e4d68db8",
+          "depends_on": [
+            "speed-source-selection@1.10.1"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.2",
+          "file": "versions/hyundai-cruise-engagement/1.0.2.patch",
+          "sha256": "60ee86ea1d33e80b0dc887cd781acb46764835c326361dc9dee3bc0d7e729190",
+          "source_commit": "546c9f86db77c95d94ee000b4fb31849de939519",
           "depends_on": [
             "speed-source-selection@1.10.1"
           ],
