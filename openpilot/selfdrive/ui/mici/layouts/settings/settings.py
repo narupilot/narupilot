@@ -7,6 +7,8 @@ from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import De
 from openpilot.selfdrive.ui.mici.layouts.settings.developer import DeveloperLayoutMici
 from openpilot.selfdrive.ui.mici.layouts.settings.software import SoftwareLayoutMici
 from openpilot.selfdrive.ui.mici.layouts.settings.firehose import FirehoseLayout
+from openpilot.selfdrive.ui.mici.layouts.settings.vehicle import VehicleLayoutMici
+from openpilot.selfdrive.ui.mici.layouts.settings.visuals import DisplayLayoutMici, VisualsLayoutMici
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 
 
@@ -44,14 +46,29 @@ class SettingsLayout(NavScroller):
     firehose_btn = SettingsBigButton("firehose", "", gui_app.texture("icons_mici/settings/firehose.png", 52, 62))
     firehose_btn.set_click_callback(lambda: gui_app.push_widget(firehose_panel))
 
+    vehicle_panel = VehicleLayoutMici()
+    vehicle_btn = SettingsBigButton("vehicle", "", gui_app.texture("icons_mici/longitudinal/car.png", 64, 64))
+    vehicle_btn.set_click_callback(lambda: gui_app.push_widget(vehicle_panel))
+
     self._scroller.add_widgets([
       driving_btn,
+      vehicle_btn,
       network_btn,
       self._device_button,
       software_btn,
       firehose_btn,
       developer_btn,
     ])
+
+    if gui_app.sunnypilot_ui():
+      display_panel = DisplayLayoutMici()
+      display_btn = SettingsBigButton("display", "", gui_app.texture("icons_mici/settings/software.png", 64, 75))
+      display_btn.set_click_callback(lambda: gui_app.push_widget(display_panel))
+      visuals_panel = VisualsLayoutMici()
+      visuals_btn = SettingsBigButton("visuals", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
+      visuals_btn.set_click_callback(lambda: gui_app.push_widget(visuals_panel))
+      self._scroller.add_widget(display_btn)
+      self._scroller.add_widget(visuals_btn)
 
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
 
