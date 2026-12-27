@@ -199,36 +199,69 @@ def check_valid_with_hysteresis(current_valid: bool, val: float, threshold: floa
   return current_valid
 
 
-def retrieve_initial_vehicle_params(params: Params, CP: car.CarParams, replay: bool, debug: bool):
-  last_parameters_data = params.get("LiveParametersV2")
-  last_carparams_data = params.get("CarParamsPrevRoute")
+SAS_CACHE = "LiveParametersV2"
+MDPS_CACHE = "LiveParametersMdpsV1"
+
+
+class ParamsSubMaster(messaging.SubMaster):
+  steering_source = "unknown"
+
+  def update_msgs(self, cur_time, msgs):
+    super().update_msgs(cur_time, msgs)
+    for event in msgs:
+      if event is not None and event.which() == 'carState':
+        self.steering_source = str(event.narupilotSteeringSource)
+
+
+def retrieve_initial_vehicle_params(params: Params, CP: car.CarParams, replay: bool, debug: bool, mdps: bool = False):
+  key = MDPS_CACHE if mdps else SAS_CACHE
+  last_parameters_data = params.get(key)
+  last_carparams_data = None if mdps else params.get("CarParamsPrevRoute")
+  if mdps:
+    # The previous route may have used SAS or even a different car. Store
+    # identity and the event in one atomic Params value.
+    prefix = CP.carFingerprint.encode() + b"\0"
+    if last_parameters_data is None or not last_parameters_data.startswith(prefix):
+      last_parameters_data = None
+    else:
+      last_parameters_data = last_parameters_data[len(prefix):]
 
   steer_ratio, stiffness_factor, angle_offset_deg, p_initial = CP.steerRatio, 1.0, 0.0, None
 
   retrieve_success = False
-  if last_parameters_data is not None and last_carparams_data is not None:
+  if last_parameters_data is not None and (mdps or last_carparams_data is not None):
     try:
-      with log.Event.from_bytes(last_parameters_data) as last_lp_msg, car.CarParams.from_bytes(last_carparams_data) as last_CP:
+      if not mdps:
+        with car.CarParams.from_bytes(last_carparams_data) as last_CP:
+          if last_CP.carFingerprint != CP.carFingerprint:
+            raise ValueError("Car model mismatch")
+      with log.Event.from_bytes(last_parameters_data) as last_lp_msg:
         lp = last_lp_msg.vehicleParameters
-        # Check if car model matches
-        if last_CP.carFingerprint != CP.carFingerprint:
-          raise Exception("Car model mismatch")
+        if mdps and (last_lp_msg.narupilotSteeringSource != "mdps" or not last_lp_msg.valid or not lp.valid or not lp.sensorValid):
+          raise ValueError("Invalid MDPS learning record")
+        if mdps and (abs(lp.angleOffsetAverageDeg) >= OFFSET_MAX or not 0.2 <= lp.stiffnessFactor <= 5.0):
+          raise ValueError("Out-of-range MDPS learning record")
+        if not mdps and last_lp_msg.narupilotSteeringSource == "mdps":
+          raise ValueError("MDPS record in SAS cache")
 
         # Check if starting values are sane
         min_sr, max_sr = 0.5 * CP.steerRatio, 2.0 * CP.steerRatio
         steer_ratio_sane = min_sr <= lp.steerRatio <= max_sr
-        if not steer_ratio_sane:
+        if not steer_ratio_sane or not np.isfinite(lp.angleOffsetAverageDeg) or not np.isfinite(lp.stiffnessFactor):
           raise Exception(f"Invalid starting values found {lp}")
 
         initial_filter_std = np.array(lp.debugFilterState.std)
         if debug and len(initial_filter_std) != 0:
+          if initial_filter_std.shape != CarKalman.initial_x.shape or not np.all(np.isfinite(initial_filter_std)):
+            raise ValueError("Invalid saved filter state")
           p_initial = np.diag(initial_filter_std)
 
         steer_ratio, stiffness_factor, angle_offset_deg = lp.steerRatio, lp.stiffnessFactor, lp.angleOffsetAverageDeg
         retrieve_success = True
     except Exception as e:
       cloudlog.error(f"Failed to retrieve initial values: {e}")
-      params.remove("LiveParametersV2")
+      if not replay:
+        params.remove(key)
 
   if not replay:
     # When driving in wet conditions the stiffness can go down, and then be too low on the next drive
@@ -241,6 +274,68 @@ def retrieve_initial_vehicle_params(params: Params, CP: car.CarParams, replay: b
   return steer_ratio, stiffness_factor, angle_offset_deg, p_initial
 
 
+class SourceLearners:
+  """Only carry a source's slow learned values across a switch, never its motion history."""
+  def __init__(self, params, CP, replay, debug):
+    self.params, self.CP = params, CP
+    self.replay, self.debug = replay, debug
+    self.saved = {}
+    self.source = "unknown"
+    # Old recordings lack a source tag. Restore their original startup state
+    # on replay only and never persist observations with unknown provenance.
+    if replay:
+      sr, stiffness, offset, cov = retrieve_initial_vehicle_params(params, CP, replay, debug)
+    else:
+      sr, stiffness, offset, cov = CP.steerRatio, 1.0, 0.0, None
+    self.learner = VehicleParamsLearner(CP, sr, stiffness, np.radians(offset), cov)
+    self.learned = False
+
+  def select(self, source):
+    if source == self.source:
+      return
+    if source not in ("sas", "mdps"):
+      sr, stiffness, offset, cov = self.CP.steerRatio, 1.0, 0.0, None
+    elif source in self.saved:
+      sr, offset = self.saved[source]
+      stiffness, cov = 1.0, None
+    else:
+      sr, stiffness, offset, cov = retrieve_initial_vehicle_params(self.params, self.CP, self.replay, self.debug, source == "mdps")
+    previous = self.learner
+    self.learner = VehicleParamsLearner(self.CP, sr, stiffness, np.radians(offset), cov)
+    self.learner.calibrator = previous.calibrator
+    self.source = source
+    self.learned = False
+
+  def process(self, sm):
+    # If a source switch arrived during a failed check, wait for a checked
+    # carState instead of publishing the previous learner as valid.
+    if not sm.all_checks() or (sm.steering_source != self.source and not sm.updated['carState']):
+      return False
+    for which in sorted(sm.updated, key=lambda x: sm.logMonoTime[x]):
+      if sm.updated[which]:
+        if which == 'carState':
+          self.select(sm.steering_source)
+        self.learner.handle_log(sm.logMonoTime[which] * 1e-9, which, sm[which])
+    return True
+
+  def record(self, msg, data, checkpoint):
+    lp = msg.vehicleParameters
+    if self.source not in ("sas", "mdps") or msg.narupilotSteeringSource != self.source:
+      return
+    if not (msg.valid and lp.valid and lp.sensorValid):
+      return
+    if self.learner.active:
+      self.learned = True
+    if not self.learned:
+      return
+    self.saved[self.source] = (lp.steerRatio, lp.angleOffsetAverageDeg)
+    if checkpoint and not self.replay:
+      if self.source == "mdps":
+        self.params.put(MDPS_CACHE, self.CP.carFingerprint.encode() + b"\0" + data)
+      else:
+        self.params.put(SAS_CACHE, data)
+
+
 def main():
   config_realtime_process([0, 1, 2, 3], 5)
 
@@ -248,29 +343,22 @@ def main():
   REPLAY = bool(int(os.getenv("REPLAY", "0")))
 
   pm = messaging.PubMaster(['vehicleParameters'])
-  sm = messaging.SubMaster(['deviceMotion', 'extrinsicsCalibration', 'carState'], poll='deviceMotion')
+  sm = ParamsSubMaster(['deviceMotion', 'extrinsicsCalibration', 'carState'], poll='deviceMotion')
 
   params = Params()
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
 
-  steer_ratio, stiffness_factor, angle_offset_deg, pInitial = retrieve_initial_vehicle_params(params, CP, REPLAY, DEBUG)
-  learner = VehicleParamsLearner(CP, steer_ratio, stiffness_factor, np.radians(angle_offset_deg), pInitial)
+  sources = SourceLearners(params, CP, REPLAY, DEBUG)
 
   while True:
     sm.update()
-    if sm.all_checks():
-      for which in sorted(sm.updated.keys(), key=lambda x: sm.logMonoTime[x]):
-        if sm.updated[which]:
-          t = sm.logMonoTime[which] * 1e-9
-          learner.handle_log(t, which, sm[which])
+    valid = sources.process(sm)
 
     if sm.updated['deviceMotion']:
-      msg = learner.get_msg(sm.all_checks(), debug=DEBUG)
-
+      msg = sources.learner.get_msg(valid, debug=DEBUG)
+      msg.narupilotSteeringSource = sources.source
       msg_dat = msg.to_bytes()
-      if sm.frame % 1200 == 0:  # once a minute
-        params.put("LiveParametersV2", msg_dat)
-
+      sources.record(msg, msg_dat, sm.frame % 1200 == 0)
       pm.send('vehicleParameters', msg_dat)
 
 
