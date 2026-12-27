@@ -11,7 +11,8 @@ import time
 from openpilot.common.hardware.hw import Paths
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.sunnypilot.models.fetcher import get_cached_bundles
-from openpilot.sunnypilot.models.helpers import get_active_source, get_selected_bundle, resolve_bundle_by_ref
+from openpilot.sunnypilot.models.helpers import (get_active_source, get_selected_bundle, get_ui_selected_bundle,
+                                                jetlink_big_catalog_active, resolve_bundle_by_ref)
 from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL, DEFAULT_MODEL
 
 
@@ -93,8 +94,8 @@ def model_info() -> tuple[str, str, str]:
   would flash the wrong model."""
   source = active_source()
   other = "qcom" if source == "chestnut" else "chestnut"
-  active_bundle = get_selected_bundle(ui_state.params, source)
-  other_bundle = get_selected_bundle(ui_state.params, other)
+  active_bundle = get_ui_selected_bundle(ui_state.params, source)
+  other_bundle = get_ui_selected_bundle(ui_state.params, other)
 
   active_name = active_bundle.displayName if active_bundle else default_model_name(source)
   other_name = other_bundle.displayName if other_bundle else default_model_name(other)
@@ -107,8 +108,10 @@ MODEL_SYNC_TIMEOUT = 20.0
 
 
 def refresh_model_list() -> None:
-  # zeroing the sync keys makes the manager refetch each manifest on its next tick
-  for key in MODEL_SYNC_KEYS:
+  # Refresh only the active big-model catalog, leaving the native chestnut
+  # cache and selection untouched while Jetlink owns the list.
+  keys = ("ModelManager_LastSyncTime", "Jetlink_ModelLastSyncTime") if jetlink_big_catalog_active() else MODEL_SYNC_KEYS
+  for key in keys:
     ui_state.params.put(key, 0)
 
 
@@ -117,4 +120,5 @@ def refresh_in_progress(started_at: float | None) -> bool:
   sync keys, so the spinner is bounded by MODEL_SYNC_TIMEOUT rather than sticking."""
   if started_at is None or time.monotonic() - started_at > MODEL_SYNC_TIMEOUT:
     return False
-  return not all(ui_state.params.get(key) for key in MODEL_SYNC_KEYS)
+  keys = ("ModelManager_LastSyncTime", "Jetlink_ModelLastSyncTime") if jetlink_big_catalog_active() else MODEL_SYNC_KEYS
+  return not all(ui_state.params.get(key) for key in keys)

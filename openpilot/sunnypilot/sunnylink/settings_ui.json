@@ -2248,6 +2248,78 @@
           ]
         }
       ]
+    },
+    {
+      "id": "jetlink",
+      "label": "Jetlink",
+      "icon": "device",
+      "order": 11,
+      "remote_configurable": true,
+      "description": "USB connection for Jetlink",
+      "sections": [
+        {
+          "id": "jetlink",
+          "title": "Jetlink",
+          "description": "USB connection for Jetlink",
+          "items": [
+            {
+              "key": "JetlinkLink",
+              "widget": "multiple_button",
+              "title": "USB connection",
+              "description": "Use the harness or power port. Do not supply power through USB-C. Connecting may temporarily disable ADB.",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "Off"
+                },
+                {
+                  "value": 1,
+                  "label": "USB"
+                },
+                {
+                  "value": 2,
+                  "label": "iOS"
+                }
+              ],
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "jetlink_available",
+                  "equals": true
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "offroad_only"
+                }
+              ]
+            },
+            {
+              "key": "JetlinkChargePhone",
+              "widget": "toggle",
+              "title": "Charge phone over USB",
+              "description": "Off by default. Reconnect the direct cable after changing this option. Some phones may lose the link when charging.",
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "jetlink_available",
+                  "equals": true
+                },
+                {
+                  "type": "param",
+                  "key": "JetlinkLink",
+                  "equals": 2
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "offroad_only"
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "vehicle_settings": {
