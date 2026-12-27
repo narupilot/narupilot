@@ -1165,3 +1165,7 @@ msgstr[0] "{}분 전"
 msgid "✓ SUBSCRIBED"
 msgstr "✓ 구독됨"
 
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/vehicle.py
+msgid "scroll for details"
+msgstr "밀어서 세부 내용 보기"
