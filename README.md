@@ -40,11 +40,11 @@ stable 또는 dev에서 선택한 제품 패치입니다.
 | `jetlink` | [Jetlink 외부 연산기](docs/patches/jetlink.md) | USB로 연결한 연산기에 주행 모델 추론을 맡기고 연결 장애 시 로컬 모델로 복귀합니다. | — | [1.1.9](docs/patches/jetlink.md#version-1-1-9) |
 | `mirror` | [narupilot Mirror](docs/patches/mirror.md) | 허용한 기기에 로컬 네트워크로 차량 화면과 카메라 영상을 전송합니다. | — | [1.0.17](docs/patches/mirror.md#version-1-0-17) |
 | `steering-delay` | [조향 지연 선택](docs/patches/steering-delay.md) | 조향 지연 자동 학습과 수동 설정을 모든 소비 경로에 동일하게 반영합니다. | — | [1.0.0](docs/patches/steering-delay.md#version-1-0-0) |
-| `opendbc-integration` | [차량 인터페이스 연동](docs/patches/opendbc-integration.md) | 검증된 차량 인터페이스 커밋을 고정하고 속도 관측 프레임 해독을 위임합니다. | — | [1.0.4](docs/patches/opendbc-integration.md#version-1-0-4) |
-| `speed-source-selection` | [속도 소스 선택](docs/patches/speed-source-selection.md) | 차량별 계기판 속도를 추정하고 지원하는 아이오닉 5의 Dev 소프트웨어 크루즈에서도 선택 속도를 사용합니다. | — | [1.10.1](docs/patches/speed-source-selection.md#version-1-10-1) |
-| `hyundai-lead-display` | [현대·기아 선행차 표시](docs/patches/hyundai-lead-display.md) | 기록된 CAN FD와 선행차 관측으로 예측·적응형 필터를 비교합니다. 차량 송신은 비활성입니다. | — | [1.0.5](docs/patches/hyundai-lead-display.md#version-1-0-5) |
-| `maneuver-linked-turn-signals` | [메뉴버 연동 방향지시등 요청 상태 머신](docs/patches/maneuver-linked-turn-signals.md) | 원터치 요청과 운전자 조향 취소를 독립 모듈에서 검증합니다. 실제 차량 제어는 연결하지 않습니다. | — | [1.0.5](docs/patches/maneuver-linked-turn-signals.md#version-1-0-5) |
-| `hyundai-cruise-engagement` | [현대·기아·제네시스 크루즈 시작 속도](docs/patches/hyundai-cruise-engagement.md) | 소프트웨어 종방향 제어에서 ＋는 기본 속도 이상으로, −는 현재 속도로 시작합니다. 중앙 버튼은 해제만 합니다. | — | [1.0.2](docs/patches/hyundai-cruise-engagement.md#version-1-0-2) |
+| `opendbc-integration` | [차량 인터페이스 연동](docs/patches/opendbc-integration.md) | 검증된 차량 인터페이스 커밋을 고정하고 속도 관측 프레임 해독을 위임합니다. | — | [1.0.5](docs/patches/opendbc-integration.md#version-1-0-5) |
+| `speed-source-selection` | [속도 소스 선택](docs/patches/speed-source-selection.md) | 차량별 계기판 속도를 추정하고 지원하는 아이오닉 5의 Dev 소프트웨어 크루즈에서도 선택 속도를 사용합니다. | — | [1.10.2](docs/patches/speed-source-selection.md#version-1-10-2) |
+| `hyundai-lead-display` | [현대·기아 선행차 표시](docs/patches/hyundai-lead-display.md) | 기록된 CAN FD와 선행차 관측으로 예측·적응형 필터를 비교합니다. 차량 송신은 비활성입니다. | — | [1.0.6](docs/patches/hyundai-lead-display.md#version-1-0-6) |
+| `maneuver-linked-turn-signals` | [메뉴버 연동 방향지시등 요청 상태 머신](docs/patches/maneuver-linked-turn-signals.md) | 원터치 요청과 운전자 조향 취소를 독립 모듈에서 검증합니다. 실제 차량 제어는 연결하지 않습니다. | — | [1.0.6](docs/patches/maneuver-linked-turn-signals.md#version-1-0-6) |
+| `hyundai-cruise-engagement` | [현대·기아·제네시스 크루즈 시작 속도](docs/patches/hyundai-cruise-engagement.md) | 소프트웨어 종방향 제어에서 ＋는 기본 속도 이상으로, −는 현재 속도로 시작합니다. 중앙 버튼은 해제만 합니다. | — | [1.0.3](docs/patches/hyundai-cruise-engagement.md#version-1-0-3) |
 
 <details>
 <summary>이전 제품 패치 (현재 미선택)</summary>

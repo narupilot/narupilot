@@ -45,6 +45,7 @@ NARUPILOT_CHANNELS = {"dev", "stable"}
 NARUPILOT_UPDATE_BRANCHES = {"dev", "main"}
 
 training_version: str = "2"
+training_version_sp: str = "1.0"
 terms_version: str = "2"
 terms_version_sp: str = "1.0"
 sunnylink_consent_version: str = "1.0"
