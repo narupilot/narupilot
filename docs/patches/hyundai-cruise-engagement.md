@@ -47,3 +47,53 @@ card의 버튼 처리, selfdrived의 최초 ＋ 판정, VCruiseHelper의 시작 
 - [`1.0.0.patch`](../../narupilot/patches/versions/hyundai-cruise-engagement/1.0.0.patch)
 - SHA-256 `00253907083123e88d47174675d7105dd31d4a74742cd7b5f9504625c70bbbf6`
 - 원본 커밋 `273527adb3fcf5cbe9f600129d384f2490605588`
+
+<a id="version-1-0-1"></a>
+## 버전 1.0.1
+
+### 변경 사항
+
+현재 속도를 제공하는 속도 소스 선택 패치의 의존 버전을 갱신합니다. 기존 버튼 처리 코드를 그대로 재생합니다.
+
+### 의존성
+
+`speed-source-selection@1.10.1`
+
+### 안전 영향
+
+소프트웨어 종방향 제어의 인게이지 조건과 중앙 버튼 해제 전용 정책을 유지합니다.
+
+### 검증 결과
+
+검토 초안의 전체 트리는 일치했지만 추가 조합 검증에서 문제가 발견됐습니다. 다른 패치에서 빠진 `dmonitoringd.py`의 실행 비트를 이 패치가 복원하는 불필요한 결합이 발견되어 1.0.2로 대체했습니다. 이 버전은 현재 선택하지 않습니다.
+
+### 실제 패치 파일
+
+- [`1.0.1.patch`](../../narupilot/patches/versions/hyundai-cruise-engagement/1.0.1.patch)
+- SHA-256 `d13e9bb60b761e1588e4c04ac7d0d431ea166439e1446d76bdf34ad38ed53e98`
+- 원본 커밋 `e41adab7828b13154f5552808a593947e4d68db8`
+
+<a id="version-1-0-2"></a>
+## 버전 1.0.2
+
+### 변경 사항
+
+운전자 위치와 관계없이 크루즈 기능만 적용하도록 구성합니다. 기존 1.0.0과 제품 diff가 바이트 단위로 같습니다.
+
+### 의존성
+
+`speed-source-selection@1.10.1`
+
+### 안전 영향
+
+기존 운전자 감시와 크루즈 동작을 그대로 유지합니다. 서로의 파일 권한에 관여하지 않습니다.
+
+### 검증 결과
+
+기존 Dev 원본 `5a8d2ec8418f53834b002d0b6aff37d6d3c90ea1`에서 두 패치의 선택 여부와 관계없이 운전자 모니터링 실행 권한을 확인했습니다. 전체 제품 트리는 기존 Dev와 같습니다. 실기기 시험은 수행하지 않았습니다.
+
+### 실제 패치 파일
+
+- [`1.0.2.patch`](../../narupilot/patches/versions/hyundai-cruise-engagement/1.0.2.patch)
+- SHA-256 `60ee86ea1d33e80b0dc887cd781acb46764835c326361dc9dee3bc0d7e729190`
+- 원본 커밋 `546c9f86db77c95d94ee000b4fb31849de939519`

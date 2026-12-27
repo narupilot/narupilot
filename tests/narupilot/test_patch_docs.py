@@ -293,6 +293,46 @@ class PatchDocumentationTests(unittest.TestCase):
     row = next(line for line in block.splitlines() if "`0001-branding`" in line)
     self.assertIn("| [1.0.0](docs/patches/0001-branding.md#version-1-0-0) | — |", row)
 
+  def test_catalog_separates_unselected_product_ids_and_keeps_series_order(self) -> None:
+    temporary = tempfile.TemporaryDirectory()
+    self.addCleanup(temporary.cleanup)
+    root = Path(temporary.name)
+    patches = root / "narupilot/patches"
+    docs = root / "docs/patches"
+    patches.mkdir(parents=True)
+    docs.mkdir(parents=True)
+    ids = ["old", "dev-only", "stable-second", "stable-first", "ops"]
+    catalog = {
+      "schema_version": 1,
+      "patches": [{"id": patch_id, "versions": [{"version": "1.0.0"}]} for patch_id in ids],
+    }
+    (patches / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    (patches / "stable.series").write_text(
+      "stable-first@1.0.0\nstable-second@1.0.0\nops@1.0.0\n", encoding="utf-8"
+    )
+    (patches / "dev.series").write_text("dev-only@1.0.0\nstable-first@1.0.0\n", encoding="utf-8")
+    for patch_id in ids:
+      category = "operations" if patch_id == "ops" else "product"
+      (docs / f"{patch_id}.md").write_text(
+        f"<!-- patch-doc\nid: {patch_id}\ncategory: {category}\nname: {patch_id} name\nsummary: {patch_id} summary\n-->\n",
+        encoding="utf-8",
+      )
+    block = render_catalog_block(root)
+    selected, archive_and_operations = block.split("<details>", 1)
+    archive, operations = archive_and_operations.split("</details>", 1)
+    self.assertLess(selected.index("`stable-first`"), selected.index("`stable-second`"))
+    self.assertLess(selected.index("`stable-second`"), selected.index("`dev-only`"))
+    self.assertNotIn("`old`", selected)
+    self.assertIn("| `old` | [old name](docs/patches/old.md) | old summary | — | — |", archive)
+    self.assertIn("### 내부 인프라·운영 정책 패치", operations)
+    self.assertIn("| `ops` |", operations)
+    row = self.readme_row(block, "stable-first")
+    # The updater identifies rows by their exact prefix and replaces the final
+    # dev link using this suffix.
+    self.assertTrue(row.startswith("| `stable-first` |"))
+    self.assertTrue(row.endswith(" | [1.0.0](docs/patches/stable-first.md#version-1-0-0) |"))
+    self.assertEqual(sum(line.startswith("| `old` |") for line in block.splitlines()), 1)
+
   def test_missing_version_section_is_reported(self) -> None:
     temporary, root = self.copy_fixture()
     self.addCleanup(temporary.cleanup)
