@@ -468,3 +468,30 @@ Vehicle·조향각·JetLink 의존 버전을 갱신합니다. 이전 버전과 �
 - [`1.0.17.patch`](../../narupilot/patches/versions/mirror/1.0.17.patch)
 - SHA-256 `1246862a325b8351b6422a5d02dbee6da2f63b6c8f1dc38145e50a9c711aef6b`
 - 원본 커밋 `4beee1d6e6e61b855261caf6244cc6efb53e91be`
+
+<a id="version-1-0-18"></a>
+## 버전 1.0.18
+
+### 변경 사항
+
+[Mirror #9](https://github.com/narupilot/mirror/pull/9)의 화면 캡처, NV12 입력, WebRTC 전송 및 브라우저 재생 최적화를 적용합니다.
+인코더가 밀리면 가장 최근 입력만 남기고 피드마다 별도로 송신을 깨웁니다. 연결 중 첫 키프레임이 만료되면 해당 피드에 새 키프레임을 요청합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.2`, `steering-angle-source@1.3.13`, `jetlink@1.1.9`
+
+### 안전 영향
+
+실내 영상은 순정 RecordFront와 등록 기기의 cabin cam 권한을 모두 확인합니다. 네 개 인코더 한도와 종료 중 중복 실행 방지, 순정 녹화 및 주행 기능은 유지합니다.
+
+### 검증 결과
+
+모의 시계와 인코더로 주 화면 20회, 보조 세 화면 각 5회의 초당 읽기와 송출 횟수, 실내 영상 권한 철회 시 중단을 검사했습니다.
+통합 송신기에서 Mirror의 Go 전송 회귀 검사와 경합 검사를 통과했고 Linux ARM64용 Go와 V4L2 실행 파일을 빌드했습니다. 실기기 처리량, 지연 및 순정 녹화와의 공존은 별도 확인이 필요합니다.
+
+### 실제 패치 파일
+
+- [`1.0.18.patch`](../../narupilot/patches/versions/mirror/1.0.18.patch)
+- SHA-256 `75f24effe27ca85914e85d3afb1c41f65adc7bd3df98d07b8abd5dfb7b131ddc`
+- 원본 커밋 `95c6a87fb76072a0ee496355a1ab489260c9b577`
