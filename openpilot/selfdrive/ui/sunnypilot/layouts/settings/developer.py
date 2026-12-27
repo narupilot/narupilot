@@ -30,6 +30,7 @@ class DeveloperLayoutSP(DeveloperLayout):
     self.error_log_path = os.path.join(Paths.crash_log_root(), "error.log")
     self._is_release_branch: bool = self._is_release or ui_state.params.get_bool("IsReleaseSpBranch")
     self._is_development_branch: bool = ui_state.params.get_bool("IsTestedBranch") or ui_state.params.get_bool("IsDevelopmentBranch")
+    self._is_narupilot_stable: bool = ui_state.params.get_bool("IsNarupilotStable")
     self._initialize_items()
 
     for item in self.items:
@@ -92,7 +93,8 @@ class DeveloperLayoutSP(DeveloperLayout):
       ui_state.params.put_bool("QuickBootToggle", prebuilt_file)
       self.prebuilt_toggle.action_item.set_state(prebuilt_file)
 
-    self.prebuilt_toggle.set_visible(show_advanced and not (self._is_release_branch or self._is_development_branch))
+    self.prebuilt_toggle.set_visible(show_advanced and not (
+      self._is_release_branch or self._is_development_branch or self._is_narupilot_stable))
     self.prebuilt_toggle.action_item.set_enabled(disable_updates)
 
     if disable_updates:
