@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -47,7 +48,12 @@ class UpdateTests(unittest.TestCase):
         git("config", "user.name", "Test")
         git("config", "user.email", "test@example.org")
         Path("base").write_text("base")
-        git("add", "base")
+        speed = Path("speed-source-selection")
+        speed.write_text("first\nsecond\nthird\nfourth\n")
+        suppressed = Path(".github/workflows/tests.yaml")
+        suppressed.parent.mkdir(parents=True)
+        suppressed.write_text("previously disabled")
+        git("add", "base", str(speed), str(suppressed))
         git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",opendbc_repo")
         git("commit", "-qm", "upstream")
         upstream = git("rev-parse", "HEAD").decode().strip()
@@ -73,7 +79,8 @@ class UpdateTests(unittest.TestCase):
         for id_, version in (("speed-source-selection", "1.1.0"), ("hyundai-cruise-engagement", "1.0.0"),
                              ("hyundai-lead-display", "1.0.2"),
                              ("maneuver-linked-turn-signals", "1.0.2")):
-          Path(id_).write_text(id_ + "\n")
+          previous_content = speed.read_text() if id_ == speed.name else ""
+          Path(id_).write_text(previous_content + id_ + "\n")
           git("add", id_)
           git("commit", "-qm", id_)
           data = git("format-patch", "-1", "--stdout", "--full-index", "--binary", "--no-signature")
@@ -91,7 +98,11 @@ class UpdateTests(unittest.TestCase):
             f.write(f"| `{id_}` | detail | summary | — | [{version}](docs/patches/{id_}.md#version-{version.replace('.', '-')}) |\n")
           previous = f"{id_}@{version}" if id_ == "speed-source-selection" else "opendbc-integration@1.0.0"
         (root / "catalog.json").write_text(json.dumps(catalog))
-        git("add", "narupilot", "docs", "README.md")
+        git("rm", "-q", str(suppressed))
+        active = Path(".github/workflows/narupilot-dev-ci.yml")
+        active.parent.mkdir(parents=True, exist_ok=True)
+        active.write_text("trusted")
+        git("add", "narupilot", "docs", "README.md", str(active))
         git("commit", "-qm", "source")
         git("update-ref", "refs/remotes/origin/dev-source", "HEAD")
         with patch.object(update, "verify_release", return_value={"commit": "3" * 40, "tag": "test"}):
@@ -123,6 +134,66 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(new["sha256"], update.digest(patch_bytes))
         self.assertEqual(new["approval"]["status"], "experimental")
         self.assertEqual((root / "versions/opendbc-integration/1.0.0.patch").read_bytes(), original)
+        # A new accepted source can move the official gitlink AND shift the
+        # preimage of a downstream feature. Run the actual unprivileged draft
+        # construction from the workflow, without network or a publisher token.
+        dev = git("rev-parse", "HEAD").decode().strip()
+        self.assertEqual(Path("out2/basis").read_text().strip(), git("rev-parse", "HEAD^{tree}").decode().strip())
+        git("checkout", "-q", "--detach", upstream)
+        speed.write_text("upstream\n" + speed.read_text())
+        Path("base").unlink()
+        Path("new").write_text("accepted")
+        suppressed.write_text("inherited")
+        git("add", "-u")
+        git("add", "new", str(suppressed))
+        git("update-index", "--cacheinfo", "160000," + "4" * 40 + ",opendbc_repo")
+        git("commit", "-qm", "advance source and official gitlink")
+        latest = git("rev-parse", "HEAD").decode().strip()
+        git("update-ref", "refs/remotes/origin/upstream", latest)
+        proposal = Path("opendbc-proposal")
+        with patch.object(update, "verify_release", return_value={"commit": "5" * 40, "tag": "test"}):
+          update.prepare(proposal)
+        workflow = (Path(__file__).resolve().parents[2]/".github/workflows/narupilot-opendbc.yml").read_text()
+        script = textwrap.dedent(workflow[workflow.index("          export GIT_INDEX_FILE="):workflow.index("          existing=$(git ls-remote")])
+        script = script.replace("scripts/narupilot/opendbc_update.py", '"$UPDATER"')
+        proposal_env = dict(os.environ, RUNNER_TEMP=tmp, EXPECT_DEV=dev, EXPECT_UPSTREAM=latest,
+                            VERSION="1.0.1", UPDATER=str(Path(update.__file__).resolve()))
+        candidate = subprocess.check_output(["bash", "-c", 'set -Eeuo pipefail\n'+script+'printf %s "$commit"'],
+                                            env=proposal_env, text=True)
+        self.assertEqual(git("show", "-s", "--format=%P", candidate).decode().strip(), dev+" "+latest)
+        self.assertEqual(git("merge-base", candidate, latest).decode().strip(), latest)
+        self.assertEqual(git("show", candidate+":new"), b"accepted")
+        self.assertEqual(git("ls-tree", candidate, "base", str(suppressed)), b"")
+        self.assertEqual(git("show", candidate+":"+str(active)), b"trusted")
+        self.assertIn(b"5" * 40, git("ls-tree", candidate, "opendbc_repo"))
+        self.assertEqual(git("show", candidate+":"+str(speed)), speed.read_bytes()+b"speed-source-selection\n")
+        # Independent replay with git am (no three-way fallback) on the new base.
+        fresh = json.loads((proposal / root / "catalog.json").read_text())
+        for item in fresh["patches"]:
+          files = [root / row["file"] for row in item["versions"]]
+          data = (proposal / files[-1]).read_bytes()
+          if item["id"] != update.ID:
+            self.assertEqual(data.split(b"\ndiff --git ", 1)[1], git("show", dev+":"+str(files[0])).split(b"\ndiff --git ", 1)[1])
+          git("am", "--no-gpg-sign", data=data)
+        git("diff", "--exit-code", candidate, "HEAD", "--", "opendbc_repo", "new", str(speed))
+        git("checkout", "-q", "--detach", latest)
+        suppressed.unlink()
+        git("add", "-u")
+        git("commit", "-qm", "removed reviewed path")
+        git("update-ref", "refs/remotes/origin/upstream", "HEAD")
+        with patch.object(update, "verify_release", return_value={"commit": "5" * 40, "tag": "test"}):
+          with self.assertRaisesRegex(ValueError, "unexpected inherited workflow"):
+            update.prepare(Path("missing-workflow"))
+        git("checkout", "-q", "--detach", latest)
+        active.write_text("unreviewed")
+        git("add", str(active))
+        git("commit", "-qm", "untrusted workflow")
+        git("update-ref", "refs/remotes/origin/upstream", "HEAD")
+        with patch.object(update, "verify_release", return_value={"commit": "5" * 40, "tag": "test"}):
+          with self.assertRaisesRegex(ValueError, "protected operational path"):
+            update.prepare(Path("bad-workflow"))
+        git("checkout", "-q", "--detach", dev)
+        git("update-ref", "refs/remotes/origin/upstream", upstream)
         # Only a dependency refresh through the exact speed patch is reviewed.
         catalog["patches"][2]["versions"][0]["depends_on"] = ["opendbc-integration@1.0.0"]
         (root / "catalog.json").write_text(json.dumps(catalog))

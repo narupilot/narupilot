@@ -97,8 +97,10 @@ jobs:
           fi
 
           export GIT_INDEX_FILE="$RUNNER_TEMP/opendbc-write-index"
-          git read-tree "$EXPECT_DEV"
           root="$RUNNER_TEMP/opendbc-proposal"
+          basis=$(cat "$root/basis")
+          [[ "$basis" =~ ^[0-9a-f]{40}$ && "$(git cat-file -t "$basis")" == tree ]]
+          git read-tree "$basis"
           paths=$(python3 scripts/narupilot/opendbc_update.py --validate-paths "$root")
           while IFS= read -r path; do
             [[ -f "$root/$path" && ! -L "$root/$path" ]]
@@ -113,7 +115,13 @@ jobs:
           export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
           export GIT_AUTHOR_DATE="$(git show -s --format=%aI "$EXPECT_DEV")"
           export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
-          commit=$(printf 'narupilot opendbc-integration@%s\n' "$VERSION" | git -c commit.gpgSign=false commit-tree "$tree" -p "$EXPECT_DEV")
+          git diff --exit-code "$EXPECT_DEV" "$tree" -- .github/workflows narupilot/patches/stable.series narupilot/patches/approvals
+          parents=(-p "$EXPECT_DEV")
+          if ! git merge-base --is-ancestor "$EXPECT_UPSTREAM" "$EXPECT_DEV"; then
+            parents+=(-p "$EXPECT_UPSTREAM")
+          fi
+          commit=$(printf 'narupilot opendbc-integration@%s\n' "$VERSION" | git -c commit.gpgSign=false commit-tree "$tree" "${parents[@]}")
+          [[ "$(git merge-base "$commit" "$EXPECT_UPSTREAM")" == "$EXPECT_UPSTREAM" ]]
           existing=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
           [[ -z "$existing" || "$existing" == "$commit" ]]
           git -c core.hooksPath=/dev/null -c credential.helper='!gh auth git-credential' push origin "$commit:refs/heads/$branch"
