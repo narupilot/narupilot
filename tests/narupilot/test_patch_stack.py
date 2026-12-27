@@ -210,6 +210,29 @@ class PatchStackTests(unittest.TestCase):
     with self.assertRaisesRegex(patch_stack.PatchStackError, r"의존성 검사 실패.*followup@1\.0\.0"):
       patch_stack.verify("dev", self.base, expected, check_dependencies=True)
 
+  def test_dependency_audit_detects_cancelled_executable_bit(self) -> None:
+    # Two independent features cancel each other's accidental chmod. Plain git
+    # am still applies the second change on its own, omitting the mode delta.
+    self.git("checkout", "-q", "--detach", self.dev_expected)
+    catalog = json.loads((self.patch_root / "catalog.json").read_text())
+    for name, mode in (("first", "+x"), ("second", "-x")):
+      self.write(name + ".txt", name + "\n")
+      self.git("add", name + ".txt")
+      self.git("update-index", "--chmod=" + mode, "source.txt")
+      self.git("commit", "-qm", name)
+      expected = self.git("rev-parse", "HEAD").stdout.decode().strip()
+      relfile = self.export_patch(expected, "HEAD^", name)
+      catalog["patches"].append({
+        "id": name,
+        "versions": [self.version("1.0.0", relfile, expected, [], "experimental")],
+      })
+      with (self.patch_root / "dev.series").open("a") as series:
+        series.write(f"{name}@1.0.0\n")
+    (self.patch_root / "catalog.json").write_text(json.dumps(catalog))
+    patch_stack.verify("dev", self.base, expected)
+    with self.assertRaisesRegex(patch_stack.PatchStackError, "second@1.0.0.*파일 모드 불일치.*source.txt"):
+      patch_stack.verify("dev", self.base, expected, check_dependencies=True)
+
   def test_dependency_audit_runs_after_tree_verification(self) -> None:
     self.add_followup([])
     with self.assertRaisesRegex(patch_stack.PatchStackError, "제품 트리와 다릅니다"):

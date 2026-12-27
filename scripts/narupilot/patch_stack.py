@@ -499,6 +499,18 @@ def _audit_dependencies(candidate: Path, base_sha: str, selected: list[tuple[str
   dependencies = {ref: set(entry[2].get("depends_on", [])) for ref, entry in entries.items()}
   verified: set[tuple[str, ...]] = set()
 
+  def changed_modes(commit: str) -> dict[bytes, tuple[bytes, bytes]]:
+    # git am can succeed with a warning when a mode change is already present.
+    raw = git("diff-tree", "--no-commit-id", "--no-renames", "-r", "--raw", "-z", commit, cwd=candidate).stdout
+    fields = raw.split(b"\0")[:-1]
+    modes = {}
+    for metadata, path in zip(fields[::2], fields[1::2], strict=True):
+      before, after = metadata[1:].split()[:2]
+      modes[path] = (before, after)
+    return modes
+
+  canonical_modes = {ref: changed_modes(commit) for ref, commit in zip(refs, commits, strict=True)}
+
   def replay(wanted: set[str], reason: str) -> None:
     ordered = tuple(ref for ref in refs if ref in wanted)
     if ordered in verified:
@@ -516,6 +528,11 @@ def _audit_dependencies(candidate: Path, base_sha: str, selected: list[tuple[str
         git("am", "--abort", cwd=candidate, check=False)
         detail = (result.stderr + result.stdout).decode("utf-8", "replace").strip()
         raise PatchStackError(f"의존성 검사 실패 ({reason}): 실패 패치 {ref}: {detail}")
+      modes = changed_modes("HEAD")
+      if modes != canonical_modes[ref]:
+        expected = canonical_modes[ref]
+        paths = sorted(os.fsdecode(p) for p in modes.keys() | expected.keys() if modes.get(p) != expected.get(p))
+        raise PatchStackError(f"의존성 검사 실패 ({reason}): {ref} 변경 경로 또는 파일 모드 불일치: {', '.join(paths)}")
     verified.add(ordered)
 
   for target in refs:

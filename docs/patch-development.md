@@ -85,7 +85,10 @@ git -C "$PRODUCT_TREE" switch -c codex/PATCH_ID-product-change
 git -C "$PRODUCT_TREE" add <변경한-제품-파일> <변경한-테스트-파일>
 git -C "$PRODUCT_TREE" commit -m "설명하는 짧은 제목"
 PATCH_SOURCE_COMMIT=$(git -C "$PRODUCT_TREE" rev-parse HEAD)
+git -C "$PRODUCT_TREE" diff --check "$PATCH_SOURCE_COMMIT^" "$PATCH_SOURCE_COMMIT"
 ```
+
+원본 커밋에서 공백 오류를 먼저 확인합니다. `format-patch`가 빈 문맥 줄에 넣는 공백도 패치의 일부이므로 아래 stage 검사에서는 생성한 패치 파일을 제외합니다. 패치 파일 자체는 해시와 정규 재생으로 확인하며 공백을 일괄 삭제하지 않습니다.
 
 PR 작업 디렉터리에서 새 패치 파일을 만든 뒤 해시를 계산합니다.
 
@@ -186,7 +189,7 @@ git worktree remove "$PRODUCT_CANDIDATE"
 git status --short
 # 출력된 의도된 제품 트리 경로와 패치 등록 파일만 선택해 stage합니다.
 git add <생성된-제품-경로> <패치-artifact와-catalog-series-경로>
-git diff --cached --check
+git diff --cached --check -- . ':(exclude,glob)narupilot/patches/versions/*/*.patch'
 git commit -m "feat: integrate <PATCH_ID> patch tree"
 ```
 
@@ -212,7 +215,7 @@ BASE=$(git merge-base HEAD origin/upstream)
   --channel dev --base "$BASE" --expected HEAD --check-dependencies
 ```
 
-검증기는 전체 재생과 제품 트리 비교를 먼저 끝냅니다. 이어 임시 저장소에서 각 패치와 그 패치가 요구하는 모든 선행 버전만 순서대로 재생합니다. 해당 패치와 이를 직·간접으로 요구하는 패치를 모두 뺀 나머지도 재생합니다. 운영 문서 이관 예외와 채널별 승인 검사는 그대로 적용합니다.
+검증기는 전체 재생과 제품 트리 비교를 먼저 끝냅니다. 이어 임시 저장소에서 각 패치와 그 패치가 요구하는 모든 선행 버전만 순서대로 재생합니다. 해당 패치와 이를 직·간접으로 요구하는 패치를 모두 뺀 나머지도 재생합니다. 각 조합에서 같은 패치가 수정한 경로와 변경 전후 파일 모드가 전체 재생과 일치해야 합니다. 서로 다른 기능에서 실행 비트를 바꿨다가 되돌리는 경우도 확인합니다. 운영 문서 이관 예외와 채널별 승인 검사는 그대로 적용합니다.
 
 첫 실패에서 누락된 선행 버전인지, 주변 줄에 다른 기능이 우연히 끼어들었는지 확인합니다. 실제 선행 기능은 `depends_on`에 정확한 버전으로 명시합니다. 우연한 문맥 충돌은 새 버전에서 공통 문맥을 사용하도록 수정합니다. 같은 파일을 제공하는 두 버전 조합을 함께 선택하지 않습니다. 공통 모듈을 옮길 때는 공급 패치와 소비 패치를 함께 전환하고 이전 시리즈로도 복원 시험을 합니다.
 
@@ -227,7 +230,7 @@ PATCH_FILE="narupilot/patches/versions/PATCH_ID/VERSION.patch"
 git status --short
 # 깨끗한 PR worktree에서 검토한 변경만 포함되는지 확인한 뒤 실행합니다.
 git add -A
-git diff --cached --check
+git diff --cached --check -- . ':(exclude,glob)narupilot/patches/versions/*/*.patch'
 git diff --cached --stat
 git commit -m "patch: add PATCH_ID@VERSION"
 ```
