@@ -16,7 +16,7 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
   def setup_method(self):
     self.saved_params = []
     self.capabilities_patch = patch.object(sunnylinkd, "generate_capabilities", return_value={
-      "hyundai_steering_angle_source_available": True,
+      "hyundai_steering_angle_source_available": True, "narupilot_mirror_available": True,
       "jetlink_available": True, "brand": "hyundai", "torque_allowed": True,
     })
     self.capabilities_patch.start()
@@ -166,6 +166,31 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
         assert writes[0].args == ("JetlinkLink", int(raw))
         assert writes[0].kwargs == {"block": True}
 
+  def test_mirror_virtual_setting(self):
+    for raw, available, expected in ((b"1", True, True), (b"0", True, True),
+                                     (b"2", True, False), (b"1", False, False)):
+      device = MagicMock()
+      device.get.side_effect = lambda name, **_: {"IsOffroad": True, "IsEngaged": False}.get(name)
+      device.get_bool.return_value = False
+      with (patch.object(sunnylinkd, "params", device),
+            patch.object(sunnylinkd.mirror_sunnylink, "available", return_value=available),
+            patch.object(sunnylinkd.mirror_sunnylink, "set_enabled") as setter):
+        sunnylinkd.saveParams({"NarupilotMirrorEnabled": base64.b64encode(raw).decode()})
+      assert setter.called == expected
+      if expected:
+        setter.assert_called_once_with(raw == b"1")
+
+  def test_mirror_is_read_through_service(self):
+    device = MagicMock()
+    device.all_keys.return_value = [b"Jetlink_BigModel", b"GithubSshKeys"]
+    with (patch.object(sunnylinkd, "Params", return_value=device),
+          patch.object(sunnylinkd.mirror_sunnylink, "available", return_value=True),
+          patch.object(sunnylinkd.mirror_sunnylink, "read_enabled", return_value=False)):
+      assert sunnylinkd.getParamsAllKeys() == ["NarupilotMirrorEnabled"]
+      result = sunnylinkd.getParams(["NarupilotMirrorEnabled", "Jetlink_BigModel", "GithubSshKeys"])
+      assert result["NarupilotMirrorEnabled"] == "MA=="
+      assert "Jetlink_BigModel" not in result and "GithubSshKeys" not in result
+
   def test_delay_values_are_validated(self):
     device = MagicMock()
     device.get.side_effect = lambda name, **_: {"LagdToggle": False, "ShowAdvancedControls": True}.get(name)
@@ -201,6 +226,16 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
       with patch.object(sunnylinkd, "params", device):
         sunnylinkd.saveParams({"RecordFront": "MA=="})
       device.put_bool.assert_not_called()
+
+  def test_mirror_optional_and_bounded_decoding(self):
+    device = MagicMock()
+    device.all_keys.return_value = []
+    with (patch.object(sunnylinkd, "Params", return_value=device),
+          patch.object(sunnylinkd, "mirror_sunnylink", None)):
+      assert "NarupilotMirrorEnabled" not in sunnylinkd.getParamsAllKeys()
+      sunnylinkd.saveParams({"NarupilotMirrorEnabled": "MQ=="})
+    with self.assertRaises(ValueError):
+      sunnylinkd.decode_setting(base64.b64encode(gzip.compress(b"x" * 5000)).decode(), True)
 
   def test_toggleLogUpload_survives_session_process(self):
     sunnylinkd.DISALLOW_LOG_UPLOAD.clear()
