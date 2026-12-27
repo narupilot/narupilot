@@ -231,7 +231,8 @@ class TestMirrorSender(unittest.TestCase):
         clock.return_value = clock_ns.return_value / 1e9
         dispatcher.dispatch_once()
       self.assertEqual(sessions.call_count, 4)
-      frames = [EncodedEnvelope.decode(call.args[0]) for call in publisher.publish.call_args_list]
+      self.assertEqual(Counter(call.args[0] for call in coordinator.read.call_args_list), {"ui": 20, "wide": 5, "narrow": 5, "driver": 5})
+      frames = [EncodedEnvelope.decode(call.args[0].encode()) for call in publisher.publish.call_args_list]
       self.assertEqual(Counter((f.feed_id, f.profile, f.driver_grant_epoch) for f in frames), {
         ("ui", PRIMARY, 0): 20, ("wide", SECONDARY, 0): 5, ("narrow", SECONDARY, 0): 5, ("driver", SECONDARY, 42): 5,
       })

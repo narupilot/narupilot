@@ -65,7 +65,7 @@ class EncodedEnvelope:
                              CLOCKS[self.clock_domain], 0, flags, self.sequence,
                              self.captured_at_ns, len(self.config), len(self.payload), len(epoch))
         grant_bytes = DRIVER_GRANT.pack(grant) if grant else b""
-        return header + grant_bytes + epoch + self.config + self.payload
+        return b"".join((header, grant_bytes, epoch, self.config, self.payload))
 
     @classmethod
     def decode(cls, record: bytes) -> "EncodedEnvelope":
