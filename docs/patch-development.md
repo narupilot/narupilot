@@ -201,6 +201,23 @@ git commit -m "feat: integrate <PATCH_ID> patch tree"
 
 PR의 dev-source Linux CI가 `narupilot-dev-ci.yml`에 선언된 lint, Linux build, 통합·안전 회귀 및 fixture 검증을 정확한 PR head SHA에서 실행합니다. 로컬 환경에서 실행할 수 없는 Linux 전용 명령을 성공했다고 표시하지 않습니다. 주행·안전 동작 변경 PR에는 차량·안전 회귀 결과와 아직 수행하지 않은 시험을 구분해 적습니다. Dev와 Stable의 요구사항은 [채널별 차량 검증 기준](upstream-policy.md#채널별-차량-검증-기준)을 따릅니다. 배포 provenance는 `device_validation_status: not_performed`를 기록합니다. 채널별 조건을 충족해 설치 ref가 갱신되더라도, 이는 comma four 실기기 설치·업데이트·롤백 시험 완료를 뜻하지 않습니다.
 
+### 의존성 감사와 기능 제거 연습
+
+현재 통합된 Dev 커밋을 감사할 때는 Dev Linux CI와 같은 공통 조상을 사용합니다. 시리즈와 등록 파일을 커밋한 뒤 깨끗한 작업 트리에서 실행합니다.
+
+```sh
+git fetch origin upstream dev-source main-source
+BASE=$(git merge-base HEAD origin/upstream)
+.venv/bin/python scripts/narupilot/patch_stack.py verify \
+  --channel dev --base "$BASE" --expected HEAD --check-dependencies
+```
+
+검증기는 전체 재생과 제품 트리 비교를 먼저 끝냅니다. 이어 임시 저장소에서 각 패치와 그 패치가 요구하는 모든 선행 버전만 순서대로 재생합니다. 해당 패치와 이를 직·간접으로 요구하는 패치를 모두 뺀 나머지도 재생합니다. 운영 문서 이관 예외와 채널별 승인 검사는 그대로 적용합니다.
+
+첫 실패에서 누락된 선행 버전인지, 주변 줄에 다른 기능이 우연히 끼어들었는지 확인합니다. 실제 선행 기능은 `depends_on`에 정확한 버전으로 명시합니다. 우연한 문맥 충돌은 새 버전에서 공통 문맥을 사용하도록 수정합니다. 같은 파일을 제공하는 두 버전 조합을 함께 선택하지 않습니다. 공통 모듈을 옮길 때는 공급 패치와 소비 패치를 함께 전환하고 이전 시리즈로도 복원 시험을 합니다.
+
+독립 재생 성공은 해당 기능의 런타임 시험을 대신하지 않습니다. 공통 조상과 최신 `origin/upstream`이 다르면 이 결과는 현재 통합본에만 유효합니다. 최신 기준선은 별도 후보에서 동일한 시리즈 전체를 재생하고 검증합니다. 충돌한 패치를 건너뛰거나 기준선을 임의로 변경하지 않습니다.
+
 ## PR 제출과 자동 검증 확인
 
 패치, 카탈로그, `dev.series`, 해당 테스트와 필요한 개발 문서를 커밋해 `dev-source` 대상 PR을 엽니다. `main-source`를 대상으로 개발 PR을 만들거나 `dev-source` 전체를 main-source에 병합하지 않습니다.
@@ -228,18 +245,19 @@ GitHub에서 draft PR의 base를 `dev-source`로 선택합니다. PR 본문에�
 
 문서 명세는 현재 브랜치 카탈로그의 모든 patch ID와 버전을 빠짐없이 포함해야 합니다. README는 main-source와 dev-source 카탈로그의 ID 합집합으로 행을 만들고, stable 열은 main-source의 `stable.series`, dev 열은 dev-source의 `dev.series`를 각각 읽습니다. 작업 브랜치에 상대 채널 전용 패치 명세가 없으면 해당 채널 브랜치의 상세 명세 링크를 사용합니다. 안정 승인, 채널 선택 및 실제 공개 릴리스는 서로 다른 상태이므로 문서에 합쳐 표시하지 않습니다.
 
-새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. README의 두 버전 열은 PR 대상 브랜치와 반대 채널의 실제 기준 브랜치에서 읽습니다. 원격 기준을 먼저 가져온 뒤 대상별 명령을 실행합니다.
+새 패치 등록·버전 갱신 또는 stable 편입 PR에서는 상세 명세를 함께 작성하고 README 목록을 다시 생성합니다. README의 두 버전 열은 PR 대상 브랜치와 반대 채널의 실제 기준 브랜치에서 읽습니다. 원격 기준을 먼저 가져온 뒤 대상별 명령만 실행합니다. 목록을 커밋하기 전에는 현재 채널의 참조를 생략하여 작업 트리에서 읽고 상대 채널만 원격 참조로 고정합니다. 첫 표는 Stable 선택 순서 뒤에 Dev 전용 ID를 적용 순서로 붙입니다. 두 채널에서 모두 선택하지 않은 제품 ID는 이전 이력으로 접어 둡니다. 채널 변경 후 상대 브랜치에서도 병합된 참조를 가져와 새 목록을 생성하고 검증합니다.
 
 ```sh
 git fetch origin main-source dev-source
-# PR 대상이 main일 때
-.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref HEAD --dev-ref origin/dev-source
-.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref HEAD --dev-ref origin/dev-source
+# main-source 대상 PR에서 목록을 커밋하기 전에 실행
+.venv/bin/python scripts/narupilot/patch_docs.py render --dev-ref origin/dev-source
+.venv/bin/python scripts/narupilot/patch_docs.py validate --dev-ref origin/dev-source
 
-# PR 대상이 dev일 때
-.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main-source --dev-ref HEAD
-.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main-source --dev-ref HEAD
+# dev-source 대상 PR에서 목록을 커밋하기 전에 실행
+.venv/bin/python scripts/narupilot/patch_docs.py render --stable-ref origin/main-source
+.venv/bin/python scripts/narupilot/patch_docs.py validate --stable-ref origin/main-source
 
+# 변경 파일을 커밋한 뒤 해당 PR의 명령만 사용합니다.
 # main-source 대상 PR
 NARUPILOT_STABLE_REF=HEAD NARUPILOT_DEV_REF=origin/dev-source .venv/bin/python -m unittest tests.narupilot.test_patch_docs -v
 # dev-source 대상 PR
