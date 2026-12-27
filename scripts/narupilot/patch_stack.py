@@ -486,7 +486,53 @@ def sanitize_worktree(path: Path, suppressed: Sequence[dict[str, str]] | None = 
     )
 
 
-def verify(channel: str, base: str, expected: str) -> None:
+def _audit_dependencies(candidate: Path, base_sha: str, selected: list[tuple[str, str, dict[str, Any], Path]]) -> None:
+  """Replay dependency subsets in the disposable repository after full verification."""
+  refs = [f"{patch_id}@{version}" for patch_id, version, _, _ in selected]
+  # The canonical replay already established every prefix. Reuse those commits
+  # to avoid replaying an unchanged prefix for each audit.
+  commits = git("rev-list", "--reverse", f"{base_sha}..HEAD", cwd=candidate).stdout.decode("ascii").splitlines()
+  if len(commits) != len(refs):
+    raise PatchStackError("의존성 검사: 정규 재생 커밋 수가 패치 수와 다릅니다")
+  prefixes = [base_sha, *commits]
+  entries = dict(zip(refs, selected, strict=True))
+  dependencies = {ref: set(entry[2].get("depends_on", [])) for ref, entry in entries.items()}
+  verified: set[tuple[str, ...]] = set()
+
+  def replay(wanted: set[str], reason: str) -> None:
+    ordered = tuple(ref for ref in refs if ref in wanted)
+    if ordered in verified:
+      return
+    prefix = 0
+    while prefix < len(ordered) and ordered[prefix] == refs[prefix]:
+      prefix += 1
+    if prefix == len(ordered):
+      return
+    git("reset", "--hard", "--quiet", prefixes[prefix], cwd=candidate)
+    for ref in ordered[prefix:]:
+      patch = entries[ref][3]
+      result = git("am", "--no-gpg-sign", str(patch), cwd=candidate, check=False)
+      if result.returncode:
+        git("am", "--abort", cwd=candidate, check=False)
+        detail = (result.stderr + result.stdout).decode("utf-8", "replace").strip()
+        raise PatchStackError(f"의존성 검사 실패 ({reason}): 실패 패치 {ref}: {detail}")
+    verified.add(ordered)
+
+  for target in refs:
+    required = {target}
+    for ref in reversed(refs):
+      if ref in required:
+        required.update(dependencies[ref])
+    replay(required, f"{target} 및 선언된 선행 패치")
+
+    removed = {target}
+    for ref in refs:
+      if dependencies[ref] & removed:
+        removed.add(ref)
+    replay(set(refs) - removed, f"{target} 및 종속 패치 제거")
+
+
+def verify(channel: str, base: str, expected: str, *, check_dependencies: bool = False) -> None:
   patterns = _read_patterns()
   suppressed = _read_suppressed_workflows()
   entries = _entries(_read_json(CATALOG))
@@ -508,6 +554,7 @@ def verify(channel: str, base: str, expected: str) -> None:
         detail = result.stderr.decode("utf-8", "replace").strip()
         git("-C", str(candidate), "am", "--abort", check=False)
         raise PatchStackError(f"패치 적용 충돌/실패: {ref}: {detail}")
+    replay_head = git("rev-parse", "HEAD", cwd=candidate).stdout.decode("ascii").strip() if check_dependencies else None
     sanitize_worktree(candidate, suppressed)
     actual_tree = _filtered_tree("HEAD", patterns, suppressed_paths, cwd=candidate)
     if actual_tree != expected_tree:
@@ -525,6 +572,9 @@ def verify(channel: str, base: str, expected: str) -> None:
         f"패치 재생 결과가 예상 제품 트리와 다릅니다 (channel={channel}, base={base_sha}, expected={expected_sha}): "
         + "; ".join(details)
       )
+    if replay_head is not None:
+      git("reset", "--hard", "--quiet", replay_head, cwd=candidate)
+      _audit_dependencies(candidate, base_sha, selected)
 
 
 def validate(channel: str) -> list[str]:
@@ -546,6 +596,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   check.add_argument("--channel", choices=sorted(CHANNEL_SERIES), required=True)
   check.add_argument("--base", required=True, help="패치를 적용할 upstream 커밋 SHA 또는 ref")
   check.add_argument("--expected", required=True, help="비교할 통합 결과 커밋 SHA 또는 ref")
+  check.add_argument("--check-dependencies", action="store_true", help="전체 검증 후 선언된 의존성과 패치 제거 재생도 검사")
   args = parser.parse_args(argv)
   try:
     if args.command == "list":
@@ -557,8 +608,10 @@ def main(argv: Sequence[str] | None = None) -> int:
       sanitize_worktree(args.root, suppressed)
       print("patch-stack: reviewed inherited workflows removed from candidate worktree")
     else:
-      verify(args.channel, args.base, args.expected)
+      verify(args.channel, args.base, args.expected, check_dependencies=args.check_dependencies)
       print(f"patch-stack: 통과: {args.channel} {args.expected} 제품 트리가 고정 패치 재생 결과와 일치합니다")
+      if args.check_dependencies:
+        print("patch-stack: 선언한 의존성만 포함한 재생과 각 패치 및 종속 패치 제거 후 재생을 확인했습니다")
   except PatchStackError as exc:
     print(f"patch-stack: 실패: {exc}", file=sys.stderr)
     return 1
