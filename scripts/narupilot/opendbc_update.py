@@ -16,7 +16,7 @@ HASH = re.compile(r"[0-9a-f]{64}\Z")
 TAG = re.compile(r"narupilot-dev-[0-9a-f]{64}\Z")
 KEYS = ("channel", "source", "base", "parent_source", "patchset", "tree")
 # Only reviewed dependency families may be regenerated automatically.
-DEPENDENTS = {"speed-source-selection", "hyundai-lead-display", "maneuver-linked-turn-signals"}
+DEPENDENTS = {"speed-source-selection", "hyundai-lead-display", "maneuver-linked-turn-signals", "hyundai-cruise-engagement"}
 
 
 def require(condition, message):
@@ -165,6 +165,9 @@ def prepare(out):
         target = new
       elif changed:
         require(id_ in DEPENDENTS, f"unreviewed dependent: {id_}")
+        if id_ == "hyundai-cruise-engagement":
+          require(len(deps) == 1 and deps[0].startswith("speed-source-selection@"),
+                  "cruise dependency must be speed-source-selection only")
         require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", ver), "invalid dependent version")
         target = ver.rsplit(".", 1)[0] + "." + str(int(ver.rsplit(".", 1)[1]) + 1)
         require((id_, target) not in versions, "dependent version already exists")

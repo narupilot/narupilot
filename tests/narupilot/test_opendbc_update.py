@@ -70,7 +70,8 @@ class UpdateTests(unittest.TestCase):
         Path("README.md").write_text("| `opendbc-integration` | detail | summary | — | [1.0.0](docs/patches/opendbc-integration.md#version-1-0-0) |\n")
         # Exercise both direct and transitive dependencies with real format-patches.
         previous = "opendbc-integration@1.0.0"
-        for id_, version in (("speed-source-selection", "1.1.0"), ("hyundai-lead-display", "1.0.2"),
+        for id_, version in (("speed-source-selection", "1.1.0"), ("hyundai-cruise-engagement", "1.0.0"),
+                             ("hyundai-lead-display", "1.0.2"),
                              ("maneuver-linked-turn-signals", "1.0.2")):
           Path(id_).write_text(id_ + "\n")
           git("add", id_)
@@ -88,7 +89,7 @@ class UpdateTests(unittest.TestCase):
           (doc.parent / f"{id_}.md").write_text("Original documentation\n")
           with Path("README.md").open("a") as f:
             f.write(f"| `{id_}` | detail | summary | — | [{version}](docs/patches/{id_}.md#version-{version.replace('.', '-')}) |\n")
-          previous = f"{id_}@{version}"
+          previous = f"{id_}@{version}" if id_ == "speed-source-selection" else "opendbc-integration@1.0.0"
         (root / "catalog.json").write_text(json.dumps(catalog))
         git("add", "narupilot", "docs", "README.md")
         git("commit", "-qm", "source")
@@ -102,12 +103,14 @@ class UpdateTests(unittest.TestCase):
         patch_bytes = (out / "versions/opendbc-integration/1.0.1.patch").read_bytes()
         self.assertIn(b"-Subproject commit " + b"1" * 40, patch_bytes)
         self.assertIn(b"+Subproject commit " + b"3" * 40, patch_bytes)
-        self.assertEqual((out / "dev.series").read_text(),
-                         "opendbc-integration@1.0.1\nspeed-source-selection@1.1.1\n"
-                         "hyundai-lead-display@1.0.3\nmaneuver-linked-turn-signals@1.0.3\n")
+        self.assertEqual((out / "dev.series").read_text().splitlines(), [
+          "opendbc-integration@1.0.1", "speed-source-selection@1.1.1", "hyundai-cruise-engagement@1.0.1",
+          "hyundai-lead-display@1.0.3", "maneuver-linked-turn-signals@1.0.3",
+        ])
         paths = update.validated_paths(Path("out"))
-        self.assertEqual(len(paths), 11)
+        self.assertEqual(len(paths), 13)
         updated = json.loads((out / "catalog.json").read_text())["patches"]
+        self.assertEqual(updated[2]["versions"][-1]["depends_on"], ["speed-source-selection@1.1.1"])
         for entry in updated[1:]:
           old, new = entry["versions"]
           before = (root / old["file"]).read_bytes().split(b"\ndiff --git ", 1)[1]
@@ -120,6 +123,16 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(new["sha256"], update.digest(patch_bytes))
         self.assertEqual(new["approval"]["status"], "experimental")
         self.assertEqual((root / "versions/opendbc-integration/1.0.0.patch").read_bytes(), original)
+        # Only a dependency refresh through the exact speed patch is reviewed.
+        catalog["patches"][2]["versions"][0]["depends_on"] = ["opendbc-integration@1.0.0"]
+        (root / "catalog.json").write_text(json.dumps(catalog))
+        git("add", "narupilot")
+        git("commit", "-qm", "unexpected cruise dependency")
+        git("update-ref", "refs/remotes/origin/dev-source", "HEAD")
+        with patch.object(update, "verify_release", return_value={"commit": "3" * 40, "tag": "test"}):
+          with self.assertRaisesRegex(ValueError, "cruise dependency"):
+            update.prepare(Path("invalid"))
+        self.assertFalse(Path("invalid").exists())
       finally:
         os.chdir(old_cwd)
 
