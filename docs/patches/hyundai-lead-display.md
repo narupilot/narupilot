@@ -319,3 +319,28 @@ python -m openpilot.tools.replay.hyundai_lead_display --bus 1 /path/to/segments/
 - [`1.0.6.patch`](../../narupilot/patches/versions/hyundai-lead-display/1.0.6.patch)
 - SHA-256 `1befeec8ecaf012c8d8b9e1351ca1dd6aea3e33e5c2acc95150f1eb44968dd26`
 - 원본 커밋 `0b19f91e423f02458020bf93ef974e0874360588`
+
+<a id="version-1-0-7"></a>
+## 버전 1.0.7
+
+### 변경 사항
+
+새 opendbc의 ccNC 0x162 시험 호출에 인터셉터·선행차 데이터·가림 슬롯 인자를 전달합니다. 일반 ccNC의 기존 거리와 횡좌표, 인터셉터의 부호 있는 횡좌표와 가림 슬롯 처리를 함께 확인합니다. 표시 연구 코드와 차량 송신 경로에는 변경이 없습니다.
+
+### 의존성
+
+`opendbc-integration@1.0.6`
+
+### 안전 영향
+
+기존 제어·운전자 감시 정책 및 설정 권한 제한을 유지합니다.
+
+### 검증 결과
+
+일반 및 인터셉터 ccNC 프레임의 회귀 시험을 통과했습니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.7.patch`](../../narupilot/patches/versions/hyundai-lead-display/1.0.7.patch)
+- SHA-256 `ac3599a014053f5b7471823cedadf8aecab3ead2766dafd1455cbf14ee7648ef`
+- 원본 커밋 `d6f7ce4d37a055e8eeffefeda6c24794a5e91c64`

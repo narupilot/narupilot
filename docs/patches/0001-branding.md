@@ -84,3 +84,28 @@ Comma Four에서 사용자가 직접 보는 제품명을 `narupilot`으로 표�
 - [`1.1.0.patch`](../../narupilot/patches/versions/0001-branding/1.1.0.patch)
 - SHA-256: `357b0c095b83adc4bba7fd710e42b7d91552d096a3883292631c53727119f8ce`
 - 원본 커밋: `f3af9cb94ec6a2423d987bedfc969197ed5b8bc1`
+
+<a id="version-1-1-1"></a>
+## 버전 1.1.1
+
+### 변경 사항
+
+새 Bluetooth 상태 아이콘과 기존 Mici 제품명이 함께 유지되도록 홈 화면 패치의 문맥을 갱신합니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+기존 제어·운전자 감시 정책 및 설정 권한 제한을 유지합니다.
+
+### 검증 결과
+
+승인 원본과 기존 Dev의 변경 경로를 대조합니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.1.1.patch`](../../narupilot/patches/versions/0001-branding/1.1.1.patch)
+- SHA-256 `19b5199ba41ee12060b27a610b7532700e7c8b88c763ef07dd415494db85eddb`
+- 원본 커밋 `21f2f0b9853c3745c0d8c03f443603a9e09255bc`

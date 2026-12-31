@@ -10,9 +10,16 @@ class TestMiciSettingsSP(unittest.TestCase):
     device_panel = Mock(name="device_panel")
     network_panel = Mock(name="network_panel")
 
+    bluetooth_btn = Mock(name="bluetooth")
+    bluetooth_btn.set_click_callback.side_effect = lambda callback: setattr(bluetooth_btn, "click_callback", callback)
+
+    items = []
+
     def init_base(layout):
       layout._scroller = Mock()
+      layout._scroller.add_widget.side_effect = items.append
       layout._scroller._items = buttons.copy()
+      layout._network_button = buttons[2]
       layout._device_button = buttons[3]
       layout._device_panel = device_panel
       for button, panel in ((buttons[2], network_panel), (buttons[3], device_panel)):
@@ -22,13 +29,16 @@ class TestMiciSettingsSP(unittest.TestCase):
     with (patch.object(settings_sp.OP.SettingsLayout, "__init__", init_base),
           patch.object(settings_sp.gui_app, "texture", return_value=Mock()),
           patch.object(settings_sp.gui_app, "push_widget") as push_widget,
-          patch.object(settings_sp, "SettingsBigButton"),
+          patch.object(settings_sp, "SettingsBigButton", side_effect=[Mock(name="models"), bluetooth_btn, Mock(name="maps")]),
+          patch.object(settings_sp, "BluetoothLayoutMici") as bluetooth_panel,
           patch.object(settings_sp, "SunnylinkBigButton"),
           patch.object(settings_sp, "BigCircleButton"),
           patch.object(settings_sp, "SunnylinkLayoutMici"),
           patch.object(settings_sp, "ModelsLayoutMici")):
       settings_sp.SettingsLayoutSP()
-      for button in (buttons[2], buttons[3]):
+      self.assertEqual(items[items.index(buttons[2]) + 1], bluetooth_btn)
+      self.assertLess(items.index(buttons[1]), items.index(buttons[2]))
+      for button in (buttons[2], bluetooth_btn, buttons[3]):
         button.set_click_callback.assert_called_once()
         button.click_callback()
-      push_widget.assert_has_calls([call(network_panel), call(device_panel)])
+      push_widget.assert_has_calls([call(network_panel), call(bluetooth_panel.return_value), call(device_panel)])

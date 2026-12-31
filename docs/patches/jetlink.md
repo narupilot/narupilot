@@ -422,3 +422,78 @@ Vehicle·조향각 의존 버전을 갱신합니다. `params_keys.h`에 패치�
 - [`1.1.9.patch`](../../narupilot/patches/versions/jetlink/1.1.9.patch)
 - SHA-256 `7034250e0993773d86413915ab9715fb6c89746b0024e03871b49a43d8967c74`
 - 원본 커밋 `93fca52690abbb3f1201b6c726cd1c3413e4400b`
+
+<a id="version-1-1-11"></a>
+## 버전 1.1.11
+
+### 변경 사항
+
+로컬 전용 설정 보호와 기존 JetLink 공개 키 제한을 함께 적용합니다. 패치 문맥에서 운전자 위치 설정 의존성을 제거했습니다. 기존 SDK, 어댑터 및 통합 모델 소비자 바이트는 유지합니다. 1.1.10은 독립 재생에 실패한 미배포 검토본입니다.
+
+### 의존성
+
+`vehicle-ui@1.4.2`, `steering-angle-source@1.3.14`
+
+### 안전 영향
+
+기존 제어·운전자 감시 정책 및 설정 권한 제한을 유지합니다.
+
+### 검증 결과
+
+승인 원본과 기존 Dev의 변경 경로를 대조합니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.1.11.patch`](../../narupilot/patches/versions/jetlink/1.1.11.patch)
+- SHA-256 `7ed3c734954eb9063ca41fa2ef30b203c5d9e1296c503df9e8717d75eed27e19`
+- 원본 커밋 `1e1ee9cda9528e7a49ef408fd931a918c0391b18`
+
+<a id="version-1-1-12"></a>
+## 버전 1.1.12
+
+### 변경 사항
+
+제품 diff를 그대로 유지하고 `jetlink@1.1.11`의 선행 버전만 갱신합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.3`, `steering-angle-source@1.3.15`
+
+### 안전 영향
+
+제어·운전자 감시·설정 권한에 변경이 없습니다.
+
+### 검증 결과
+
+직전 패치 본문이 바이트 단위로 동일합니다. 전체 패치 재생과 통합 검사 결과는 [본체 Dev PR](https://github.com/narupilot/narupilot/pull/243)에 기록합니다. 실기기 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.1.12.patch`](../../narupilot/patches/versions/jetlink/1.1.12.patch)
+- SHA-256 `597b96d3bf0f089362bb9de125001fb2de55d61b8989ca3f7a1f1f708992568b`
+- 원본 커밋 `0c4a6cba163071bcf220ec9d1f3bac04cf2d3771`
+
+<a id="version-1-1-13"></a>
+## 버전 1.1.13
+
+### 변경 사항
+
+제품 diff를 그대로 유지하고 `jetlink@1.1.12`의 선행 버전만 갱신합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.4`, `steering-angle-source@1.3.16`
+
+### 안전 영향
+
+제어·운전자 감시·설정 권한에 변경이 없습니다.
+
+### 검증 결과
+
+직전 패치 본문이 바이트 단위로 동일합니다. 전체 패치 재생과 통합 검사 결과는 [본체 Dev PR](https://github.com/narupilot/narupilot/pull/243)에 기록합니다. 실기기 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.1.13.patch`](../../narupilot/patches/versions/jetlink/1.1.13.patch)
+- SHA-256 `2bac18acfa372baa91b184afcab56582b5987c223fa5b57ce73b83575d1cb4a0`
+- 원본 커밋 `fac72b3c619e29cdf92042c0976dfc92988386ef`
