@@ -1756,6 +1756,24 @@
               ]
             },
             {
+              "key": "NarupilotMirrorEnabled",
+              "widget": "toggle",
+              "title": "NaruPilot Mirror",
+              "description": "Enable or disable the existing paired-device mirror service. Pairing and device permissions must be managed on the device.",
+              "visibility": [
+                {
+                  "type": "capability",
+                  "field": "narupilot_mirror_available",
+                  "equals": true
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "offroad_only"
+                }
+              ]
+            },
+            {
               "key": "QuietMode",
               "widget": "toggle",
               "title": "Quiet Mode"
