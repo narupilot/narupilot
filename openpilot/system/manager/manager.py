@@ -76,6 +76,7 @@ def manager_init() -> None:
   params.put("GitBranch", build_metadata.channel, block=True)
   params.put("GitRemote", build_metadata.openpilot.git_origin, block=True)
   params.put_bool("IsDevelopmentBranch", build_metadata.development_channel, block=True)
+  params.put_bool("IsNarupilotStable", build_metadata.narupilot_stable_channel, block=True)
   params.put_bool("IsTestedBranch", build_metadata.tested_channel, block=True)
   params.put_bool("IsReleaseBranch", build_metadata.release_channel, block=True)
   params.put_bool("IsReleaseSpBranch", build_metadata.release_sp_channel, block=True)
