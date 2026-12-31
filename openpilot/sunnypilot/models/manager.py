@@ -447,7 +447,13 @@ class ModelManagerSP:
       model_to_download, source = resolved
       self._download_ref = ref_to_download
       try:
-        self.download(model_to_download, Paths.model_root(), source)
+        if source == "chestnut" and not model_to_download.models:
+          # The SDK's entries have no native artifacts. A mode change must never
+          # turn a queued Jetlink pick into an empty native download.
+          if self.model_fetcher.jetlink_enabled() and self.model_fetcher.lists_jetlink_big_models():
+            self.params.put("Jetlink_BigModel", {"ref": model_to_download.ref, "displayName": model_to_download.displayName}, block=True)
+        else:
+          self.download(model_to_download, Paths.model_root(), source)
       except DownloadCancelled:
         self.selected_bundle = None
       except Exception as e:
@@ -456,6 +462,39 @@ class ModelManagerSP:
         self.selected_bundle = None
       finally:
         self._release_download_ref()
+
+  def _preserve_jetlink_big_selection(self) -> dict[str, list[custom.ModelManagerSP.ModelBundle]]:
+    """Reconcile Jetlink's independent pick and preserve native chestnut picks."""
+    validation_bundles = dict(self.source_models)
+    if not self.model_fetcher.jetlink_enabled() or not self.model_fetcher.lists_jetlink_big_models():
+      return validation_bundles
+
+    # The native sunny/chestnut selection survives while Jetlink is enabled,
+    # even though its catalog is currently displayed in the big-model picker.
+    native_bundle = get_selected_bundle(self.params, "chestnut")
+    if native_bundle is not None:
+      validation_bundles["chestnut"] = [bundle for bundle in validation_bundles.get("chestnut", [])
+                                         if bundle.ref != native_bundle.ref] + [native_bundle]
+
+    raw = self.params.get("Jetlink_BigModel")
+    old_ref = raw.get("ref") if isinstance(raw, dict) else None
+    if not isinstance(old_ref, str) or not old_ref:
+      return validation_bundles
+
+    candidates = self.source_models.get("chestnut", [])
+    if any(bundle.ref == old_ref for bundle in candidates):
+      return validation_bundles
+
+    hooks = self.model_fetcher._jetlink_hooks()
+    try:
+      listed_ref = hooks.listed_ref(old_ref) if hooks is not None else None
+    except Exception as e:
+      cloudlog.warning(f"Could not reconcile Jetlink model ref {old_ref}: {e}")
+      listed_ref = None
+
+    if listed_ref and (bundle := next((b for b in candidates if b.ref == listed_ref), None)):
+      self.params.put("Jetlink_BigModel", {"ref": bundle.ref, "displayName": bundle.displayName}, block=True)
+    return validation_bundles
 
   def main_thread(self) -> None:
     """Main thread for model management"""
@@ -467,7 +506,7 @@ class ModelManagerSP:
         self.chestnut_present = self.sm['deviceState'].chestnutPresent
         self.source_models = {source: self.model_fetcher.get_bundles_for_source(source) for source in ModelFetcher.MODEL_SOURCES}
         self.available_models = self.source_models[ModelFetcher.active_source(self.chestnut_present)]
-        validate_active_bundles(self.params, self.source_models)
+        validate_active_bundles(self.params, self._preserve_jetlink_big_selection())
         self.active_bundle = get_active_bundle(self.params, chestnut=self.chestnut_present)
 
         if get_selected_bundle(self.params, "chestnut") is not None and get_selected_bundle(self.params, "qcom") is None:

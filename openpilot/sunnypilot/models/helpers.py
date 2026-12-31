@@ -112,6 +112,37 @@ def get_selected_bundle(params: Params | None = None, source: str = "qcom") -> "
   return _parse_active_bundle(params.get(ACTIVE_BUNDLE_KEYS[source]))
 
 
+def jetlink_big_catalog_active() -> bool:
+  """Whether Jetlink is enabled and currently supplies the big-model list."""
+  try:
+    from openpilot.jetlink_adapter import hooks, link_on
+    return bool(link_on() and hooks().lists_big_models())
+  except Exception:
+    return False
+
+
+def get_ui_selected_bundle(params: Params | None = None, source: str = "qcom") -> "custom.ModelManagerSP.ModelBundle | None":
+  """Get the picker selection, keeping Jetlink's big-model choice separate."""
+  params = params or Params()
+  if source == "chestnut" and jetlink_big_catalog_active():
+    raw = params.get("Jetlink_BigModel")
+    ref = raw.get("ref") if isinstance(raw, dict) else None
+    if isinstance(ref, str) and ref:
+      from openpilot.sunnypilot.models.fetcher import get_cached_bundles
+      if bundle := next((bundle for bundle in get_cached_bundles(params, "chestnut") if bundle.ref == ref), None):
+        return bundle
+      # A failed catalog refresh must not make a still-persisted Jetlink pick
+      # look like an implicit reset to Default.
+      bundle = custom.ModelManagerSP.ModelBundle.new_message()
+      bundle.ref = ref
+      bundle.internalName = str(raw.get("displayName") or ref[:10])
+      bundle.displayName = str(raw.get("displayName") or ref[:10])
+      bundle.minimumSelectorVersion = REQUIRED_JSON_VERSION
+      return bundle
+    return None
+  return get_selected_bundle(params, source)
+
+
 def get_active_source(chestnut: bool | None = None, chestnut_active: bool | None = None,
                       chestnut_loading: bool | None = None, offroad: bool | None = None) -> str:
   if chestnut is None:

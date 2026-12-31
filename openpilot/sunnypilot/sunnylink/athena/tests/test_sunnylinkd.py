@@ -17,7 +17,7 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
     self.saved_params = []
     self.capabilities_patch = patch.object(sunnylinkd, "generate_capabilities", return_value={
       "hyundai_steering_angle_source_available": True,
-      "brand": "hyundai", "torque_allowed": True,
+      "jetlink_available": True, "brand": "hyundai", "torque_allowed": True,
     })
     self.capabilities_patch.start()
 
@@ -112,6 +112,59 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
         assert options[-1]["value"] == last
         assert options[1]["value"] == (45 if metric else 48)
         assert options[1]["label"] == ("45 km/h" if metric else "30 mph")
+
+  def test_real_settings_roundtrip(self):
+    import json
+    device = sunnylinkd.Params()
+    with patch.object(sunnylinkd, "params", device):
+      device.put_bool("IsOffroad", True, block=True)
+      device.put_bool("IsEngaged", False, block=True)
+      device.put_bool("ShowAdvancedControls", True, block=True)
+      device.put_bool("AlwaysOnDMLock", True, block=True)
+      device.put_bool("AlwaysOnDM", True, block=True)
+      settings = {"LagdToggle": "False", "LagdToggleDelay": "0.25", "JetlinkLink": "2", "NarupilotSteeringAngleSource": "MDPS"}
+      sunnylinkd.saveParams({k: base64.b64encode(gzip.compress(v.encode())).decode() for k, v in settings.items()}, compression=True)
+      assert device.get("LagdToggle") is False
+      assert abs(device.get("LagdToggleDelay") - 0.25) < 1e-6
+      reply = sunnylinkd.getParams(list(settings))
+      assert isinstance(reply, dict)
+      assert {k: base64.b64decode(reply[k]).decode() for k in settings} == settings
+      metadata = json.loads(gzip.decompress(base64.b64decode(sunnylinkd.getParamsMetadata())))
+      assert metadata["capabilities"]["jetlink_available"]
+      assert set(settings) <= sunnylinkd.writable_settings()
+      sunnylinkd.saveParams({"JetlinkChargePhone": "MQ=="})
+      assert device.get_bool("JetlinkChargePhone")
+      device.put("JetlinkLink", 1, block=True)
+      sunnylinkd.saveParams({"JetlinkChargePhone": "MA=="})
+      assert device.get_bool("JetlinkChargePhone")
+      device.put("JetlinkLink", 2, block=True)
+      version = device.get("ParamsVersion")
+      assert version is not None and version >= 2
+      device.put_bool("IsOffroad", False, block=True)
+      sunnylinkd.saveParams({"AlwaysOnDM": "MA==", "JetlinkLink": "MQ==", "LagdToggleDelay": "MC41MQ=="})
+      assert device.get_bool("AlwaysOnDM")
+      assert device.get("JetlinkLink") == 2
+      assert device.get("ParamsVersion") == version
+
+  def test_jetlink_mode_is_validated_on_device(self):
+    for offroad, engaged, available, raw, expected in (
+      (True, False, True, b"0", True), (True, False, True, b"1", True),
+      (True, False, True, b"2", True), (True, False, True, b"3", False),
+      (True, False, True, b"01", False), (False, False, True, b"1", False),
+      (None, False, True, b"1", False), (True, True, True, b"1", False),
+      (True, False, False, b"1", False),
+    ):
+      device = MagicMock()
+      device.get.side_effect = lambda name, offroad=offroad, engaged=engaged, **_: {"IsOffroad": offroad, "IsEngaged": engaged}.get(name)
+      device.get_bool.return_value = engaged
+      with (patch.object(sunnylinkd, "params", device),
+            patch.object(sunnylinkd, "generate_capabilities", return_value={"jetlink_available": available})):
+        sunnylinkd.saveParams({"JetlinkLink": base64.b64encode(gzip.compress(raw)).decode()}, compression=True)
+      writes = [c for c in device.put.call_args_list if c.args[0] == "JetlinkLink"]
+      assert bool(writes) == expected
+      if expected:
+        assert writes[0].args == ("JetlinkLink", int(raw))
+        assert writes[0].kwargs == {"block": True}
 
   def test_delay_values_are_validated(self):
     device = MagicMock()
