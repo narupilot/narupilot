@@ -172,8 +172,8 @@ class DriverMonitoring:
     self.always_on_sleep_filter = AlwaysOnSleepFilter(self.settings)
 
     # init driver status
-    wheelpos_filter_raw_priors = (self.settings._WHEELPOS_DATA_AVG, self.settings._WHEELPOS_DATA_VAR, 2)
-    self.wheelpos_offsetter = RunningStatFilter(raw_priors=wheelpos_filter_raw_priors, max_trackable=self.settings._WHEELPOS_MAX_COUNT)
+    self.fixed_side: bool | None = None
+    self.reset_wheel_position()
     self.pose = DriverPose(settings=self.settings)
     self.blink = DriverBlink()
     self.phone_prob = 0.
@@ -212,6 +212,10 @@ class DriverMonitoring:
 
     self._reset_awareness()
     self._set_policy(MonitoringPolicy.vision)
+
+  def reset_wheel_position(self):
+    wheelpos_filter_raw_priors = (self.settings._WHEELPOS_DATA_AVG, self.settings._WHEELPOS_DATA_VAR, 2)
+    self.wheelpos_offsetter = RunningStatFilter(raw_priors=wheelpos_filter_raw_priors, max_trackable=self.settings._WHEELPOS_MAX_COUNT)
 
   def _reset_awareness(self):
     self.awareness = 1.
@@ -292,13 +296,16 @@ class DriverMonitoring:
 
     rhd_pred = driver_state.wheelOnRightProb
     # calibrates only when there's movement and either face detected
-    if car_speed > self.settings._WHEELPOS_CALIB_MIN_SPEED and (driver_state.leftDriverData.faceProb > self.settings._FACE_THRESHOLD or
-                                          driver_state.rightDriverData.faceProb > self.settings._FACE_THRESHOLD):
+    if (self.fixed_side is None and not demo_mode and car_speed > self.settings._WHEELPOS_CALIB_MIN_SPEED and
+        max(driver_state.leftDriverData.faceProb, driver_state.rightDriverData.faceProb) > self.settings._FACE_THRESHOLD
+        and 0 <= rhd_pred <= 1):
       self.wheelpos_offsetter.push_and_update(rhd_pred)
 
     wheelpos_calibrated = self.wheelpos_offsetter.filtered_stat.n >= self.settings._WHEELPOS_FILTER_MIN_COUNT
 
-    if wheelpos_calibrated or demo_mode:
+    if self.fixed_side is not None:
+      self.wheel_on_right = self.fixed_side
+    elif wheelpos_calibrated or demo_mode:
       self.wheel_on_right = self.wheelpos_offsetter.filtered_stat.M > self.settings._WHEELPOS_THRESHOLD
     else:
       self.wheel_on_right = self.wheel_on_right_default # use default/saved if calibration is unfinished
