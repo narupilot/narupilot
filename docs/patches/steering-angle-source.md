@@ -552,3 +552,28 @@ Vehicle UI 1.4.1에 맞춰 의존 버전을 고정합니다. 이전 버전의 �
 - [`1.3.15.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.15.patch)
 - SHA-256 `56617e2ddf43a229425650c02747c00382d825c3489a8f8092ac6c45d2511e68`
 - 원본 커밋 `675e95ba6fde9fa1efb32b6e76e9a3c75784a98d`
+
+<a id="version-1-3-16"></a>
+## 버전 1.3.16
+
+### 변경 사항
+
+제품 diff를 그대로 유지하고 `steering-angle-source@1.3.15`의 선행 버전만 갱신합니다.
+
+### 의존성
+
+`runtime-channel-contract@1.0.3`, `vehicle-ui@1.4.4`
+
+### 안전 영향
+
+제어·운전자 감시·설정 권한에 변경이 없습니다.
+
+### 검증 결과
+
+직전 패치 본문이 바이트 단위로 동일합니다. 전체 패치 재생과 통합 검사 결과는 [본체 Dev PR](https://github.com/narupilot/narupilot/pull/243)에 기록합니다. 실기기 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.3.16.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.16.patch)
+- SHA-256 `f07b038389e9af40317b634595e8459efdb67f0a39f374e25fef3690bebcc860`
+- 원본 커밋 `7e7f57bc2ca92132e4140aa648e206c0753897df`

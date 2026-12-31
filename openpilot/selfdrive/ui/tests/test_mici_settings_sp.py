@@ -13,8 +13,11 @@ class TestMiciSettingsSP(unittest.TestCase):
     bluetooth_btn = Mock(name="bluetooth")
     bluetooth_btn.set_click_callback.side_effect = lambda callback: setattr(bluetooth_btn, "click_callback", callback)
 
+    items = []
+
     def init_base(layout):
       layout._scroller = Mock()
+      layout._scroller.add_widget.side_effect = items.append
       layout._scroller._items = buttons.copy()
       layout._network_button = buttons[2]
       layout._device_button = buttons[3]
@@ -32,8 +35,7 @@ class TestMiciSettingsSP(unittest.TestCase):
           patch.object(settings_sp, "BigCircleButton"),
           patch.object(settings_sp, "SunnylinkLayoutMici"),
           patch.object(settings_sp, "ModelsLayoutMici")):
-      layout = settings_sp.SettingsLayoutSP()
-      items = [c.args[0] for c in layout._scroller.add_widget.call_args_list]
+      settings_sp.SettingsLayoutSP()
       self.assertEqual(items[items.index(buttons[2]) + 1], bluetooth_btn)
       self.assertLess(items.index(buttons[1]), items.index(buttons[2]))
       for button in (buttons[2], bluetooth_btn, buttons[3]):
