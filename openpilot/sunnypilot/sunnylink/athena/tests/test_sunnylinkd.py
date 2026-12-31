@@ -227,6 +227,29 @@ class TestSunnylinkdMethods(OpenpilotTestCase):
         sunnylinkd.saveParams({"RecordFront": "MA=="})
       device.put_bool.assert_not_called()
 
+  def test_saveParams_refuses_local_and_bluetooth_params(self):
+    sunnylinkd.saveParams({
+      "SunnylinkLocalBleGrants": "e30=",
+      "SunnylinkLocalConnectPhoneRequest": "e30=",
+      "AthenadUploadQueue": "W10=",
+      "BluetoothAllowed": "MQ==",
+      "BluetoothEnabled": "MQ==",
+      "SpeedLimitOffset": "5",
+      "IsMetric": "MQ==",
+    })
+
+    assert [p[0] for p in self.saved_params] == ["IsMetric"]
+
+  def test_local_params_are_hidden(self, mocker):
+    params = mocker.patch.object(sunnylinkd, "Params").return_value
+    params.all_keys.return_value = [b"IsMetric", b"SunnylinkLocalBleGrants", b"SunnylinkLocalConnectPhoneWindow"]
+    mocker.patch.object(sunnylinkd, "get_param_as_byte", return_value=b"1")
+
+    assert sunnylinkd.getParamsAllKeys() == ["IsMetric"]
+    response = sunnylinkd.getParams(["IsMetric", "SunnylinkLocalBleGrants", "SunnylinkLocalConnectPhoneWindow"])
+    assert set(response) == {"IsMetric", "params"}
+    assert "SunnylinkLocal" not in response["params"]
+
   def test_mirror_optional_and_bounded_decoding(self):
     device = MagicMock()
     device.all_keys.return_value = []

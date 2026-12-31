@@ -34,6 +34,7 @@ from websocket import (ABNF, WebSocket, WebSocketException, WebSocketTimeoutExce
 import openpilot.cereal.messaging as messaging
 from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL, DEFAULT_BIG_MODEL
 from openpilot.sunnypilot.selfdrive.car.sync_sunnylink_params import update_car_list_param
+from openpilot.sunnypilot.sunnylink.athena.params_guard import BLOCKED_PARAMS as UPSTREAM_BLOCKED_PARAMS, is_local_param
 from openpilot.sunnypilot.sunnylink.api import SunnylinkApi
 from openpilot.sunnypilot.sunnylink.utils import sunnylink_need_register, sunnylink_ready, get_param_as_byte, save_param_from_base64_encoded_string
 from openpilot.sunnypilot.sunnylink.capabilities import generate_capabilities, CAPABILITY_LABELS, CAR_CAPABILITY_FIELDS
@@ -61,31 +62,10 @@ DISALLOW_LOG_UPLOAD = multiprocessing.get_context("fork").Event()
 
 params = Params()
 
-# Parameters that should never be remotely modified
-BLOCKED_PARAMS = {
-  "AdbEnabled",
-  "CompletedSunnylinkConsentVersion",
-  "CompletedTrainingVersion",
-  "CompletedTrainingVersionSP",
-  "GithubUsername",  # Could grant SSH access
-  "GithubSshKeys",   # Direct SSH key injection
-  "HasAcceptedTerms",
-  "HasAcceptedTermsSP",
-  "IsOffroad",  # Manager-owned state, not a remote setting
-  "IsEngaged",  # Manager-owned state, not a remote setting
-  "NarupilotMdpsRoute",  # Route-owned state, not a remote setting
-  "LiveParametersMdpsV1",  # Local sensor learning, not a remote setting
-  "OnroadCycleRequested",      # Prevent remote cycle trigger
-  "ParamsVersion",         # Device-managed version counter
-  "IsNarupilotStable",
-  "LagdValueCache",
-  "SshEnabled",           # Remote access requires local authorization
-  "AlwaysOnDMLock",
-  "QuickBootToggle",
-  "EnableGithubRunner",
-  "EnableCopyparty",
-  "AlphaLongitudinalEnabled",  # Local warning and confirmation required
-  "JoystickDebugMode",
+BLOCKED_PARAMS = UPSTREAM_BLOCKED_PARAMS | {
+  "IsOffroad", "IsEngaged", "NarupilotMdpsRoute", "LiveParametersMdpsV1",
+  "IsNarupilotStable", "LagdValueCache", "SshEnabled", "AlwaysOnDMLock", "QuickBootToggle",
+  "EnableGithubRunner", "EnableCopyparty", "AlphaLongitudinalEnabled", "JoystickDebugMode",
 }
 
 
@@ -217,13 +197,14 @@ def device_schema():
 
 def readable_settings() -> set[str]:
   keys = collect_all_keys(generate_schema()) - EXCLUDED_SETTINGS
-  # Only connection and iOS charging preferences are public. Other Jetlink keys contain internal state.
-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
+  return {key for key in keys if not is_local_param(key) and (not key.startswith(("Jetlink", "Offroad_Jetlink"))
+          or key in ("JetlinkLink", "JetlinkChargePhone"))}
 
 
 def writable_settings() -> set[str]:
   keys = setting_definitions(generate_schema()).keys() - BLOCKED_PARAMS
-  return {key for key in keys if not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone")}
+  return {key for key in keys if not is_local_param(key) and (not key.startswith(("Jetlink", "Offroad_Jetlink"))
+          or key in ("JetlinkLink", "JetlinkChargePhone"))}
 
 
 def decode_setting(value: str, compression: bool) -> bytes:
@@ -260,7 +241,8 @@ def getParamsMetadata() -> str:
     for panel in schema["panels"]:
       for section in panel.get("sections", []):
         if "items" in section:
-          section["items"] = [item for item in section["items"] if item.get("key") not in BLOCKED_PARAMS]
+          section["items"] = [item for item in section["items"]
+                              if item.get("key") not in BLOCKED_PARAMS and not is_local_param(item.get("key") or "")]
       panel["sections"] = [section for section in panel.get("sections", []) if section.get("items") or section.get("sub_panels")]
     schema["capability_labels"] = CAPABILITY_LABELS
     schema["car_capability_fields"] = CAR_CAPABILITY_FIELDS
@@ -292,7 +274,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
 
     if mirror_sunnylink is not None and mirror_sunnylink.available():
       available_keys.add(VIRTUAL_MIRROR_KEY)
-    param_keys_validated = [key for key in params_keys if key in available_keys]
+    param_keys_validated = [key for key in params_keys if key in available_keys and not is_local_param(key)]
     params_dict: dict[str, list[dict[str, str | bool | int]]] = {"params": []}
     for key in param_keys_validated:
       if key == VIRTUAL_MIRROR_KEY:
@@ -331,12 +313,12 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
 @dispatcher.add_method(params_to_update=dict_of(PARAM_KEY, BASE64), compression=boolean)
 def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
   definitions = setting_definitions(device_schema())
-  allowed = {key for key in definitions if key not in BLOCKED_PARAMS
+  allowed = {key for key in definitions if key not in BLOCKED_PARAMS and not is_local_param(key)
              and (not key.startswith(("Jetlink", "Offroad_Jetlink")) or key in ("JetlinkLink", "JetlinkChargePhone"))}
   saved = False
   for key, value in params_to_update.items():
     # Never accept arbitrary parameter names, internal state or credentials.
-    if key not in allowed:
+    if key not in allowed or is_local_param(key):
       cloudlog.warning(f"sunnylinkd.saveParams.blocked: Attempted to modify blocked parameter '{key}'")
       continue
 

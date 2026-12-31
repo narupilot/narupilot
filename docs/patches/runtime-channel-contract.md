@@ -115,3 +115,28 @@ marker가 포함된 Narupilot 배포 이미지는 계속 `dev`/`main`만 선택�
 - [`1.0.2.patch`](../../narupilot/patches/versions/runtime-channel-contract/1.0.2.patch)
 - SHA-256 `1241a6af2694cb2e6c81134a99e5ab2a1f5519f4ad346f2da99fc699623e9b8f`
 - 원본 커밋 `d8579d984494c3070e57f96889a63a2697678d24`
+
+<a id="version-1-0-3"></a>
+## 버전 1.0.3
+
+### 변경 사항
+
+공식 tici 브랜치 통합과 AGNOS 매니페스트 분기를 수용하고 기존 narupilot 설치 채널 분류를 유지합니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+기존 제어·운전자 감시 정책 및 설정 권한 제한을 유지합니다.
+
+### 검증 결과
+
+승인 원본과 기존 Dev의 변경 경로를 대조합니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.3.patch`](../../narupilot/patches/versions/runtime-channel-contract/1.0.3.patch)
+- SHA-256 `944f8a4d76424554fbe8565374aa6151dc2e942b49305f81cb69eeb1457a5801`
+- 원본 커밋 `9d5b3c83a14fbb67dadf99508d40f106ff6e9489`
