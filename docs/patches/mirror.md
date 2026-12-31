@@ -495,3 +495,28 @@ Vehicle·조향각·JetLink 의존 버전을 갱신합니다. 이전 버전과 �
 - [`1.0.18.patch`](../../narupilot/patches/versions/mirror/1.0.18.patch)
 - SHA-256 `75f24effe27ca85914e85d3afb1c41f65adc7bd3df98d07b8abd5dfb7b131ddc`
 - 원본 커밋 `95c6a87fb76072a0ee496355a1ab489260c9b577`
+
+<a id="version-1-0-19"></a>
+## 버전 1.0.19
+
+### 변경 사항
+
+공식 Bluetooth·로컬 설정 보호 및 기기별 영상 주기와 기존 Mirror 연동을 함께 재생합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.2`, `steering-angle-source@1.3.14`, `jetlink@1.1.11`
+
+### 안전 영향
+
+기존 제어·운전자 감시 정책 및 설정 권한 제한을 유지합니다.
+
+### 검증 결과
+
+승인 원본과 기존 Dev의 변경 경로를 대조합니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.19.patch`](../../narupilot/patches/versions/mirror/1.0.19.patch)
+- SHA-256 `02a84f0f8c94df7e1523a5c3f7012cdd9249237e8829b1b6c2455270a2b0403e`
+- 원본 커밋 `63c41d52985082c5e4518298ebd113c2addd8d7c`

@@ -143,3 +143,28 @@ Software에 고급 설정 DisableUpdates를 복원합니다. 오프로드 및 �
 - [`1.0.4.patch`](../../narupilot/patches/versions/software-update-ui/1.0.4.patch)
 - SHA-256 `95ee841ba7726bb445e27680c387d11feafbacd876765042130cedf0d002fbaa`
 - 원본 커밋 `04ca2f474ad2eca485310d2008f9a25464052767`
+
+<a id="version-1-0-5"></a>
+## 버전 1.0.5
+
+### 변경 사항
+
+제품 변경 없이 `software-update-ui@1.0.4`의 패치 본문을 유지하고 의존 버전을 갱신합니다.
+
+### 의존성
+
+`runtime-channel-contract@1.0.3`
+
+### 안전 영향
+
+기존 제어·운전자 감시 정책 및 설정 권한 제한을 유지합니다.
+
+### 검증 결과
+
+직전 버전과 동일한 제품 diff를 새 의존성 위에 재생합니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.5.patch`](../../narupilot/patches/versions/software-update-ui/1.0.5.patch)
+- SHA-256 `be254a5ed734013501305d7e4fd608b7db50942e8ef0cba587fbd474bd613666`
+- 원본 커밋 `6240611a3f3d525c299b5c85e9c2600148d11ffa`

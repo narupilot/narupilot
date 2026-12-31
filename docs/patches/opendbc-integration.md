@@ -168,3 +168,28 @@ opendbc 개발 릴리스 `narupilot-dev-2dfd35b4fba1335f03b8d17aba4312b5ea405382
 - [`1.0.5.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.5.patch)
 - SHA-256 `55a0a509bacfbfe883e67a2356059e2cbed050532a5e0c5403e777dbbc51f44d`
 - 원본 커밋 `63875c10451be4b2a054dbe6a6f31aa54552ecb9`
+
+<a id="version-1-0-6"></a>
+## 버전 1.0.6
+
+### 변경 사항
+
+승인 원본 `8d2909868fdd`의 opendbc에 기반한 Dev 릴리스 `narupilot-dev-dd4fdf4ca60ce606bd4f032fed64f25f7fe254c953aef6363e99c4454afd0060`(0e88dcac7372d3ecb0216af8dabff85c915ea47d)로 고정합니다. LFA 중복 필드와 이중 조향 송신 검사를 수정한 라이브러리입니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+허용 주소·버스와 토크 및 운전자 우선 제한을 유지하고 허용된 각 조향 프레임을 독립 검사합니다.
+
+### 검증 결과
+
+opendbc #29의 독립 재생과 DBC·차량·안전 회귀 검사를 통과했습니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.0.6.patch`](../../narupilot/patches/versions/opendbc-integration/1.0.6.patch)
+- SHA-256 `ce22141780abf539985247d359748789428ece328c7498d78d41123ec5149cea`
+- 원본 커밋 `8655cfd93c4dedcc0891d9ddb4c14ea0cae59426`

@@ -502,3 +502,28 @@ Vehicle UI 1.4.1에 맞춰 의존 버전을 고정합니다. 이전 버전의 �
 - [`1.3.13.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.13.patch)
 - SHA-256 `bdf50494e332a8abf277ae8a8593179a4cde3f02f3573a5066f001859f0e01b3`
 - 원본 커밋 `57b71cccbb38a886dcf68c6ed7effea0731e70b5`
+
+<a id="version-1-3-14"></a>
+## 버전 1.3.14
+
+### 변경 사항
+
+공식 SunnyLink 로컬·Bluetooth 보호와 기존 쓰기 제한을 모두 유지합니다. 로컬 전용 키를 목록과 메타데이터에서도 제외하고 허용된 설정을 양성 대조군으로 검사합니다.
+
+### 의존성
+
+`runtime-channel-contract@1.0.3`, `vehicle-ui@1.4.2`
+
+### 안전 영향
+
+기존 제어·운전자 감시 정책 및 설정 권한 제한을 유지합니다.
+
+### 검증 결과
+
+승인 원본과 기존 Dev의 변경 경로를 대조합니다. 전체 재생 및 통합 검사 결과는 해당 Dev PR에 기록합니다. 실기기·실차 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.3.14.patch`](../../narupilot/patches/versions/steering-angle-source/1.3.14.patch)
+- SHA-256 `fa2198b2a90009e95d721c050199a601d163d91eb64f78b17e802fba7374abb2`
+- 원본 커밋 `4026482a82a719e9482f908074ace3321ea35d17`
