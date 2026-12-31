@@ -6,7 +6,6 @@ See the LICENSE.md file in the root directory for more details.
 """
 from openpilot.selfdrive.ui.mici.layouts.settings import settings as OP
 from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsBigButton
-from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import DeviceLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigCircleButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.selfdrive.ui.sunnypilot.mici.layouts.sunnylink import SunnylinkLayoutMici
@@ -34,9 +33,6 @@ class SettingsLayoutSP(OP.SettingsLayout):
   def __init__(self):
     OP.SettingsLayout.__init__(self)
 
-    device_panel = DeviceLayoutMici()
-    self._scroller._items[2].set_click_callback(lambda: gui_app.push_widget(device_panel))
-
     self.icon_offroad_enable = gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/always_offroad.png", BIG_ICON_SIZE,
                                                BIG_ICON_SIZE)
     self.icon_offroad_disable = gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/disable_offroad.png", BIG_ICON_SIZE,
@@ -51,7 +47,6 @@ class SettingsLayoutSP(OP.SettingsLayout):
     models_btn = SettingsBigButton(tr("models"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_models.png", ICON_SIZE, ICON_SIZE))
     models_btn.set_click_callback(lambda: gui_app.push_widget(models_panel))
 
-    network_btn = self._scroller._items[1]
     bluetooth_panel = BluetoothLayoutMici()
     bluetooth_btn = SettingsBigButton(tr("bluetooth"), "",
                                       gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_bluetooth.png", ICON_SIZE, ICON_SIZE))
@@ -75,13 +70,16 @@ class SettingsLayoutSP(OP.SettingsLayout):
 
     items.insert(1, models_btn)
     items.insert(5, sunnylink_btn)
-    items.insert(items.index(network_btn) + 1, bluetooth_btn)
+    items.insert(items.index(self._network_button) + 1, bluetooth_btn)
 
     # front slots (only one ever visible at a time): exit-always-offroad, then enable-onroad
     items.insert(0, self._enable_offroad_btn_onroad)
     items.insert(0, self._disable_offroad_btn)
     # end slot: enable-offroad (right of developer)
-    items.append(self._enable_offroad_btn_offroad)
+    from openpilot.selfdrive.ui.sunnypilot.mici.layouts.maps import OfflineMaps
+    maps_btn = SettingsBigButton(tr("offline maps"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_map.png", ICON_SIZE, ICON_SIZE))
+    maps_btn.set_click_callback(lambda: gui_app.push_widget(OfflineMaps()))
+    items.extend([maps_btn, self._enable_offroad_btn_offroad])
 
     self._scroller._items.clear()
     for item in items:
