@@ -818,3 +818,28 @@ Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_perfo
 - [`1.10.3.patch`](../../narupilot/patches/versions/speed-source-selection/1.10.3.patch)
 - SHA-256 `fe62c337981da50f5696bcebcb5eddfcb377de273cb4d24cc270948146db467d`
 - 원본 커밋 `0cc8b3d6fdf1e5afcadd22f6380535bf8e76fecc`
+
+<a id="version-1-10-4"></a>
+## 버전 1.10.4
+
+### 변경 사항
+
+제품 diff를 그대로 유지하고 `speed-source-selection@1.10.3`의 선행 버전만 갱신합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.3`, `steering-angle-source@1.3.15`, `opendbc-integration@1.0.6`, `runtime-channel-contract@1.0.3`, `vehicle-identity@1.0.0`
+
+### 안전 영향
+
+제어·운전자 감시·설정 권한에 변경이 없습니다.
+
+### 검증 결과
+
+직전 패치 본문이 바이트 단위로 동일합니다. 전체 패치 재생과 통합 검사 결과는 [본체 Dev PR](https://github.com/narupilot/narupilot/pull/243)에 기록합니다. 실기기 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.10.4.patch`](../../narupilot/patches/versions/speed-source-selection/1.10.4.patch)
+- SHA-256 `4c67f2caf17b765d8b2dd2d4b697b6e5c15e1d1ad2ab9de8ad3d47e4889f9ea4`
+- 원본 커밋 `90ed1b5daae2afc983a1ac8ca141993ffde58e61`

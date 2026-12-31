@@ -346,6 +346,16 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.4.3",
+          "file": "versions/vehicle-ui/1.4.3.patch",
+          "sha256": "8e667583e441be0c929290a612363c661bf6187e4b47d36c951f77c9bca61c89",
+          "source_commit": "e04b58062feb6f8db08f6835069920265d7f7fdb",
+          "depends_on": [],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -593,6 +603,19 @@
           "depends_on": [
             "runtime-channel-contract@1.0.3",
             "vehicle-ui@1.4.2"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.3.15",
+          "file": "versions/steering-angle-source/1.3.15.patch",
+          "sha256": "56617e2ddf43a229425650c02747c00382d825c3489a8f8092ac6c45d2511e68",
+          "source_commit": "675e95ba6fde9fa1efb32b6e76e9a3c75784a98d",
+          "depends_on": [
+            "runtime-channel-contract@1.0.3",
+            "vehicle-ui@1.4.3"
           ],
           "approval": {
             "status": "experimental"
@@ -976,6 +999,19 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.1.12",
+          "file": "versions/jetlink/1.1.12.patch",
+          "sha256": "597b96d3bf0f089362bb9de125001fb2de55d61b8989ca3f7a1f1f708992568b",
+          "source_commit": "0c4a6cba163071bcf220ec9d1f3bac04cf2d3771",
+          "depends_on": [
+            "vehicle-ui@1.4.3",
+            "steering-angle-source@1.3.15"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -1257,6 +1293,20 @@
             "vehicle-ui@1.4.2",
             "steering-angle-source@1.3.14",
             "jetlink@1.1.11"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.20",
+          "file": "versions/mirror/1.0.20.patch",
+          "sha256": "19384c0685ba84a81e717903d3709e27e8ed038f2f14dfe8de7b349d8fccc95d",
+          "source_commit": "4a0dcfc9694b353d136458b74ab659154a0cfad3",
+          "depends_on": [
+            "vehicle-ui@1.4.3",
+            "steering-angle-source@1.3.15",
+            "jetlink@1.1.12"
           ],
           "approval": {
             "status": "experimental"
@@ -1578,6 +1628,22 @@
           "depends_on": [
             "vehicle-ui@1.4.2",
             "steering-angle-source@1.3.14",
+            "opendbc-integration@1.0.6",
+            "runtime-channel-contract@1.0.3",
+            "vehicle-identity@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.10.4",
+          "file": "versions/speed-source-selection/1.10.4.patch",
+          "sha256": "4c67f2caf17b765d8b2dd2d4b697b6e5c15e1d1ad2ab9de8ad3d47e4889f9ea4",
+          "source_commit": "90ed1b5daae2afc983a1ac8ca141993ffde58e61",
+          "depends_on": [
+            "vehicle-ui@1.4.3",
+            "steering-angle-source@1.3.15",
             "opendbc-integration@1.0.6",
             "runtime-channel-contract@1.0.3",
             "vehicle-identity@1.0.0"
@@ -2082,6 +2148,19 @@
           "approval": {
             "status": "experimental"
           }
+        },
+        {
+          "version": "1.2.8",
+          "file": "versions/driver-side/1.2.8.patch",
+          "sha256": "fe8676db1aef84e8895de5c22da182cc85dbc10d226ac3b885a08a36472af264",
+          "source_commit": "cf02238fc7b25c42dc9cfecbb863fb0a62752aa9",
+          "depends_on": [
+            "vehicle-ui@1.4.3",
+            "vehicle-identity@1.0.0"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
         }
       ]
     },
@@ -2143,6 +2222,18 @@
           "source_commit": "79cba01965211d3f76dd89299ee79494a3ce9f66",
           "depends_on": [
             "speed-source-selection@1.10.3"
+          ],
+          "approval": {
+            "status": "experimental"
+          }
+        },
+        {
+          "version": "1.0.5",
+          "file": "versions/hyundai-cruise-engagement/1.0.5.patch",
+          "sha256": "5bb9a7ccc39998252cc5498fe3cdf84505c29019cc4321fb0c888c306e959ec4",
+          "source_commit": "ffcd1ff46894532883604f7cc92393f539792831",
+          "depends_on": [
+            "speed-source-selection@1.10.4"
           ],
           "approval": {
             "status": "experimental"

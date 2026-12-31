@@ -28,8 +28,8 @@ class SettingsLayout(NavScroller):
     driving_btn.set_click_callback(lambda: gui_app.push_widget(driving_panel))
 
     network_panel = NetworkLayoutMici()
-    network_btn = SettingsBigButton("network", "", gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 76, 56))
-    network_btn.set_click_callback(lambda: gui_app.push_widget(network_panel))
+    self._network_button = SettingsBigButton("network", "", gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 76, 56))
+    self._network_button.set_click_callback(lambda: gui_app.push_widget(network_panel))
 
     self._device_panel = DeviceLayoutMici()
     self._device_button = SettingsBigButton("device", "", gui_app.texture("icons_mici/settings/device_icon.png", 72, 58))
@@ -54,7 +54,7 @@ class SettingsLayout(NavScroller):
     self._scroller.add_widgets([
       driving_btn,
       vehicle_btn,
-      network_btn,
+      self._network_button,
       self._device_button,
       software_btn,
       firehose_btn,

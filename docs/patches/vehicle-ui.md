@@ -345,3 +345,28 @@ Vehicle 화면에서 공통으로 사용하는 시간·번역 가져오기, 속�
 - [`1.4.2.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.2.patch)
 - SHA-256 `98af0f7d70525b627d1ba01f15e7a84dbfc812d83307bc130e8cf050047e1a13`
 - 원본 커밋 `6ac579c9af6a17f778327e66340f78698285c284`
+
+<a id="version-1-4-3"></a>
+## 버전 1.4.3
+
+### 변경 사항
+
+승인 원본의 Bluetooth 패널을 Vehicle 삽입 후에도 Network 바로 뒤에 배치합니다. 고정 순번 대신 실제 Network 버튼을 참조하고, 설정 화면 시험에서 Bluetooth 패널을 다른 패널과 같은 방식으로 분리합니다.
+
+### 의존성
+
+없음
+
+### 안전 영향
+
+제어·운전자 감시·설정 권한에 변경이 없습니다.
+
+### 검증 결과
+
+Network·Bluetooth·Device 세 버튼의 순서와 각 패널 연결을 확인했습니다. 기존 Network·Device 단일 콜백 검사는 유지했습니다. 전체 패치 재생과 통합 검사 결과는 [본체 Dev PR](https://github.com/narupilot/narupilot/pull/243)에 기록합니다. 실기기 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.4.3.patch`](../../narupilot/patches/versions/vehicle-ui/1.4.3.patch)
+- SHA-256 `8e667583e441be0c929290a612363c661bf6187e4b47d36c951f77c9bca61c89`
+- 원본 커밋 `e04b58062feb6f8db08f6835069920265d7f7fdb`

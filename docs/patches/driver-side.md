@@ -451,3 +451,28 @@ Dev 실험용입니다. 차량별 벤치·실기기·실차 검증은 `not_perfo
 - [`1.2.7.patch`](../../narupilot/patches/versions/driver-side/1.2.7.patch)
 - SHA-256 `90176d309911669c90562d443f1424a6481fd24848f9b9087406ff564fc97f02`
 - 원본 커밋 `34def80dd6dd2620d2b6d2703a9b11883d852949`
+
+<a id="version-1-2-8"></a>
+## 버전 1.2.8
+
+### 변경 사항
+
+제품 diff를 그대로 유지하고 `driver-side@1.2.7`의 선행 버전만 갱신합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.3`, `vehicle-identity@1.0.0`
+
+### 안전 영향
+
+제어·운전자 감시·설정 권한에 변경이 없습니다.
+
+### 검증 결과
+
+직전 패치 본문이 바이트 단위로 동일합니다. 전체 패치 재생과 통합 검사 결과는 [본체 Dev PR](https://github.com/narupilot/narupilot/pull/243)에 기록합니다. 실기기 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.2.8.patch`](../../narupilot/patches/versions/driver-side/1.2.8.patch)
+- SHA-256 `fe8676db1aef84e8895de5c22da182cc85dbc10d226ac3b885a08a36472af264`
+- 원본 커밋 `cf02238fc7b25c42dc9cfecbb863fb0a62752aa9`

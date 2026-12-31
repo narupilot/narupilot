@@ -447,3 +447,28 @@ Vehicle·조향각 의존 버전을 갱신합니다. `params_keys.h`에 패치�
 - [`1.1.11.patch`](../../narupilot/patches/versions/jetlink/1.1.11.patch)
 - SHA-256 `7ed3c734954eb9063ca41fa2ef30b203c5d9e1296c503df9e8717d75eed27e19`
 - 원본 커밋 `1e1ee9cda9528e7a49ef408fd931a918c0391b18`
+
+<a id="version-1-1-12"></a>
+## 버전 1.1.12
+
+### 변경 사항
+
+제품 diff를 그대로 유지하고 `jetlink@1.1.11`의 선행 버전만 갱신합니다.
+
+### 의존성
+
+`vehicle-ui@1.4.3`, `steering-angle-source@1.3.15`
+
+### 안전 영향
+
+제어·운전자 감시·설정 권한에 변경이 없습니다.
+
+### 검증 결과
+
+직전 패치 본문이 바이트 단위로 동일합니다. 전체 패치 재생과 통합 검사 결과는 [본체 Dev PR](https://github.com/narupilot/narupilot/pull/243)에 기록합니다. 실기기 시험은 미수행입니다.
+
+### 실제 패치 파일
+
+- [`1.1.12.patch`](../../narupilot/patches/versions/jetlink/1.1.12.patch)
+- SHA-256 `597b96d3bf0f089362bb9de125001fb2de55d61b8989ca3f7a1f1f708992568b`
+- 원본 커밋 `0c4a6cba163071bcf220ec9d1f3bac04cf2d3771`
