@@ -134,6 +134,7 @@ class TestLeadDisplay(TestCase):
     from opendbc.car.hyundai.hyundaicanfd import create_acc_cancel
     from opendbc.car.hyundai.values import HyundaiFlags
     from opendbc.sunnypilot.car.hyundai.ccnc import create_ccnc_0x162
+    from opendbc.sunnypilot.car.hyundai.lead_data_ext import CanFdLeadData
 
     packer = Mock()
     bus = NS(ECAN=1)
@@ -147,10 +148,23 @@ class TestLeadDisplay(TestCase):
       self.assertEqual("NEW_SIGNAL_1" in values, camera)
       self.assertEqual((values["ACCMode"], values["aReqRaw"], values["aReqValue"]), (4, 0, 0))
       self.assertNotIn("ACC_ObjDist", values)
-    create_ccnc_0x162(packer, bus, {}, True, True, True, False, True, 12.3)
+    # Non-interceptor ccNC must ignore interceptor-only lead and side-slot data.
+    lead = CanFdLeadData(2, 28.4, -0.5, True, lead_following=True, lead_lateral=-1.2)
+    received = {"LEAD_LEFT": 1, "LEAD_LEFT_DISTANCE": 28.4, "LEAD_LEFT_LATERAL": 1.2}
+    create_ccnc_0x162(packer, bus, received, True, True, True, False, True, 12.3,
+                      adas_drv_interceptor=False, lead_data=lead, hidden_slot=None)
     name, _, values = packer.make_can_msg.call_args.args
     self.assertEqual(name, "CCNC_0x162")
     self.assertEqual((values["LEAD"], values["LEAD_DISTANCE"], values["LEAD_LATERAL"]), (2, 12.3, 0))
+    self.assertEqual({k: values[k] for k in received}, received)
+
+    create_ccnc_0x162(packer, bus, received, True, True, True, False, True, 12.3,
+                      adas_drv_interceptor=True, lead_data=lead, hidden_slot="LEAD_LEFT")
+    name, src, values = packer.make_can_msg.call_args.args
+    self.assertEqual((name, src), ("CCNC_0x162", bus.ECAN))
+    self.assertEqual((values["LEAD"], values["LEAD_DISTANCE"], values["LEAD_LATERAL"]), (2, 28.4, -1.2))
+    self.assertEqual(tuple(values[k] for k in received), (0, 0, 0))
+    self.assertEqual(received, {"LEAD_LEFT": 1, "LEAD_LEFT_DISTANCE": 28.4, "LEAD_LEFT_LATERAL": 1.2})
 
   def test_prediction_compensates_constant_motion_in_all_modes(self):
     for mode in ("raw", "fixed", "adaptive"):
