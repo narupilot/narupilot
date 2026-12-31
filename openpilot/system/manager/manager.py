@@ -2,6 +2,7 @@
 import datetime
 import os
 import signal
+import subprocess
 import sys
 import time
 import traceback
@@ -137,6 +138,9 @@ def manager_thread() -> None:
   params.put_bool("IsOffroad", True, block=True)
   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
 
+  # A non-critical display observer must not participate in controller process health.
+  observer: subprocess.Popen | None = None
+  observer_retry = 0.
   started_prev = False
   ignition_prev = False
 
@@ -172,6 +176,17 @@ def manager_thread() -> None:
     msg = messaging.new_message('managerState', valid=True)
     msg.managerState.processes = [p.get_process_state_msg() for p in managed_processes.values()]
     pm.send('managerState', msg)
+
+    if observer is not None and observer.poll() is not None:
+      observer = None
+    if started and sm.valid['carParams'] and observer is None and time.monotonic() >= observer_retry and 'speedd' not in ignore:
+      from openpilot.selfdrive.locationd.speed_data import observation_platform, OBSERVE
+      if observation_platform(sm['carParams']) in OBSERVE:
+        observer_retry = time.monotonic() + 60
+        try:
+          observer = subprocess.Popen([sys.executable, "-m", "openpilot.selfdrive.locationd.speedd"])
+        except OSError:
+          cloudlog.exception("speedd unavailable")
 
     # kick AGNOS power monitoring watchdog
     try:
