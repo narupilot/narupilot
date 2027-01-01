@@ -2,6 +2,8 @@
 # These files remain tracked in dev/main and are excluded from product-tree comparison.
 narupilot/patches/**
 narupilot/deployment/device-eligibility.json
+docs/patch-development.md
+docs/operations.md
 scripts/narupilot/**
 scripts/narupilot/prebuilt_ref.py
 tests/narupilot/**
